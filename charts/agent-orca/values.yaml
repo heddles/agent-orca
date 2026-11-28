@@ -336,6 +336,8 @@ decision:
       limits:
         cpu: "2"
         memory: 384Mi
+  # Pull secrets for the router's pod alone; empty uses global.imagePullSecrets.
+  imagePullSecrets: []
   nodeSelector: {}
   tolerations: []
 
