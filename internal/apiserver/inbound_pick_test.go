@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/dispatch"
@@ -87,6 +88,14 @@ func TestChatApps_AnAutomaticPlacePicksTheAgent(t *testing.T) {
 	var dep agentorcav1alpha1.AgentDeployment
 	dep.Name, dep.Namespace = secondAgent+"-dep", sharedNS
 	if err := f.c.Delete(context.Background(), &dep); err != nil {
+		t.Fatal(err)
+	}
+	var unrunnable agentorcav1alpha1.Agent
+	if err := f.c.Get(context.Background(), client.ObjectKey{Namespace: sharedNS, Name: secondAgent}, &unrunnable); err != nil {
+		t.Fatal(err)
+	}
+	unrunnable.Spec.ModelSelectorRef = "no-such-selector"
+	if err := f.c.Update(context.Background(), &unrunnable); err != nil {
 		t.Fatal(err)
 	}
 	f.post(f.app.inboundView, enteredToken, map[string]string{

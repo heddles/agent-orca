@@ -56,11 +56,11 @@ func (b *InboundBridge) Pick(ctx context.Context, r inbound.PickRequest) (inboun
 			}
 			return none, fmt.Errorf("reading agent %s/%s: %w", ref.Namespace, ref.Name, err)
 		}
-		published, err := s.agentPublished(ctx, ref.Namespace, ref.Name)
+		unpublished, err := s.notPublishedReason(ctx, &agent)
 		if err != nil {
 			return none, fmt.Errorf("checking that %s/%s is published: %w", ref.Namespace, ref.Name, err)
 		}
-		if published {
+		if unpublished == "" {
 			req.Only = append(req.Only, dispatch.Ref{Namespace: ref.Namespace, Name: ref.Name})
 		}
 	}
