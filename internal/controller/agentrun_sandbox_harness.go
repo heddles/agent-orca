@@ -60,7 +60,7 @@ func init() {
 // It reads the workload's logs, not the run's stored output, which is capped.
 // A failure is logged and retried on the next poll from the same line.
 func (r *AgentRunReconciler) recordHarnessEvents(ctx context.Context, run *agentorcav1alpha1.AgentRun, agent *agentorcav1alpha1.Agent, sb *osv1.Sandbox) {
-	if r.StateStore == nil || sb == nil || agent.Spec.Runtime.Harness != openshell.HarnessClaudeCode {
+	if r.StateStore == nil || sb == nil || agent.Spec.Runtime.Harness == "" {
 		return
 	}
 	logger := log.FromContext(ctx)
@@ -74,7 +74,7 @@ func (r *AgentRunReconciler) recordHarnessEvents(ctx context.Context, run *agent
 	if n, ok := r.harnessRecorded.Load(runKey); ok && n.(int) > skip {
 		skip = n.(int) // the cached run is behind a patch made moments ago
 	}
-	events, consumed := openshell.ParseClaudeStream(logs, skip)
+	events, consumed := openshell.ParseHarnessStream(agent.Spec.Runtime.Harness, logs, skip)
 	if consumed <= skip {
 		return
 	}

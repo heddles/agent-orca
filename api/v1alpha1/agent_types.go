@@ -375,8 +375,11 @@ type AgentRuntime struct {
 	// OpenAI-compatible loop, so the operator reads its output stream into the
 	// run's trace: tool calls and results, token usage and subscription use.
 	// claude-code expects the CLI run with --output-format stream-json
-	// --verbose. Requires runtime.sandbox. See docs/claude-code-subscription.md.
-	// +kubebuilder:validation:Enum=claude-code
+	// --verbose. agy (the Antigravity CLI) expects `agy -p` run with
+	// --output-format stream-json, or json for the answer only. The run's output
+	// is the CLI's answer; the steps are in the trace. Requires runtime.sandbox.
+	// See docs/claude-code-subscription.md and docs/agy-cli.md.
+	// +kubebuilder:validation:Enum=claude-code;agy
 	// +optional
 	Harness string `json:"harness,omitempty"`
 }
