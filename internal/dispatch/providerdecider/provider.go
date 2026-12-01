@@ -148,11 +148,11 @@ func ReadSecretKey(ctx context.Context, reader client.Reader, providerNamespace 
 		}
 		return "", err
 	}
-	key := string(secret.Data[secretRef.Key])
-	if key == "" {
+	rawKey, exists := secret.Data[secretRef.Key]
+	if !exists {
 		return "", fmt.Errorf("%w: the credentials Secret %q has no key %q", ErrProvider, secretRef.Name, secretRef.Key)
 	}
-	return key, nil
+	return string(rawKey), nil
 }
 
 func (r KubeResolver) find(ctx context.Context, caller tenancy.Caller, namespace, ref string) (*agentorcav1alpha1.ModelProvider, error) {
