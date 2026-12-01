@@ -26,6 +26,7 @@ import (
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/dispatch/decision"
 	"github.com/heddles/agent-orca/internal/dispatch/llmdecider"
+	"github.com/heddles/agent-orca/internal/dispatch/providerdecider"
 	"github.com/heddles/agent-orca/internal/postgresql"
 	"github.com/heddles/agent-orca/internal/quota"
 	"github.com/heddles/agent-orca/internal/tenancy"
@@ -37,6 +38,8 @@ type settings struct {
 	decider string
 	// selector is the ModelSelector a model decides with, when one is named.
 	selectorNamespace, selector string
+	// provider is the decision-protocol ModelProvider, when one is named.
+	providerNamespace, provider string
 	escalate                    bool
 	defaultAgent                string
 	threshold                   float64
@@ -62,6 +65,12 @@ func settingsOf(tc *agentorcav1alpha1.TenantConfig) settings {
 		s.selector, s.selectorNamespace = ref.Name, ref.Namespace
 		if s.selectorNamespace == "" && len(tc.Spec.AllowedNamespaces) > 0 {
 			s.selectorNamespace = tc.Spec.AllowedNamespaces[0]
+		}
+	}
+	if ref := spec.ProviderRef; ref != nil {
+		s.provider, s.providerNamespace = ref.Name, ref.Namespace
+		if s.providerNamespace == "" && len(tc.Spec.AllowedNamespaces) > 0 {
+			s.providerNamespace = tc.Spec.AllowedNamespaces[0]
 		}
 	}
 	s.escalate = spec.Escalate
@@ -97,7 +106,14 @@ func (d *Dispatcher) available(s settings) error {
 		if s.selector == "" {
 			return fmt.Errorf("%w: the modelSelector decider needs spec.dispatch.modelSelectorRef", ErrOff)
 		}
-	case d.Local == nil && (!s.escalate || s.selector == ""):
+	case s.decider == agentorcav1alpha1.DispatchDeciderProvider:
+		if s.provider == "" {
+			return fmt.Errorf("%w: the provider decider needs spec.dispatch.providerRef", ErrOff)
+		}
+		if d.DecisionProviders == nil {
+			return fmt.Errorf("%w: decision provider resolver is not configured", ErrOff)
+		}
+	case d.Local == nil && (!s.escalate || (s.selector == "" && s.provider == "")):
 		// A tenant on the local decider never has requests sent out of the
 		// cluster unless it asked for that with escalate.
 		return fmt.Errorf("%w: no local decision service is deployed", ErrOff)
@@ -105,19 +121,48 @@ func (d *Dispatcher) available(s settings) error {
 	return nil
 }
 
-// decider is the tenant's: the local one, a model of its ModelSelector, or the
-// local one with the model behind it.
+// decider is the tenant's: the local one, a decision ModelProvider, a model of
+// its ModelSelector, or the local one with one of those behind it.
 func (d *Dispatcher) decider(t Tenant, s settings) decision.Decider {
-	judge := &selectorDecider{d: d, tenant: t, settings: s}
+	var remote decision.Decider
+	if s.decider == agentorcav1alpha1.DispatchDeciderProvider || (s.provider != "" && s.selector == "") {
+		remote = &providerDispatchDecider{d: d, tenant: t, settings: s}
+	} else {
+		remote = &selectorDecider{d: d, tenant: t, settings: s}
+	}
 	switch {
-	case s.decider == agentorcav1alpha1.DispatchDeciderModelSelector:
-		return judge
-	case !s.escalate || s.selector == "":
+	case s.decider == agentorcav1alpha1.DispatchDeciderModelSelector,
+		s.decider == agentorcav1alpha1.DispatchDeciderProvider:
+		return remote
+	case !s.escalate || (s.selector == "" && s.provider == ""):
 		return d.Local
 	case d.Local == nil:
-		return judge
+		return remote
 	}
-	return decision.Escalating{First: d.Local, Second: judge, Threshold: s.threshold}
+	return decision.Escalating{First: d.Local, Second: remote, Threshold: s.threshold}
+}
+
+// providerDispatchDecider asks a tenant's decision-protocol ModelProvider.
+type providerDispatchDecider struct {
+	d        *Dispatcher
+	tenant   Tenant
+	settings settings
+}
+
+func (p *providerDispatchDecider) Decide(ctx context.Context, req decision.Request) (decision.Response, error) {
+	if p.d.DecisionProviders == nil {
+		return decision.Response{Provider: p.settings.provider}, fmt.Errorf("decision provider resolver is not configured")
+	}
+	caller := tenancy.Caller{TenantID: p.tenant.ID, TenantName: p.tenant.Name, Namespaces: p.tenant.Namespaces}
+	resolved, err := p.d.DecisionProviders.Resolve(ctx, caller, p.settings.providerNamespace, p.settings.provider)
+	if err != nil {
+		slog.Warn("dispatch: the tenant's decision ModelProvider", "tenant", p.tenant.ID, "provider", p.settings.provider, "err", err)
+		return decision.Response{Provider: p.settings.provider}, err
+	}
+	return providerdecider.ProviderDecider{
+		Provider: resolved,
+		Guard:    p.d.budgetGuard(ctx, p.tenant, p.settings),
+	}.Decide(ctx, req)
 }
 
 // selectorDecider asks a model of the tenant's ModelSelector. It resolves the

@@ -99,9 +99,9 @@ func validateWorkflowSandbox(spec *agentorcav1alpha1.AgentWorkflowSpec) []string
 		if step.Sandbox != "" && step.Sandbox != agentorcav1alpha1.WorkflowStepSandboxShared && step.Sandbox != agentorcav1alpha1.WorkflowStepSandboxFresh {
 			add("step %q has unknown sandbox placement %q", step.Name, step.Sandbox)
 		}
-		if stepType(&step) == agentorcav1alpha1.WorkflowStepTypeApproval {
+		if stepType(&step) == agentorcav1alpha1.WorkflowStepTypeApproval || stepType(&step) == agentorcav1alpha1.WorkflowStepTypeDecision {
 			if step.Sandbox != "" {
-				add("step %q is an approval step and cannot set sandbox", step.Name)
+				add("step %q is a %s step and cannot set sandbox", step.Name, stepType(&step))
 			}
 			continue
 		}

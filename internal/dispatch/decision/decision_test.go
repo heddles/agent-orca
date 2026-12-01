@@ -2,10 +2,12 @@ package decision
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +18,7 @@ func route() Question {
 }
 
 func request() Request {
-	return Request{State: "the pager went off", Questions: map[string]Question{"agent": route()}}
+	return Request{State: TextState("the pager went off"), Questions: map[string]Question{"agent": route()}}
 }
 
 func TestValidate(t *testing.T) {
@@ -28,13 +30,35 @@ func TestValidate(t *testing.T) {
 		many[strings.Repeat("k", i+1)] = ""
 	}
 	for name, mutate := range map[string]func(*Request){
-		"empty state":  func(r *Request) { r.State = "" },
-		"huge state":   func(r *Request) { r.State = strings.Repeat("a", MaxStateBytes+1) },
-		"bad utf8":     func(r *Request) { r.State = "\xff" },
-		"no questions": func(r *Request) { r.Questions = nil },
-		"untyped":      func(r *Request) { r.Questions = map[string]Question{"q": {}} },
-		"no options":   func(r *Request) { r.Questions = map[string]Question{"q": {Type: TypeChoice}} },
-		"too many":     func(r *Request) { r.Questions = map[string]Question{"q": {Type: TypeChoice, Criteria: many}} },
+		"empty state":  func(r *Request) { r.State = State{} },
+		"huge state":   func(r *Request) { r.State = TextState(strings.Repeat("a", MaxStateBytes+1)) },
+		"bad utf8":     func(r *Request) { r.State = TextState("\xff") },
+		"ambiguous state": func(r *Request) {
+			r.State = State{Text: "hi", Object: json.RawMessage(`{"a":1}`)}
+		},
+		"invalid object": func(r *Request) { r.State = ObjectState(json.RawMessage(`[1,2]`)) },
+		"unknown part":   func(r *Request) { r.State = PartsState(Part{Type: "video", Text: "x"}) },
+		"empty text part": func(r *Request) {
+			r.State = PartsState(Part{Type: string(ModalityText), Text: ""})
+		},
+		"image without media": func(r *Request) {
+			r.State = PartsState(Part{Type: string(ModalityImage)})
+		},
+		"no questions":      func(r *Request) { r.Questions = nil },
+		"untyped":           func(r *Request) { r.Questions = map[string]Question{"q": {}} },
+		"unknown type":      func(r *Request) { r.Questions = map[string]Question{"q": {Type: "bogus"}} },
+		"noul no instr":     func(r *Request) { r.Questions = map[string]Question{"q": {Type: TypeNoul}} },
+		"noul with criteria": func(r *Request) {
+			r.Questions = map[string]Question{"q": {Type: TypeNoul, Instructions: "x?", Criteria: map[string]string{"a": "b"}}}
+		},
+		"score too few levels": func(r *Request) {
+			r.Questions = map[string]Question{"q": {Type: TypeScore, Scale: []string{"only one"}}}
+		},
+		"score empty level": func(r *Request) {
+			r.Questions = map[string]Question{"q": {Type: TypeScore, Scale: []string{"low", ""}}}
+		},
+		"no options": func(r *Request) { r.Questions = map[string]Question{"q": {Type: TypeChoice}} },
+		"too many":   func(r *Request) { r.Questions = map[string]Question{"q": {Type: TypeChoice, Criteria: many}} },
 		"empty key": func(r *Request) {
 			r.Questions = map[string]Question{"q": {Type: TypeChoice, Criteria: map[string]string{"": "x"}}}
 		},
@@ -50,6 +74,107 @@ func TestValidate(t *testing.T) {
 		if err := r.Validate(); !errors.Is(err, ErrInvalidRequest) {
 			t.Errorf("%s: got %v", name, err)
 		}
+	}
+
+	// Valid noul, score, object state, and multimodal parts state.
+	for name, r := range map[string]Request{
+		"noul": {
+			State:     TextState("payload"),
+			Questions: map[string]Question{"safe": {Type: TypeNoul, Instructions: "Is this unsafe?"}},
+		},
+		"score": {
+			State:     ObjectState(json.RawMessage(`{"ticket":"server down"}`)),
+			Questions: map[string]Question{"sev": {Type: TypeScore, Instructions: "Severity", Scale: []string{"low", "med", "high"}}},
+		},
+		"parts text and image": {
+			State: PartsState(
+				Part{Type: string(ModalityText), Text: "check this"},
+				Part{Type: string(ModalityImage), Media: &MediaPart{URL: "https://example.com/a.png", MIMEType: "image/png"}},
+			),
+			Questions: map[string]Question{"safe": {Type: TypeNoul, Instructions: "Unsafe?"}},
+		},
+	} {
+		if err := r.Validate(); err != nil {
+			t.Errorf("%s: unexpected error: %v", name, err)
+		}
+	}
+}
+
+func TestStateJSONAndModalities(t *testing.T) {
+	// String round-trip preserves bare JSON string format.
+	raw, err := json.Marshal(TextState("hello"))
+	if err != nil || string(raw) != `"hello"` {
+		t.Fatalf("string marshal: %s, %v", raw, err)
+	}
+	var s State
+	if err := json.Unmarshal(raw, &s); err != nil || s.Text != "hello" {
+		t.Fatalf("string unmarshal: %+v, %v", s, err)
+	}
+	if mods := s.Modalities(); !slices.Equal(mods, []Modality{ModalityText}) {
+		t.Fatalf("string modalities: %v", mods)
+	}
+
+	// Object round-trip.
+	obj := ObjectState(json.RawMessage(`{"k":"v"}`))
+	raw, err = json.Marshal(obj)
+	if err != nil || string(raw) != `{"k":"v"}` {
+		t.Fatalf("object marshal: %s, %v", raw, err)
+	}
+	if err := json.Unmarshal(raw, &s); err != nil || string(s.Object) != `{"k":"v"}` {
+		t.Fatalf("object unmarshal: %+v, %v", s, err)
+	}
+	if text, ok := s.PlainText(); !ok || text != `{"k":"v"}` {
+		t.Fatalf("object plain text: %q, %v", text, ok)
+	}
+
+	// Parts round-trip with text + audio.
+	parts := PartsState(
+		Part{Type: string(ModalityText), Text: "transcript"},
+		Part{Type: string(ModalityAudio), Media: &MediaPart{URL: "https://example.com/clip.wav", MIMEType: "audio/wav"}},
+	)
+	raw, err = json.Marshal(parts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &s); err != nil || len(s.Parts) != 2 {
+		t.Fatalf("parts unmarshal: %+v, %v", s, err)
+	}
+	if mods := s.Modalities(); !slices.Equal(mods, []Modality{ModalityAudio, ModalityText}) {
+		t.Fatalf("parts modalities: %v", mods)
+	}
+	if _, ok := s.PlainText(); ok {
+		t.Fatal("PlainText should return false when audio part is present")
+	}
+}
+
+func TestNoulAndScoreAnswers(t *testing.T) {
+	p := 0.87
+	noulQ := Question{Type: TypeNoul, Instructions: "Unsafe?"}
+	res := Response{Answers: map[string]Answer{"g": {Type: TypeNoul, Noul: &p}}}
+	if a, ok := res.NoulAnswer("g", noulQ); !ok || *a.Noul != 0.87 {
+		t.Fatalf("NoulAnswer failed: %+v, %v", a, ok)
+	}
+	bad := 1.2
+	if _, ok := (Response{Answers: map[string]Answer{"g": {Type: TypeNoul, Noul: &bad}}}).NoulAnswer("g", noulQ); ok {
+		t.Fatal("accepted out-of-range noul")
+	}
+
+	sc := 1.75
+	scoreQ := Question{Type: TypeScore, Scale: []string{"low", "med", "high"}}
+	resScore := Response{Answers: map[string]Answer{
+		"s": {Type: TypeScore, Score: &sc, Confidence: 0.9, ScaleProbabilities: []float64{0.05, 0.15, 0.80}},
+	}}
+	if a, ok := resScore.ScoreAnswer("s", scoreQ); !ok || *a.Score != 1.75 {
+		t.Fatalf("ScoreAnswer failed: %+v, %v", a, ok)
+	}
+	tooHigh := 2.5
+	if _, ok := (Response{Answers: map[string]Answer{"s": {Type: TypeScore, Score: &tooHigh}}}).ScoreAnswer("s", scoreQ); ok {
+		t.Fatal("accepted out-of-range score")
+	}
+	if _, ok := (Response{Answers: map[string]Answer{
+		"s": {Type: TypeScore, Score: &sc, ScaleProbabilities: []float64{0.5, 0.5}},
+	}}).ScoreAnswer("s", scoreQ); ok {
+		t.Fatal("accepted mismatched scale_probabilities length")
 	}
 }
 
@@ -76,7 +201,7 @@ func TestTextsAreBoundedOverTheWholeRequest(t *testing.T) {
 		q.Criteria[k] = ""
 		q.Texts[k] = OptionTexts{Examples: repeat(strings.Repeat("a", MaxTextBytes), MaxExamples)}
 	}
-	if err := (Request{State: "x", Questions: map[string]Question{"q": q}}).Validate(); !errors.Is(err, ErrInvalidRequest) {
+	if err := (Request{State: TextState("x"), Questions: map[string]Question{"q": q}}).Validate(); !errors.Is(err, ErrInvalidRequest) {
 		t.Errorf("got %v", err)
 	}
 }

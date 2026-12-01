@@ -253,7 +253,7 @@ type WorkflowSandboxStatus struct {
 }
 
 // WorkflowStepType says what a step does.
-// +kubebuilder:validation:Enum=agent;container;approval
+// +kubebuilder:validation:Enum=agent;container;approval;decision
 type WorkflowStepType string
 
 // Workflow step types.
@@ -264,6 +264,9 @@ const (
 	WorkflowStepTypeContainer WorkflowStepType = "container"
 	// WorkflowStepTypeApproval waits for a person's decision.
 	WorkflowStepTypeApproval WorkflowStepType = "approval"
+	// WorkflowStepTypeDecision calls a decision-protocol ModelProvider (no LLM or AgentRun)
+	// and deterministically routes its probabilistic answer to an output label.
+	WorkflowStepTypeDecision WorkflowStepType = "decision"
 )
 
 // WorkflowStepSandbox selects where an agent or container step runs when the
@@ -284,7 +287,9 @@ const (
 // +kubebuilder:validation:XValidation:rule="!has(self.container) || (has(self.type) && self.type == 'container')",message="the container block is only for container steps"
 // +kubebuilder:validation:XValidation:rule="!has(self.type) || self.type != 'approval' || has(self.approval)",message="an approval step needs an approval block"
 // +kubebuilder:validation:XValidation:rule="!has(self.approval) || (has(self.type) && self.type == 'approval')",message="the approval block is only for approval steps"
-// +kubebuilder:validation:XValidation:rule="!has(self.sandbox) || !has(self.type) || self.type != 'approval'",message="sandbox is only for agent and container steps"
+// +kubebuilder:validation:XValidation:rule="!has(self.type) || self.type != 'decision' || has(self.decision)",message="a decision step needs a decision block"
+// +kubebuilder:validation:XValidation:rule="!has(self.decision) || (has(self.type) && self.type == 'decision')",message="the decision block is only for decision steps"
+// +kubebuilder:validation:XValidation:rule="!has(self.sandbox) || !has(self.type) || (self.type != 'approval' && self.type != 'decision')",message="sandbox is only for agent and container steps"
 type WorkflowStep struct {
 	// Name is a unique identifier for this step within the workflow.
 	// Used in DependsOn references and template variables.
@@ -292,14 +297,15 @@ type WorkflowStep struct {
 	Name string `json:"name"`
 
 	// Type is agent (default): run an Agent; container: run a deterministic job in a
-	// pod or workflow sandbox; approval: wait for a person to approve or reject.
+	// pod or workflow sandbox; approval: wait for a person to approve or reject;
+	// decision: call a decision-protocol ModelProvider and route on its score/choice.
 	// +kubebuilder:default=agent
 	// +optional
 	Type WorkflowStepType `json:"type,omitempty"`
 
 	// Sandbox selects shared (default) or fresh execution when the workflow has
 	// spec.sandbox. A fresh sandbox is built from the workflow's checked-out commit.
-	// It has no effect on approval steps and is invalid without spec.sandbox.
+	// It has no effect on approval or decision steps and is invalid without spec.sandbox.
 	// +optional
 	Sandbox WorkflowStepSandbox `json:"sandbox,omitempty"`
 
@@ -320,6 +326,10 @@ type WorkflowStep struct {
 	// Approval describes the decision an approval step waits for.
 	// +optional
 	Approval *ApprovalStep `json:"approval,omitempty"`
+
+	// Decision describes the decision model call and routing thresholds of a decision step.
+	// +optional
+	Decision *DecisionStep `json:"decision,omitempty"`
 
 	// DependsOn lists step names that must reach a terminal phase (Succeeded or Skipped)
 	// before this step is eligible to start.
@@ -449,6 +459,129 @@ type ApprovalStep struct {
 	Timeout *metav1.Duration `json:"timeout,omitempty"`
 }
 
+// DecisionStep calls a decision-protocol ModelProvider directly from the operator
+// (no LLM call, no AgentRun) and routes the numeric/categorical answer to a
+// deterministic step output label.
+type DecisionStep struct {
+	// ProviderRef names a ModelProvider (protocol: decisions) in this namespace or
+	// the platform catalog.
+	// +kubebuilder:validation:MinLength=1
+	ProviderRef string `json:"providerRef"`
+
+	// Question defines the typed decision question to ask the model.
+	Question DecisionQuestion `json:"question"`
+
+	// Input is the text state evaluated by the model. Supports {{params.<name>}}
+	// and {{steps.<name>.output}}. Mutually exclusive with Parts.
+	// +optional
+	Input string `json:"input,omitempty"`
+
+	// Parts is an optional structured multimodal input list (text in v1; image and
+	// audio reserved for future releases). Mutually exclusive with Input.
+	// +optional
+	Parts []DecisionInputPart `json:"parts,omitempty"`
+
+	// Route maps the model's answer to an output label, evaluated top-to-bottom
+	// (first match wins). Required for noul and score questions; optional for
+	// choice questions (defaults to the winning option key).
+	// +optional
+	Route []DecisionRouteRule `json:"route,omitempty"`
+}
+
+// DecisionQuestion describes one typed question asked of a decision model.
+type DecisionQuestion struct {
+	// Type is noul (yes/no probability in [0,1]), choice (closed-set categorization),
+	// or score (expected score over ordered Scale levels).
+	// +kubebuilder:validation:Enum=noul;choice;score
+	Type string `json:"type"`
+
+	// Instructions describes what the model is deciding. Required for noul.
+	// +optional
+	Instructions string `json:"instructions,omitempty"`
+
+	// Criteria maps option key to description for type: choice.
+	// +optional
+	Criteria map[string]string `json:"criteria,omitempty"`
+
+	// Scale lists ordered rubric levels (0..N-1) for type: score.
+	// +optional
+	Scale []string `json:"scale,omitempty"`
+}
+
+// DecisionInputPart is one typed input part of a multimodal DecisionStep.
+type DecisionInputPart struct {
+	// Type is text (implemented in v1), image, or audio (reserved for future releases).
+	// +kubebuilder:validation:Enum=text;image;audio
+	Type string `json:"type"`
+
+	// Text payload when Type is "text". Supports {{params.<name>}} and {{steps.<name>.output}}.
+	// +optional
+	Text string `json:"text,omitempty"`
+}
+
+// DecisionRouteRule maps a decision answer to a deterministic output label.
+// Bounds are decimal strings (e.g. "0.03", "0.95") for Kubernetes CRD portability.
+type DecisionRouteRule struct {
+	// Min is an inclusive lower bound on noul P(yes) or score value.
+	// +kubebuilder:validation:Pattern=`^\d+(\.\d+)?$`
+	// +optional
+	Min string `json:"min,omitempty"`
+
+	// Max is an inclusive upper bound on noul P(yes) or score value.
+	// +kubebuilder:validation:Pattern=`^\d+(\.\d+)?$`
+	// +optional
+	Max string `json:"max,omitempty"`
+
+	// Choice matches a specific winning option key for type: choice.
+	// +optional
+	Choice string `json:"choice,omitempty"`
+
+	// MinProbability is an inclusive lower bound (0..1) on the matched choice's
+	// probability (or confidence if probabilities are omitted).
+	// +kubebuilder:validation:Pattern=`^(0(\.\d+)?|1(\.0+)?)$`
+	// +optional
+	MinProbability string `json:"minProbability,omitempty"`
+
+	// Output is the label written to the step's status.output when this rule matches.
+	// +kubebuilder:validation:MinLength=1
+	Output string `json:"output"`
+}
+
+// DecisionStepStatus records raw model telemetry for a decision step.
+type DecisionStepStatus struct {
+	// Provider is the resolved ModelProvider name.
+	// +optional
+	Provider string `json:"provider,omitempty"`
+	// Model is the model identifier that answered.
+	// +optional
+	Model string `json:"model,omitempty"`
+	// QuestionType is noul, choice, or score.
+	// +optional
+	QuestionType string `json:"questionType,omitempty"`
+	// Score is the raw noul P(yes) or expected score value, formatted as a decimal string.
+	// +optional
+	Score string `json:"score,omitempty"`
+	// Choice is the winning option key for a choice question.
+	// +optional
+	Choice string `json:"choice,omitempty"`
+	// Confidence is the model's reported confidence (0..1), formatted as a decimal string.
+	// +optional
+	Confidence string `json:"confidence,omitempty"`
+	// Probabilities records per-option probabilities (for choice) or per-level
+	// probabilities keyed by "0".."N-1" (for score), formatted as decimal strings.
+	// +optional
+	Probabilities map[string]string `json:"probabilities,omitempty"`
+	// InputTokens is the number of input tokens charged.
+	// +optional
+	InputTokens int `json:"inputTokens,omitempty"`
+	// OutputTokens is the number of output tokens charged.
+	// +optional
+	OutputTokens int `json:"outputTokens,omitempty"`
+	// CostUSD is the USD cost of this decision call, formatted as a decimal string.
+	// +optional
+	CostUSD string `json:"costUSD,omitempty"`
+}
+
 // WorkflowBudgetCap limits total spend across all steps.
 type WorkflowBudgetCap struct {
 	// Total is the maximum USD spend across all AgentRuns in the workflow.
@@ -527,9 +660,13 @@ type WorkflowStepStatus struct {
 	// +optional
 	Output string `json:"output,omitempty"`
 
-	// SpendUSD is the USD spend recorded on the step's current AgentRun.
+	// SpendUSD is the USD spend recorded on the step's current AgentRun or decision call.
 	// +optional
 	SpendUSD string `json:"spendUSD,omitempty"`
+
+	// Decision records raw model score, probabilities, tokens and cost for decision steps.
+	// +optional
+	Decision *DecisionStepStatus `json:"decision,omitempty"`
 
 	// Iteration is how many times the step's loop has sent it back: 0 on the first
 	// pass. Names of the step's runs, pods, jobs and sandboxes carry it from pass 1.

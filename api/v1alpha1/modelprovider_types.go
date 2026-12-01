@@ -17,26 +17,86 @@ limitations under the License.
 package v1alpha1
 
 import (
+	"slices"
+	"strings"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// ModelProviderSpec defines a connection to an LLM endpoint via a LiteLLM model string.
+// ModelProviderProtocol selects the API contract a ModelProvider speaks.
+// +kubebuilder:validation:Enum=chat;decisions
+type ModelProviderProtocol string
+
+const (
+	// ModelProviderProtocolChat is a chat-completions LLM endpoint (default).
+	ModelProviderProtocolChat ModelProviderProtocol = "chat"
+	// ModelProviderProtocolDecisions is a typed, probabilistic decision model endpoint
+	// (such as a System One / Decisions API endpoint).
+	ModelProviderProtocolDecisions ModelProviderProtocol = "decisions"
+)
+
+// Decision wire formats supported when spec.protocol is "decisions".
+const (
+	// WireFormatSystemOne is the System One / Decisions API wire format
+	// (POST {model, state, questions} -> {answers | nouls/choices/scores, usage}).
+	WireFormatSystemOne = "systemone"
+)
+
+// Canonical capability names for decision and multimodal providers.
+const (
+	CapabilityDecision = "decision"
+	CapabilityText     = "text"
+	CapabilityImage    = "image"
+	CapabilityAudio    = "audio"
+)
+
+// ModelProviderSpec defines a connection to an LLM or decision model endpoint.
+// +kubebuilder:validation:XValidation:rule="(has(self.protocol) && self.protocol != 'chat') || (has(self.litellmModel) && size(self.litellmModel) > 0)",message="spec.litellmModel is required when spec.protocol is chat"
+// +kubebuilder:validation:XValidation:rule="!has(self.protocol) || self.protocol != 'decisions' || (has(self.baseURL) && size(self.baseURL) > 0)",message="spec.baseURL is required when spec.protocol is decisions"
+// +kubebuilder:validation:XValidation:rule="!has(self.protocol) || self.protocol != 'decisions' || ((has(self.model) && size(self.model) > 0) || (has(self.litellmModel) && size(self.litellmModel) > 0))",message="spec.model (or spec.litellmModel) is required when spec.protocol is decisions"
+// +kubebuilder:validation:XValidation:rule="!has(self.wireFormat) || (has(self.protocol) && self.protocol == 'decisions')",message="spec.wireFormat is only valid when spec.protocol is decisions"
 type ModelProviderSpec struct {
-	// LiteLLMModel is the LiteLLM model identifier used to dispatch requests.
+	// Protocol selects the API contract this provider speaks: "chat" (default) for
+	// chat-completions endpoints routed through LiteLLM, or "decisions" for typed
+	// probabilistic decision models (System One-style endpoints).
+	// +kubebuilder:default=chat
+	// +optional
+	Protocol ModelProviderProtocol `json:"protocol,omitempty"`
+
+	// LiteLLMModel is the LiteLLM model identifier used to dispatch chat requests.
+	// Required when protocol is "chat" (default).
 	// Examples:
 	//   "anthropic/claude-sonnet-4-6"
 	//   "gemini/gemini-2.0-flash"
 	//   "ollama/llama3.2"
 	//   "bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0"
 	//   "openai/gpt-4o"
-	// +kubebuilder:validation:MinLength=1
-	LiteLLMModel string `json:"litellmModel"`
+	// +optional
+	LiteLLMModel string `json:"litellmModel,omitempty"`
+
+	// Model is the provider-native model identifier sent on the wire for non-chat
+	// protocols (such as "jev-latest" or "typesafe/jev-1.14" for protocol: decisions).
+	// When omitted on a decisions provider, LiteLLMModel is used as fallback.
+	// +optional
+	Model string `json:"model,omitempty"`
+
+	// WireFormat selects the wire adapter for a decisions provider. Defaults to
+	// "systemone" when protocol is "decisions".
+	// +kubebuilder:validation:Enum=systemone
+	// +optional
+	WireFormat string `json:"wireFormat,omitempty"`
 
 	// BaseURL overrides the default API endpoint derived from the LiteLLM model prefix.
-	// Use this for self-hosted models (e.g. "http://ollama.default.svc:11434")
-	// or when the provider endpoint differs from the default.
+	// Required when protocol is "decisions". Use this for self-hosted models
+	// (e.g. "http://ollama.default.svc:11434") or decision endpoints
+	// (e.g. "https://api.typesafe.ai/v1/systemone" or "https://openrouter.ai/api/alpha/decisions").
 	// +optional
 	BaseURL string `json:"baseURL,omitempty"`
+
+	// HealthPath is an optional HTTP path (e.g. "/healthz") probed with GET to check
+	// readiness of a decisions provider instead of sending a minimal decision request.
+	// +optional
+	HealthPath string `json:"healthPath,omitempty"`
 
 	// WorkspaceID is the Anthropic workspace the request is billed to. When set,
 	// the model-router sends it as the "anthropic-workspace-id" header on every
@@ -47,11 +107,13 @@ type ModelProviderSpec struct {
 	WorkspaceID string `json:"workspaceID,omitempty"`
 
 	// CredentialsRef points to the Secret containing the provider API key.
-	// The model-router sidecar mounts this secret directly; the operator never reads it.
+	// For chat providers, the model-router sidecar mounts this secret directly.
+	// For decisions providers, the operator reads this secret from the provider's own namespace.
 	CredentialsRef SecretKeyRef `json:"credentialsRef"`
 
-	// Capabilities tags this model's strengths, used by the rule-based router.
-	// Known values: reasoning, code, vision, fast, long-context, cheap
+	// Capabilities tags this model's strengths and accepted input modalities.
+	// Known values for chat: reasoning, code, vision, fast, long-context, cheap.
+	// Known values for decisions: decision, text, image, audio.
 	// +optional
 	Capabilities []string `json:"capabilities,omitempty"`
 
@@ -146,8 +208,58 @@ type ModelProviderStatus struct {
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
+// EffectiveProtocol returns the provider's protocol, defaulting to chat.
+func (s ModelProviderSpec) EffectiveProtocol() ModelProviderProtocol {
+	if s.Protocol == "" {
+		return ModelProviderProtocolChat
+	}
+	return s.Protocol
+}
+
+// EffectiveModel returns the model identifier sent to the provider.
+// For non-chat providers, spec.model takes precedence over spec.litellmModel.
+func (s ModelProviderSpec) EffectiveModel() string {
+	if m := strings.TrimSpace(s.Model); m != "" {
+		return m
+	}
+	return strings.TrimSpace(s.LiteLLMModel)
+}
+
+// EffectiveWireFormat returns the wire format for a decisions provider,
+// defaulting to systemone.
+func (s ModelProviderSpec) EffectiveWireFormat() string {
+	if s.WireFormat != "" {
+		return s.WireFormat
+	}
+	if s.EffectiveProtocol() == ModelProviderProtocolDecisions {
+		return WireFormatSystemOne
+	}
+	return ""
+}
+
+// SupportsModality reports whether the provider declares support for modality
+// ("text", "image", "audio"). For "text", when no explicit input modality
+// capability is listed on the provider, text is accepted by default; "image"
+// and "audio" are strictly opt-in and require explicit declaration.
+func (s ModelProviderSpec) SupportsModality(modality string) bool {
+	if slices.Contains(s.Capabilities, modality) {
+		return true
+	}
+	if modality != CapabilityText {
+		return false
+	}
+	// If no explicit modality capability is declared, text is supported by default.
+	for _, c := range s.Capabilities {
+		if c == CapabilityText || c == CapabilityImage || c == CapabilityAudio {
+			return false
+		}
+	}
+	return true
+}
+
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
+// +kubebuilder:printcolumn:name="Protocol",type=string,JSONPath=`.spec.protocol`
 // +kubebuilder:printcolumn:name="Model",type=string,JSONPath=`.spec.litellmModel`
 // +kubebuilder:printcolumn:name="Ready",type=boolean,JSONPath=`.status.ready`
 // +kubebuilder:printcolumn:name="Latency",type=string,JSONPath=`.spec.latencyProfile`

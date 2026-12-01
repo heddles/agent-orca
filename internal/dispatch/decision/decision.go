@@ -27,10 +27,14 @@ limitations under the License.
 package decision
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -38,8 +42,21 @@ import (
 const (
 	// TypeChoice asks for one of the keys of Criteria.
 	TypeChoice = "choice"
+	// TypeNoul asks a yes/no question and returns P(yes) in [0, 1].
+	TypeNoul = "noul"
+	// TypeScore asks for an expected score over ordered Scale levels (0..N-1).
+	TypeScore = "score"
 	// TypeRefusal answers a question the decider could not or would not answer.
 	TypeRefusal = "refusal"
+)
+
+// Modality names an input modality a decision model may accept.
+type Modality string
+
+const (
+	ModalityText  Modality = "text"
+	ModalityImage Modality = "image"
+	ModalityAudio Modality = "audio"
 )
 
 // Limits on a request. A decider may be shared by every tenant, so one request
@@ -48,6 +65,8 @@ const (
 	MaxStateBytes     = 64 << 10
 	MaxQuestions      = 4
 	MaxOptions        = 128
+	MaxScaleLevels    = 64
+	MaxParts          = 32
 	MaxCriterionBytes = 4 << 10
 	MaxKeyBytes       = 253 + 1 + 253 // namespace/name
 	// Limits on Question.Texts: per option, per text, and over a request.
@@ -57,12 +76,134 @@ const (
 	MaxTotalTextBytes = 2 << 20
 )
 
+// MediaPart carries or references binary media for image or audio inputs.
+// Concrete wire encodings are added when image/audio adapters are implemented.
+type MediaPart struct {
+	MIMEType string `json:"mime_type,omitempty"`
+	URL      string `json:"url,omitempty"`
+	Data     []byte `json:"data,omitempty"`
+}
+
+// Part is one typed piece of a multimodal State.
+type Part struct {
+	// Type is "text", "image", or "audio".
+	Type  string     `json:"type"`
+	Text  string     `json:"text,omitempty"`
+	Media *MediaPart `json:"media,omitempty"`
+}
+
+// State is the untrusted input being decided about: plain text, a JSON object,
+// or an ordered list of typed parts (text, image, audio).
+//
+// On the wire it marshals directly as a JSON string, JSON object, or JSON array
+// of Parts, matching the System One / Decisions API and preserving compatibility
+// with plain-string callers.
+type State struct {
+	Text   string
+	Object json.RawMessage
+	Parts  []Part
+}
+
+// TextState builds a plain-text State.
+func TextState(s string) State { return State{Text: s} }
+
+// ObjectState builds a JSON-object State.
+func ObjectState(raw json.RawMessage) State { return State{Object: raw} }
+
+// PartsState builds a typed-parts State.
+func PartsState(parts ...Part) State { return State{Parts: parts} }
+
+// IsEmpty reports whether no input form is populated.
+func (s State) IsEmpty() bool {
+	return s.Text == "" && len(bytes.TrimSpace(s.Object)) == 0 && len(s.Parts) == 0
+}
+
+// Modalities returns the unique, sorted input modalities required by s.
+func (s State) Modalities() []Modality {
+	if s.Text != "" || len(bytes.TrimSpace(s.Object)) > 0 {
+		return []Modality{ModalityText}
+	}
+	if len(s.Parts) == 0 {
+		return nil
+	}
+	seen := map[Modality]bool{}
+	var out []Modality
+	for _, p := range s.Parts {
+		m := Modality(p.Type)
+		if !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// PlainText extracts a plain-text representation of s for text-only deciders.
+// It returns false when s contains non-text parts (such as image or audio).
+func (s State) PlainText() (string, bool) {
+	if s.Text != "" {
+		return s.Text, true
+	}
+	if trimmed := bytes.TrimSpace(s.Object); len(trimmed) > 0 {
+		return string(trimmed), true
+	}
+	if len(s.Parts) == 0 {
+		return "", true
+	}
+	texts := make([]string, 0, len(s.Parts))
+	for _, p := range s.Parts {
+		if p.Type != string(ModalityText) {
+			return "", false
+		}
+		texts = append(texts, p.Text)
+	}
+	return strings.Join(texts, "\n"), true
+}
+
+// MarshalJSON encodes State as a JSON string, JSON object, or JSON array of Parts.
+func (s State) MarshalJSON() ([]byte, error) {
+	switch {
+	case len(s.Parts) > 0:
+		return json.Marshal(s.Parts)
+	case len(bytes.TrimSpace(s.Object)) > 0:
+		return bytes.TrimSpace(s.Object), nil
+	default:
+		return json.Marshal(s.Text)
+	}
+}
+
+// UnmarshalJSON decodes a JSON string, JSON object, or JSON array of Parts into State.
+func (s *State) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	*s = State{}
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	switch trimmed[0] {
+	case '"':
+		return json.Unmarshal(trimmed, &s.Text)
+	case '{':
+		if !json.Valid(trimmed) {
+			return errors.New("state is not a valid JSON object")
+		}
+		s.Object = append(json.RawMessage(nil), trimmed...)
+		return nil
+	case '[':
+		return json.Unmarshal(trimmed, &s.Parts)
+	default:
+		return errors.New("state must be a JSON string, object, or array of parts")
+	}
+}
+
 // Question is one thing to decide about the state.
 type Question struct {
 	Type         string `json:"type"`
 	Instructions string `json:"instructions,omitempty"`
 	// Criteria describes each option of a choice, by option key.
 	Criteria map[string]string `json:"criteria,omitempty"`
+	// Scale lists the ordered rubric levels (0..N-1) of a score question.
+	Scale []string `json:"scale,omitempty"`
 	// Texts optionally gives options of a choice as separate pieces, for a
 	// decider that matches pieces rather than reading a description. Its keys
 	// are keys of Criteria. A decider may use Criteria alone.
@@ -82,7 +223,7 @@ type Request struct {
 	// Tenant scopes whatever the decider caches. It is never sent to a model.
 	Tenant string `json:"tenant,omitempty"`
 	// State is the input being decided about. It is untrusted.
-	State     string              `json:"state"`
+	State     State               `json:"state"`
 	Questions map[string]Question `json:"questions"`
 }
 
@@ -91,9 +232,17 @@ type Answer struct {
 	// Type is the question's type, or TypeRefusal.
 	Type   string `json:"type"`
 	Choice string `json:"choice,omitempty"`
-	// Probabilities compare the options with each other and sum to about 1.
+	// Noul is P(yes) in [0, 1] for TypeNoul.
+	Noul *float64 `json:"noul,omitempty"`
+	// Score is the expected score in [0, len(Scale)-1] for TypeScore.
+	Score *float64 `json:"score,omitempty"`
+	// Probabilities compare the options of a choice with each other and sum to about 1.
 	Probabilities map[string]float64 `json:"probabilities,omitempty"`
-	// Confidence is how sure the decider is of Choice, from 0 to 1.
+	// ScaleProbabilities gives the probability per ordered rubric level for TypeScore.
+	ScaleProbabilities []float64 `json:"scale_probabilities,omitempty"`
+	// Legend echoes the ordered rubric levels for TypeScore when provided.
+	Legend []string `json:"legend,omitempty"`
+	// Confidence is how sure the decider is of Choice or Score, from 0 to 1.
 	Confidence float64 `json:"confidence"`
 	// Fit is how well Choice suits the state on its own, from 0 to 1. Nil when
 	// the decider cannot tell.
@@ -129,19 +278,87 @@ type Decider interface {
 // ErrInvalidRequest is wrapped by every error about a malformed request.
 var ErrInvalidRequest = errors.New("invalid decision request")
 
+// ErrUnsupportedModality is returned when a request includes an input modality
+// (such as image or audio) that the provider or adapter does not support.
+var ErrUnsupportedModality = errors.New("unsupported decision input modality")
+
 func invalid(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalidRequest, fmt.Sprintf(format, a...))
 }
 
+func validateState(s State) error {
+	forms := 0
+	if s.Text != "" {
+		forms++
+	}
+	if len(bytes.TrimSpace(s.Object)) > 0 {
+		forms++
+	}
+	if len(s.Parts) > 0 {
+		forms++
+	}
+	if forms == 0 {
+		return invalid("state is empty")
+	}
+	if forms > 1 {
+		return invalid("state must use only one of text, object, or parts")
+	}
+	if s.Text != "" {
+		if len(s.Text) > MaxStateBytes {
+			return invalid("state is over %d bytes", MaxStateBytes)
+		}
+		if !utf8.ValidString(s.Text) {
+			return invalid("state is not valid UTF-8")
+		}
+		return nil
+	}
+	if obj := bytes.TrimSpace(s.Object); len(obj) > 0 {
+		if len(obj) > MaxStateBytes {
+			return invalid("state is over %d bytes", MaxStateBytes)
+		}
+		if !utf8.Valid(obj) || obj[0] != '{' || !json.Valid(obj) {
+			return invalid("state object is not valid JSON")
+		}
+		return nil
+	}
+	if len(s.Parts) > MaxParts {
+		return invalid("state has more than %d parts", MaxParts)
+	}
+	totalBytes := 0
+	for i, p := range s.Parts {
+		switch Modality(p.Type) {
+		case ModalityText:
+			if p.Text == "" || !utf8.ValidString(p.Text) {
+				return invalid("state part %d has empty or invalid text", i)
+			}
+			if p.Media != nil {
+				return invalid("state part %d is text and cannot carry media", i)
+			}
+			totalBytes += len(p.Text)
+		case ModalityImage, ModalityAudio:
+			if p.Text != "" {
+				return invalid("state part %d is %s and cannot carry text", i, p.Type)
+			}
+			if p.Media == nil || (p.Media.URL == "" && len(p.Media.Data) == 0) {
+				return invalid("state part %d (%s) needs media.url or media.data", i, p.Type)
+			}
+			totalBytes += len(p.Media.URL) + len(p.Media.Data)
+		default:
+			return invalid("state part %d has unknown type %q", i, p.Type)
+		}
+	}
+	if totalBytes > MaxStateBytes {
+		return invalid("state is over %d bytes", MaxStateBytes)
+	}
+	return nil
+}
+
 // Validate checks a request against the limits.
 func (r Request) Validate() error {
+	if err := validateState(r.State); err != nil {
+		return err
+	}
 	switch {
-	case r.State == "":
-		return invalid("state is empty")
-	case len(r.State) > MaxStateBytes:
-		return invalid("state is over %d bytes", MaxStateBytes)
-	case !utf8.ValidString(r.State):
-		return invalid("state is not valid UTF-8")
 	case len(r.Questions) == 0:
 		return invalid("there are no questions")
 	case len(r.Questions) > MaxQuestions:
@@ -149,47 +366,77 @@ func (r Request) Validate() error {
 	}
 	textBytes := 0
 	for id, q := range r.Questions {
-		for k, texts := range q.Texts {
-			if _, offered := q.Criteria[k]; !offered {
-				return invalid("question %q has texts for an option it does not offer", id)
-			}
-			if len(texts.Descriptions) > MaxDescriptions || len(texts.Examples) > MaxExamples {
-				return invalid("an option of question %q has more than %d descriptions or %d examples", id, MaxDescriptions, MaxExamples)
-			}
-			for _, list := range [][]string{texts.Descriptions, texts.Examples} {
-				for _, t := range list {
-					if t == "" || len(t) > MaxTextBytes || !utf8.ValidString(t) {
-						return invalid("an option of question %q has an empty, oversized or invalid text", id)
-					}
-					textBytes += len(t)
-				}
-			}
-		}
-		if textBytes > MaxTotalTextBytes {
-			return invalid("the options' texts are over %d bytes", MaxTotalTextBytes)
-		}
 		if q.Type == "" {
 			return invalid("question %q has no type", id)
 		}
 		if len(q.Instructions) > MaxCriterionBytes {
 			return invalid("the instructions of question %q are over %d bytes", id, MaxCriterionBytes)
 		}
-		if q.Type != TypeChoice {
-			continue
+		if !utf8.ValidString(q.Instructions) {
+			return invalid("the instructions of question %q are not valid UTF-8", id)
 		}
-		if len(q.Criteria) == 0 {
-			return invalid("choice %q has no options", id)
-		}
-		if len(q.Criteria) > MaxOptions {
-			return invalid("choice %q has more than %d options", id, MaxOptions)
-		}
-		for k, c := range q.Criteria {
-			if k == "" || len(k) > MaxKeyBytes {
-				return invalid("choice %q has an empty or oversized option key", id)
+		switch q.Type {
+		case TypeChoice:
+			if len(q.Scale) > 0 {
+				return invalid("choice %q cannot set scale", id)
 			}
-			if len(c) > MaxCriterionBytes {
-				return invalid("option %q of choice %q is over %d bytes", k, id, MaxCriterionBytes)
+			for k, texts := range q.Texts {
+				if _, offered := q.Criteria[k]; !offered {
+					return invalid("question %q has texts for an option it does not offer", id)
+				}
+				if len(texts.Descriptions) > MaxDescriptions || len(texts.Examples) > MaxExamples {
+					return invalid("an option of question %q has more than %d descriptions or %d examples", id, MaxDescriptions, MaxExamples)
+				}
+				for _, list := range [][]string{texts.Descriptions, texts.Examples} {
+					for _, t := range list {
+						if t == "" || len(t) > MaxTextBytes || !utf8.ValidString(t) {
+							return invalid("an option of question %q has an empty, oversized or invalid text", id)
+						}
+						textBytes += len(t)
+					}
+				}
 			}
+			if textBytes > MaxTotalTextBytes {
+				return invalid("the options' texts are over %d bytes", MaxTotalTextBytes)
+			}
+			if len(q.Criteria) == 0 {
+				return invalid("choice %q has no options", id)
+			}
+			if len(q.Criteria) > MaxOptions {
+				return invalid("choice %q has more than %d options", id, MaxOptions)
+			}
+			for k, c := range q.Criteria {
+				if k == "" || len(k) > MaxKeyBytes {
+					return invalid("choice %q has an empty or oversized option key", id)
+				}
+				if len(c) > MaxCriterionBytes {
+					return invalid("option %q of choice %q is over %d bytes", k, id, MaxCriterionBytes)
+				}
+			}
+		case TypeNoul:
+			if strings.TrimSpace(q.Instructions) == "" {
+				return invalid("noul %q needs instructions", id)
+			}
+			if len(q.Criteria) > 0 || len(q.Scale) > 0 || len(q.Texts) > 0 {
+				return invalid("noul %q cannot set criteria, scale, or texts", id)
+			}
+		case TypeScore:
+			if len(q.Criteria) > 0 || len(q.Texts) > 0 {
+				return invalid("score %q cannot set criteria or texts", id)
+			}
+			if len(q.Scale) < 2 {
+				return invalid("score %q needs at least 2 scale levels", id)
+			}
+			if len(q.Scale) > MaxScaleLevels {
+				return invalid("score %q has more than %d scale levels", id, MaxScaleLevels)
+			}
+			for i, level := range q.Scale {
+				if level == "" || len(level) > MaxCriterionBytes || !utf8.ValidString(level) {
+					return invalid("scale level %d of score %q is empty, oversized, or invalid UTF-8", i, id)
+				}
+			}
+		default:
+			return invalid("question %q has unknown type %q", id, q.Type)
 		}
 	}
 	return nil
@@ -217,6 +464,47 @@ func (r Response) ChoiceAnswer(id string, q Question) (Answer, bool) {
 	for k, p := range a.Probabilities {
 		if _, offered := q.Criteria[k]; !offered || !unit(p) {
 			return Answer{}, false
+		}
+	}
+	return a, true
+}
+
+// NoulAnswer reads the answer to a noul question. It reports false for anything
+// other than a well-formed noul probability in [0, 1].
+func (r Response) NoulAnswer(id string, _ Question) (Answer, bool) {
+	a, ok := r.Answers[id]
+	if !ok || a.Type != TypeNoul || a.Noul == nil {
+		return Answer{}, false
+	}
+	if !unit(*a.Noul) || !unit(a.Confidence) {
+		return Answer{}, false
+	}
+	return a, true
+}
+
+// ScoreAnswer reads the answer to a score question. It reports false for
+// anything other than a well-formed score in [0, len(q.Scale)-1] with valid
+// probabilities (when present).
+func (r Response) ScoreAnswer(id string, q Question) (Answer, bool) {
+	a, ok := r.Answers[id]
+	if !ok || a.Type != TypeScore || a.Score == nil || len(q.Scale) < 2 {
+		return Answer{}, false
+	}
+	maxScore := float64(len(q.Scale) - 1)
+	if math.IsNaN(*a.Score) || *a.Score < 0 || *a.Score > maxScore {
+		return Answer{}, false
+	}
+	if !unit(a.Confidence) {
+		return Answer{}, false
+	}
+	if len(a.ScaleProbabilities) > 0 {
+		if len(a.ScaleProbabilities) != len(q.Scale) {
+			return Answer{}, false
+		}
+		for _, p := range a.ScaleProbabilities {
+			if !unit(p) {
+				return Answer{}, false
+			}
 		}
 	}
 	return a, true

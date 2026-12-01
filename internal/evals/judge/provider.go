@@ -77,6 +77,9 @@ func (r KubeResolver) Resolve(ctx context.Context, caller tenancy.Caller, namesp
 	if err != nil {
 		return nil, err
 	}
+	if mp.Spec.EffectiveProtocol() != agentorcav1alpha1.ModelProviderProtocolChat {
+		return nil, fmt.Errorf("%w: ModelProvider %q uses protocol %q, not chat", ErrProvider, ref, mp.Spec.EffectiveProtocol())
+	}
 	var secret corev1.Secret
 	if err := r.Reader.Get(ctx, client.ObjectKey{Namespace: mp.Namespace, Name: mp.Spec.CredentialsRef.Name}, &secret); err != nil {
 		if k8serrors.IsNotFound(err) {

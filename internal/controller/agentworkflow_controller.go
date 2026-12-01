@@ -38,6 +38,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
+	"github.com/heddles/agent-orca/internal/dispatch/providerdecider"
 	"github.com/heddles/agent-orca/internal/openshell"
 	"github.com/heddles/agent-orca/internal/tenancy"
 )
@@ -73,6 +74,9 @@ type AgentWorkflowReconciler struct {
 	GitHubApp GitHubTokenMinter
 	// ClusterDomain is the cluster DNS domain used by sandboxed agent routers.
 	ClusterDomain string
+	// DecisionProviders resolves protocol: decisions ModelProviders for decision steps.
+	// nil defaults to providerdecider.KubeResolver{Reader: r.Client}.
+	DecisionProviders providerdecider.Resolver
 }
 
 // +kubebuilder:rbac:groups=agentorca.agentorca.io,resources=agentworkflows,verbs=get;list;watch;create;update;patch;delete
@@ -216,6 +220,7 @@ func (r *AgentWorkflowReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	r.refreshWorkflowSpend(ctx, &wf)
 	anyRunning := false
 	anyFailed := false
+	requeueNow := false
 
 	for i, step := range allSteps {
 		_ = i // used only for pointer stability below
@@ -295,7 +300,30 @@ func (r *AgentWorkflowReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 			if err := r.startStep(ctx, &wf, &allSteps[i], ss); err != nil {
 				return ctrl.Result{}, err
 			}
-			anyRunning = true
+			// Decision steps (and immediate validation failures) finish synchronously.
+			switch ss.Phase {
+			case agentorcav1alpha1.WorkflowStepPhaseSucceeded:
+				if step.Loop != nil && advanceLoop(&wf, &allSteps[i], statusIndex) {
+					requeueNow = true
+					continue
+				}
+				if overage := r.budgetExceeded(&wf); overage != "" {
+					r.failWorkflow(ctx, &wf, overage)
+					return ctrl.Result{}, r.Status().Update(ctx, &wf)
+				}
+				requeueNow = true
+			case agentorcav1alpha1.WorkflowStepPhaseFailed:
+				anyFailed = true
+				if wf.Spec.OnStepFailure != onStepFailureContinue {
+					r.failWorkflow(ctx, &wf, fmt.Sprintf("step %q failed: %s", step.Name, ss.FailureReason))
+					return ctrl.Result{}, r.Status().Update(ctx, &wf)
+				}
+				requeueNow = true
+			case agentorcav1alpha1.WorkflowStepPhaseSkipped:
+				requeueNow = true
+			default:
+				anyRunning = true
+			}
 		}
 	}
 
@@ -320,6 +348,9 @@ func (r *AgentWorkflowReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		return ctrl.Result{}, r.Status().Update(ctx, &wf)
 	}
 
+	if requeueNow {
+		return ctrl.Result{Requeue: true}, r.Status().Update(ctx, &wf)
+	}
 	if anyRunning {
 		return ctrl.Result{RequeueAfter: workflowPollInterval}, r.Status().Update(ctx, &wf)
 	}
@@ -342,6 +373,8 @@ func (r *AgentWorkflowReconciler) startStep(
 		return r.startContainerStep(ctx, wf, step, ss)
 	case agentorcav1alpha1.WorkflowStepTypeApproval:
 		return r.startApprovalStep(ctx, wf, step, ss)
+	case agentorcav1alpha1.WorkflowStepTypeDecision:
+		return r.startDecisionStep(ctx, wf, step, ss)
 	}
 	if wf.Spec.Sandbox != nil && step.Sandbox == agentorcav1alpha1.WorkflowStepSandboxFresh {
 		return r.startFreshSandboxAgentStep(ctx, wf, step, ss)

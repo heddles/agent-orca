@@ -1300,7 +1300,9 @@ func (s *UIServer) handleListModelProviders(w http.ResponseWriter, r *http.Reque
 	type summary struct {
 		Name                       string        `json:"name"`
 		Namespace                  string        `json:"namespace"`
-		LiteLLMModel               string        `json:"litellmModel"`
+		Protocol                   string        `json:"protocol"`
+		LiteLLMModel               string        `json:"litellmModel,omitempty"`
+		Model                      string        `json:"model,omitempty"`
 		BaseURL                    string        `json:"baseURL,omitempty"`
 		LatencyProfile             string        `json:"latencyProfile"`
 		Capabilities               []string      `json:"capabilities"`
@@ -1315,7 +1317,9 @@ func (s *UIServer) handleListModelProviders(w http.ResponseWriter, r *http.Reque
 		out = append(out, summary{
 			Name:                       p.Name,
 			Namespace:                  p.Namespace,
+			Protocol:                   string(p.Spec.EffectiveProtocol()),
 			LiteLLMModel:               p.Spec.LiteLLMModel,
+			Model:                      p.Spec.EffectiveModel(),
 			BaseURL:                    p.Spec.BaseURL,
 			LatencyProfile:             p.Spec.LatencyProfile,
 			Capabilities:               p.Spec.Capabilities,
@@ -2270,21 +2274,23 @@ func (s *UIServer) handleGetWorkflow(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type stepStatus struct {
-		Name           string             `json:"name"`
-		Type           string             `json:"type,omitempty"`
-		AgentRef       string             `json:"agentRef"`
-		Input          string             `json:"input,omitempty"`
-		Phase          string             `json:"phase"`
-		AgentRunRef    string             `json:"agentRunRef,omitempty"`
-		Output         string             `json:"output,omitempty"`
-		SpendUSD       string             `json:"spendUSD,omitempty"`
-		FailureReason  string             `json:"failureReason,omitempty"`
-		StartTime      string             `json:"startTime,omitempty"`
-		CompletionTime string             `json:"completionTime,omitempty"`
-		Iteration      int32              `json:"iteration,omitempty"`
-		Loop           string             `json:"loop,omitempty"`
-		StaleOutput    bool               `json:"staleOutput,omitempty"`
-		Passes         []workflowPassView `json:"passes,omitempty"`
+		Name           string                                `json:"name"`
+		Type           string                                `json:"type,omitempty"`
+		AgentRef       string                                `json:"agentRef"`
+		ProviderRef    string                                `json:"providerRef,omitempty"`
+		Input          string                                `json:"input,omitempty"`
+		Phase          string                                `json:"phase"`
+		AgentRunRef    string                                `json:"agentRunRef,omitempty"`
+		Output         string                                `json:"output,omitempty"`
+		SpendUSD       string                                `json:"spendUSD,omitempty"`
+		Decision       *agentorcav1alpha1.DecisionStepStatus `json:"decision,omitempty"`
+		FailureReason  string                                `json:"failureReason,omitempty"`
+		StartTime      string                                `json:"startTime,omitempty"`
+		CompletionTime string                                `json:"completionTime,omitempty"`
+		Iteration      int32                                 `json:"iteration,omitempty"`
+		Loop           string                                `json:"loop,omitempty"`
+		StaleOutput    bool                                  `json:"staleOutput,omitempty"`
+		Passes         []workflowPassView                    `json:"passes,omitempty"`
 	}
 	type detail struct {
 		Name          string             `json:"name"`
@@ -2324,11 +2330,18 @@ func (s *UIServer) handleGetWorkflow(w http.ResponseWriter, r *http.Request) {
 	}
 
 	agentRefByStep := make(map[string]string, len(wf.Spec.Steps))
+	providerRefByStep := make(map[string]string, len(wf.Spec.Steps))
 	inputByStep := make(map[string]string, len(wf.Spec.Steps))
 	typeByStep := make(map[string]string, len(wf.Spec.Steps))
 	for _, step := range wf.Spec.Steps {
 		agentRefByStep[step.Name] = step.AgentRef
 		inputByStep[step.Name] = step.Input
+		if step.Decision != nil {
+			providerRefByStep[step.Name] = step.Decision.ProviderRef
+			if step.Decision.Input != "" {
+				inputByStep[step.Name] = step.Decision.Input
+			}
+		}
 		typeByStep[step.Name] = string(step.Type)
 	}
 
@@ -2369,11 +2382,13 @@ func (s *UIServer) handleGetWorkflow(w http.ResponseWriter, r *http.Request) {
 			Name:          ss.Name,
 			Type:          typeByStep[ss.Name],
 			AgentRef:      agentRefByStep[ss.Name],
+			ProviderRef:   providerRefByStep[ss.Name],
 			Input:         resolvedInput,
 			Phase:         string(ss.Phase),
 			AgentRunRef:   ss.AgentRunRef,
 			Output:        ss.Output,
 			SpendUSD:      ss.SpendUSD,
+			Decision:      ss.Decision,
 			FailureReason: ss.FailureReason,
 			Iteration:     ss.Iteration,
 			Loop:          loopOfStep[ss.Name],

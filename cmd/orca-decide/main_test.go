@@ -24,7 +24,7 @@ func TestHandlerServesDecisionsAndProbes(t *testing.T) {
 
 	question := decision.Question{Type: decision.TypeChoice, Criteria: map[string]string{"a": ""}}
 	res, err := decision.Client{BaseURL: srv.URL}.Decide(context.Background(), decision.Request{
-		State: "x", Questions: map[string]decision.Question{"agent": question},
+		State: decision.TextState("x"), Questions: map[string]decision.Question{"agent": question},
 	})
 	if err != nil || res.Answers["agent"].Choice != "a" {
 		t.Fatalf("got %+v, %v", res, err)

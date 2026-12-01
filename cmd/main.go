@@ -59,6 +59,7 @@ import (
 	"github.com/heddles/agent-orca/internal/controller"
 	"github.com/heddles/agent-orca/internal/dispatch"
 	"github.com/heddles/agent-orca/internal/dispatch/decision"
+	"github.com/heddles/agent-orca/internal/dispatch/providerdecider"
 	"github.com/heddles/agent-orca/internal/evals/judge"
 	evalrunner "github.com/heddles/agent-orca/internal/evals/runner"
 	"github.com/heddles/agent-orca/internal/githubapp"
@@ -723,6 +724,7 @@ func main() {
 		SandboxPlacement:   sandboxPlacement,
 		GitHubApp:          gitHubApp,
 		ClusterDomain:      os.Getenv("CLUSTER_DOMAIN"),
+		DecisionProviders:  providerdecider.KubeResolver{Reader: mgr.GetClient()},
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "AgentWorkflow")
 		os.Exit(1)
@@ -1252,7 +1254,11 @@ func inboundChannelsDisabled() bool {
 // decision.enabled) is the cluster's orca-decide; without it only tenants that
 // decide with a ModelSelector have automatic routing.
 func addDispatch(mgr ctrl.Manager, pgStore *postgresql.Store) (*dispatch.Dispatcher, error) {
-	d := &dispatch.Dispatcher{Client: mgr.GetClient(), Providers: judge.KubeResolver{Reader: mgr.GetClient()}}
+	d := &dispatch.Dispatcher{
+		Client:            mgr.GetClient(),
+		Providers:         judge.KubeResolver{Reader: mgr.GetClient()},
+		DecisionProviders: providerdecider.KubeResolver{Reader: mgr.GetClient()},
+	}
 	if url := strings.TrimSpace(os.Getenv("DECIDE_URL")); url != "" {
 		d.Local = decision.Client{BaseURL: url}
 	}

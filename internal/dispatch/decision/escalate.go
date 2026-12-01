@@ -43,11 +43,19 @@ func (e Escalating) Decide(ctx context.Context, req Request) (Response, error) {
 	again := req
 	again.Questions = map[string]Question{}
 	for id, q := range req.Questions {
-		if q.Type != TypeChoice {
-			continue
-		}
-		if a, ok := first.ChoiceAnswer(id, q); firstErr != nil || !ok || a.Confidence < e.Threshold {
-			again.Questions[id] = q
+		switch q.Type {
+		case TypeChoice:
+			if a, ok := first.ChoiceAnswer(id, q); firstErr != nil || !ok || a.Confidence < e.Threshold {
+				again.Questions[id] = q
+			}
+		case TypeNoul:
+			if _, ok := first.NoulAnswer(id, q); firstErr != nil || !ok {
+				again.Questions[id] = q
+			}
+		case TypeScore:
+			if a, ok := first.ScoreAnswer(id, q); firstErr != nil || !ok || a.Confidence < e.Threshold {
+				again.Questions[id] = q
+			}
 		}
 	}
 	if len(again.Questions) == 0 || ctx.Err() != nil {
@@ -66,7 +74,20 @@ func (e Escalating) Decide(ctx context.Context, req Request) (Response, error) {
 		maps.Copy(answers, first.Answers)
 	}
 	for id, q := range again.Questions {
-		if a, ok := second.ChoiceAnswer(id, q); secondErr == nil && ok {
+		if secondErr != nil {
+			continue
+		}
+		var a Answer
+		var ok bool
+		switch q.Type {
+		case TypeChoice:
+			a, ok = second.ChoiceAnswer(id, q)
+		case TypeNoul:
+			a, ok = second.NoulAnswer(id, q)
+		case TypeScore:
+			a, ok = second.ScoreAnswer(id, q)
+		}
+		if ok {
 			answers[id] = a
 			out.Escalated, out.Provider, out.Model = true, second.Provider, second.Model
 		}

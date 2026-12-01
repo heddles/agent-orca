@@ -63,7 +63,7 @@ func request(state string, textsByKey map[string]decision.OptionTexts) decision.
 	for k := range textsByKey {
 		q.Criteria[k] = k
 	}
-	return decision.Request{Tenant: "t", State: state, Questions: map[string]decision.Question{"agent": q}}
+	return decision.Request{Tenant: "t", State: decision.TextState(state), Questions: map[string]decision.Question{"agent": q}}
 }
 
 func decide(t *testing.T, d *Decider, req decision.Request) (decision.Response, decision.Answer) {
@@ -186,9 +186,9 @@ func TestAFailureIsNotCached(t *testing.T) {
 
 func TestOtherQuestionsAndTrivialChoices(t *testing.T) {
 	e := &words{}
-	res, err := New(e, "m", 0).Decide(context.Background(), decision.Request{State: "x", Questions: map[string]decision.Question{
+	res, err := New(e, "m", 0).Decide(context.Background(), decision.Request{State: decision.TextState("x"), Questions: map[string]decision.Question{
 		"agent": {Type: decision.TypeChoice, Criteria: map[string]string{"only": ""}},
-		"can":   {Type: "noul"},
+		"can":   {Type: decision.TypeNoul, Instructions: "Can it?"},
 	}})
 	if err != nil || res.Answers["agent"].Choice != "only" || res.Answers["can"].Type != decision.TypeRefusal {
 		t.Fatalf("got %+v, %v", res, err)
@@ -199,7 +199,7 @@ func TestOtherQuestionsAndTrivialChoices(t *testing.T) {
 }
 
 func TestAnOptionWithoutTextsUsesItsCriterion(t *testing.T) {
-	_, a := decide(t, New(&words{}, "m", 0), decision.Request{State: "input: poem", Questions: map[string]decision.Question{
+	_, a := decide(t, New(&words{}, "m", 0), decision.Request{State: decision.TextState("input: poem"), Questions: map[string]decision.Question{
 		"agent": {Type: decision.TypeChoice, Criteria: map[string]string{"a": "pod", "b": "poem"}},
 	}})
 	if a.Choice != "b" {

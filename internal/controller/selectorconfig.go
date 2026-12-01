@@ -70,6 +70,9 @@ func resolveSelectorRouting(ctx context.Context, c client.Reader, namespace stri
 		if err := c.Get(ctx, client.ObjectKey{Name: pw.Name, Namespace: namespace}, &mp); err != nil {
 			return selectorRouting{}, fmt.Errorf("getting ModelProvider %q: %w", pw.Name, err)
 		}
+		if mp.Spec.EffectiveProtocol() != agentorcav1alpha1.ModelProviderProtocolChat {
+			return selectorRouting{}, fmt.Errorf("ModelProvider %q uses protocol %q and cannot be used in a chat ModelSelector", pw.Name, mp.Spec.EffectiveProtocol())
+		}
 		seen[pw.Name] = true
 		apiKeyFile := fmt.Sprintf("%s/%s/api-key", podbuilder.ProviderSecretsDir, pw.Name)
 		out.Providers = append(out.Providers, providerConfigFromSpec(pw.Name, &mp, pw.Weight, pw.RoutingHint, apiKeyFile))

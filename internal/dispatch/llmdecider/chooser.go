@@ -77,6 +77,10 @@ func (c Chooser) Decide(ctx context.Context, req decision.Request) (decision.Res
 	if err := req.Validate(); err != nil {
 		return res, err
 	}
+	stateText, ok := req.State.PlainText()
+	if !ok {
+		return res, fmt.Errorf("%w: llm decider only supports text inputs", decision.ErrUnsupportedModality)
+	}
 	if len(c.Models) == 0 {
 		return res, errors.New("the decision ModelSelector has no usable provider")
 	}
@@ -93,7 +97,7 @@ func (c Chooser) Decide(ctx context.Context, req decision.Request) (decision.Res
 			res.Answers[id] = decision.Refusal("only choice questions are answered")
 			continue
 		}
-		prompt, err := choicePrompt(req.State, q)
+		prompt, err := choicePrompt(stateText, q)
 		if err != nil {
 			return res, err
 		}

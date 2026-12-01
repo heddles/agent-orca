@@ -43,7 +43,7 @@ func (w wordDecider) Decide(_ context.Context, req decision.Request) (decision.R
 	pick, confidence := "", 0.3
 	for key := range q.Criteria {
 		_, name, _ := strings.Cut(key, "/")
-		if strings.Contains(req.State, name) {
+		if strings.Contains(req.State.Text, name) {
 			pick, confidence = key, 0.97
 		} else if pick == "" {
 			pick = key

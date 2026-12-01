@@ -80,7 +80,7 @@ func (d *Dispatcher) Warm(ctx context.Context) {
 		}
 		// A timeout is expected for a new set: preparing it carries on.
 		if _, err := d.Local.Decide(ctx, decision.Request{
-			Tenant: id, State: warmState, Questions: map[string]decision.Question{questionID: question},
+			Tenant: id, State: decision.TextState(warmState), Questions: map[string]decision.Question{questionID: question},
 		}); err != nil {
 			slog.Debug("dispatch: warming", "tenant", id, "err", err)
 		}
