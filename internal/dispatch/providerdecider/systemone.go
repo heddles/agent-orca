@@ -80,15 +80,22 @@ type systemOneWireResponse struct {
 }
 
 type systemOneAnswer struct {
-	Type          string          `json:"type,omitempty"`
-	Choice        string          `json:"choice,omitempty"`
-	Noul          *float64        `json:"noul,omitempty"`
-	Score         *float64        `json:"score,omitempty"`
-	Probabilities json.RawMessage `json:"probabilities,omitempty"`
-	Legend        []string        `json:"legend,omitempty"`
-	Confidence    *float64        `json:"confidence,omitempty"`
-	Fit           *float64        `json:"fit,omitempty"`
-	Reason        string          `json:"reason,omitempty"`
+	Type          string                 `json:"type,omitempty"`
+	Choice        string                 `json:"choice,omitempty"`
+	Noul          *float64               `json:"noul,omitempty"`
+	Probability   *float64               `json:"probability,omitempty"`
+	Score         *float64               `json:"score,omitempty"`
+	Value         json.RawMessage        `json:"value,omitempty"`
+	Probabilities json.RawMessage        `json:"probabilities,omitempty"`
+	Legend        []string               `json:"legend,omitempty"`
+	Confidence    *float64               `json:"confidence,omitempty"`
+	Metadata      *systemOneAnswerMeta   `json:"metadata,omitempty"`
+	Fit           *float64               `json:"fit,omitempty"`
+	Reason        string                 `json:"reason,omitempty"`
+}
+
+type systemOneAnswerMeta struct {
+	Confidence *float64 `json:"confidence,omitempty"`
 }
 
 type systemOneNoul struct {
@@ -329,6 +336,10 @@ func convertUnifiedAnswer(q decision.Question, wa systemOneAnswer) decision.Answ
 	if typ == "" {
 		typ = q.Type
 	}
+	// mlx_vlm / d1 servers return "bool" with {value, probability} for noul questions.
+	if typ == "bool" {
+		typ = decision.TypeNoul
+	}
 	if typ == decision.TypeRefusal {
 		return decision.Refusal(wa.Reason)
 	}
@@ -341,8 +352,31 @@ func convertUnifiedAnswer(q decision.Question, wa systemOneAnswer) decision.Answ
 		Fit:    wa.Fit,
 		Reason: wa.Reason,
 	}
+	if ans.Type == decision.TypeNoul && ans.Noul == nil && wa.Probability != nil {
+		ans.Noul = wa.Probability
+	}
+	if rawVal := bytes.TrimSpace(wa.Value); len(rawVal) > 0 && !bytes.Equal(rawVal, []byte("null")) {
+		switch ans.Type {
+		case decision.TypeChoice:
+			if ans.Choice == "" {
+				var s string
+				if json.Unmarshal(rawVal, &s) == nil {
+					ans.Choice = s
+				}
+			}
+		case decision.TypeScore:
+			if ans.Score == nil {
+				var v float64
+				if json.Unmarshal(rawVal, &v) == nil {
+					ans.Score = &v
+				}
+			}
+		}
+	}
 	if wa.Confidence != nil {
 		ans.Confidence = *wa.Confidence
+	} else if wa.Metadata != nil && wa.Metadata.Confidence != nil {
+		ans.Confidence = *wa.Metadata.Confidence
 	}
 	rawProbs := bytes.TrimSpace(wa.Probabilities)
 	if len(rawProbs) > 0 && !bytes.Equal(rawProbs, []byte("null")) {
@@ -350,7 +384,24 @@ func convertUnifiedAnswer(q decision.Question, wa systemOneAnswer) decision.Answ
 		case '{':
 			var m map[string]float64
 			if json.Unmarshal(rawProbs, &m) == nil {
-				ans.Probabilities = m
+				if ans.Type == decision.TypeScore && len(q.Scale) > 0 {
+					// mlx_vlm returns score probabilities keyed by "0".."N-1".
+					probs := make([]float64, len(q.Scale))
+					allFound := true
+					for i := range q.Scale {
+						v, ok := m[fmt.Sprintf("%d", i)]
+						if !ok {
+							allFound = false
+							break
+						}
+						probs[i] = v
+					}
+					if allFound {
+						ans.ScaleProbabilities = probs
+					}
+				} else {
+					ans.Probabilities = m
+				}
 			}
 		case '[':
 			var s []float64

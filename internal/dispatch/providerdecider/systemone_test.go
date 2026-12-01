@@ -307,3 +307,42 @@ func TestKubeResolver(t *testing.T) {
 		t.Fatalf("expected ErrProvider for other tenant, got %v", err)
 	}
 }
+
+func TestSystemOneAdapterMLXVLMResponseFormat(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"model": "/Users/Shared/mlx-cluster/models/d1-Omni-2B-MLX-8bit",
+			"answers": {
+				"malicious": {"type": "bool", "value": true, "probability": 0.9208},
+				"team": {"type": "choice", "value": "ops", "probabilities": {"ops": 0.9661, "billing": 0.0339}, "metadata": {"confidence": 0.9661}},
+				"sev": {"type": "score", "value": 1.8721, "probabilities": {"0": 0.0254, "1": 0.0771, "2": 0.8975}, "metadata": {"confidence": 0.8975}}
+			},
+			"usage": {"input_tokens": 182, "output_tokens": 0}
+		}`))
+	}))
+	defer srv.Close()
+
+	p := ResolvedProvider{Name: "d1", Model: "/Users/Shared/mlx-cluster/models/d1-Omni-2B-MLX-8bit", BaseURL: srv.URL + "/v1/decisions"}
+	req := decision.Request{
+		State: decision.TextState("encoded powershell"),
+		Questions: map[string]decision.Question{
+			"malicious": {Type: decision.TypeNoul, Instructions: "Is this alert malicious?"},
+			"team":      {Type: decision.TypeChoice, Criteria: map[string]string{"ops": "infra", "billing": "invoices"}},
+			"sev":       {Type: decision.TypeScore, Scale: []string{"low", "med", "high"}},
+		},
+	}
+	res, err := (ProviderDecider{Provider: p}).Decide(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Decide: %v", err)
+	}
+	if a, ok := res.NoulAnswer("malicious", req.Questions["malicious"]); !ok || math.Abs(*a.Noul-0.9208) > 1e-6 {
+		t.Fatalf("noul: %+v, ok=%v", a, ok)
+	}
+	if a, ok := res.ChoiceAnswer("team", req.Questions["team"]); !ok || a.Choice != "ops" || math.Abs(a.Confidence-0.9661) > 1e-6 {
+		t.Fatalf("choice: %+v, ok=%v", a, ok)
+	}
+	if a, ok := res.ScoreAnswer("sev", req.Questions["sev"]); !ok || math.Abs(*a.Score-1.8721) > 1e-6 || len(a.ScaleProbabilities) != 3 {
+		t.Fatalf("score: %+v, ok=%v", a, ok)
+	}
+}
