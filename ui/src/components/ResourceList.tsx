@@ -100,6 +100,8 @@ export function ResourceList({ tab, namespace = 'default', selection, onSelect }
   const [deployCosts, setDeployCosts] = useState<Record<string, string>>({})
   const [loading, setLoading] = useState(false)
   const [filterText, setFilterText] = useState('')
+  // Workflows show runs by default; templates are one click away.
+  const [wfMode, setWfMode] = useState<'workflow' | 'template'>('workflow')
 
   const groupKeys = [...PHASE_GROUPS.map((g) => g.label), 'Other']
   const { open, toggle } = useAccordionState(groupKeys)
@@ -130,7 +132,7 @@ export function ResourceList({ tab, namespace = 'default', selection, onSelect }
           )
           setDeployCosts(costs)
         } else {
-          const data = await listWorkflows(namespace)
+          const data = await listWorkflows(namespace, { mode: wfMode })
           data.sort((a, b) => (b.startTime ?? '').localeCompare(a.startTime ?? '') || a.name.localeCompare(b.name))
           setWorkflows(data)
         }
@@ -144,7 +146,7 @@ export function ResourceList({ tab, namespace = 'default', selection, onSelect }
     load()
     const interval = setInterval(load, 3000)
     return () => clearInterval(interval)
-  }, [tab, namespace])
+  }, [tab, namespace, wfMode])
 
   useEffect(() => {
     setFilterText('')
@@ -270,13 +272,52 @@ export function ResourceList({ tab, namespace = 'default', selection, onSelect }
   }
 
   // workflows
+  const wfToggle = (
+    <div role="group" aria-label="Workflow kind" style={s.segmented}>
+      {(['workflow', 'template'] as const).map((m) => (
+        <button
+          key={m}
+          type="button"
+          aria-pressed={wfMode === m}
+          style={{ ...s.segment, ...(wfMode === m ? s.segmentActive : {}) }}
+          onClick={() => { if (m !== wfMode) { setWorkflows([]); setWfMode(m) } }}
+        >
+          {m === 'workflow' ? 'Runs' : 'Templates'}
+        </button>
+      ))}
+    </div>
+  )
   const filtered = q ? workflows.filter((w) => w.name.toLowerCase().includes(q)) : workflows
+  if (wfMode === 'template') {
+    return (
+      <div style={s.list}>
+        {wfToggle}
+        {filterInput}
+        {filtered.length === 0 && <div style={s.empty}>{q ? 'No templates match your filter.' : 'No workflow templates yet. A template is a reusable workflow that alerts or people can start with parameters.'}</div>}
+        {filtered.map((wf) => {
+          const active = selection?.kind === 'workflow' && selection.name === wf.name
+          return (
+            <button
+              key={wf.name}
+              type="button"
+              style={{ ...s.item, ...(active ? s.itemActive : {}) }}
+              onClick={() => onSelect({ kind: 'workflow', name: wf.name, namespace: wf.namespace })}
+            >
+              <div style={s.itemName}>{wf.name}</div>
+              <div style={s.itemSub}>{wf.stepCount} steps · {wf.parameters?.length ?? 0} parameters</div>
+            </button>
+          )
+        })}
+      </div>
+    )
+  }
   const groups = groupByPhase(filtered)
   const hasAny = filtered.length > 0
   return (
     <div style={s.list}>
+      {wfToggle}
       {filterInput}
-      {!hasAny && <div style={s.empty}>{q ? 'No workflows match your filter.' : 'No workflows yet. Workflows chain several agents into one job.'}</div>}
+      {!hasAny && <div style={s.empty}>{q ? 'No workflows match your filter.' : 'No workflow runs yet. Start one from a template, or send an alert to a workflow trigger.'}</div>}
       {PHASE_GROUPS.map((g) => {
         const items = groups.get(g.label) ?? []
         if (items.length === 0) return null
@@ -315,6 +356,26 @@ export function ResourceList({ tab, namespace = 'default', selection, onSelect }
 }
 
 const s: Record<string, React.CSSProperties> = {
+  segmented: {
+    display: 'flex',
+    gap: 2,
+    padding: 2,
+    margin: '2px 0 6px',
+    border: '1px solid var(--ds-border)',
+    borderRadius: 8,
+    background: 'var(--ds-surface)',
+  },
+  segment: {
+    flex: 1,
+    padding: '4px 8px',
+    border: 'none',
+    borderRadius: 6,
+    background: 'none',
+    color: 'var(--ds-text-secondary)',
+    fontSize: 12,
+    cursor: 'pointer',
+  },
+  segmentActive: { background: 'rgba(59,130,246,.12)', color: 'var(--ds-text-primary)', fontWeight: 600 },
   list: {
     display: 'flex',
     flexDirection: 'column',

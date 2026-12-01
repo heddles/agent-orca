@@ -19,7 +19,7 @@ export const ROUTES = {
   costs: '/operate/costs',
   routing: '/operate/routing',
   status: '/operate/status',
-  workflows: '/operate/workflows',
+  workflows: '/workflows',
   schedules: '/operate/schedules',
   settings: '/settings',
   providers: '/settings/providers',
@@ -51,7 +51,7 @@ export const liveRunPath = (ns: string, name: string) => `/runs/live/${enc(ns)}/
 export const agentRunsPath = (agent: string) => `/runs?agent=${enc(agent)}`
 /** An archived run (read from the history store). */
 export const archivedRunPath = (ns: string, name: string) => `/runs/history/${enc(ns)}/${enc(name)}`
-export const workflowPath = (ns: string, name: string) => `/operate/workflows/${enc(ns)}/${enc(name)}`
+export const workflowPath = (ns: string, name: string) => `/workflows/${enc(ns)}/${enc(name)}`
 export const providerPath = (ns: string, name: string) => `/settings/providers/${enc(ns)}/${enc(name)}`
 export const modelSelectorPath = (ns: string, name: string) => `/settings/models/${enc(ns)}/${enc(name)}`
 export const mcpServerPath = (ns: string, name: string) => `/settings/connections/mcp/${enc(ns)}/${enc(name)}`
@@ -117,7 +117,7 @@ const SELECTION_PATTERNS: [RegExp, ResourceSelection['kind']][] = [
   [/^\/runs\/live\/([^/]+)\/([^/]+)$/, 'run'],
   [/^\/agents\/published\/([^/]+)\/([^/]+)$/, 'deployment'],
   [/^\/agents\/definitions\/([^/]+)\/([^/]+)$/, 'agent'],
-  [/^\/operate\/workflows\/([^/]+)\/([^/]+)$/, 'workflow'],
+  [/^\/workflows\/([^/]+)\/([^/]+)$/, 'workflow'],
   [/^\/settings\/providers\/([^/]+)\/([^/]+)$/, 'modelprovider'],
   [/^\/settings\/models\/([^/]+)\/([^/]+)$/, 'modelselector'],
   [/^\/settings\/connections\/mcp\/([^/]+)\/([^/]+)$/, 'mcpserver'],

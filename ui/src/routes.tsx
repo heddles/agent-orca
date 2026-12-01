@@ -17,7 +17,7 @@
  *   /evaluate, /evaluate/:id                  evaluation datasets, and one with its cases and graders
  *   /evaluate/experiments, .../:id, .../:id/review   experiments, one experiment, its blind review queue
  *   /operate/{fleet,schedules,costs,routing,status}   Operate tabs (fleet is the default)
- *   /operate/workflows[/:ns/:name]            workflows
+ *   /workflows[/:ns/:name]                    workflows (templates and runs; /operate/workflows redirects here)
  *   /settings/providers[/:ns/:name]           model providers
  *   /settings/models[/:ns/:name]              model selection
  *   /settings/connections/{mcp,tools}/:ns/:name   MCP servers and tools
@@ -341,7 +341,6 @@ function OperateLayout() {
           { to: ROUTES.costs, label: 'Costs' },
           { to: ROUTES.routing, label: 'Model routing' },
           { to: ROUTES.status, label: 'System status' },
-          { to: ROUTES.workflows, label: 'Workflows' },
         ]}
       />
       <Outlet />
@@ -383,6 +382,12 @@ function WorkflowsLayout() {
       <Outlet />
     </MasterDetail>
   )
+}
+
+/** /operate/workflows moved to /workflows; keep old links working. */
+function LegacyWorkflowsRedirect() {
+  const { '*': rest = '' } = useParams()
+  return <Navigate to={rest ? `${ROUTES.workflows}/${rest}` : ROUTES.workflows} replace />
 }
 
 function WorkflowRoute() {
@@ -484,10 +489,12 @@ export function AppRoutes() {
           <Route path="costs" element={<CostsRoute />} />
           <Route path="routing" element={<RoutingRoute />} />
           <Route path="status" element={<StatusRoute />} />
-          <Route path="workflows" element={<WorkflowsLayout />}>
-            <Route index element={<SettingsIndex icon={ICON.workflow}>Choose a workflow on the left to see its steps and progress. If the list is empty, no workflows have been created yet.</SettingsIndex>} />
-            <Route path=":ns/:name" element={<WorkflowRoute />} />
-          </Route>
+          <Route path="workflows/*" element={<LegacyWorkflowsRedirect />} />
+        </Route>
+
+        <Route path="workflows" element={<WorkflowsLayout />}>
+          <Route index element={<SettingsIndex icon={ICON.workflow}>Pick a template to run it or see how alerts reach it, or pick a run to see its steps and decisions. If the list is empty, no workflows have been created yet.</SettingsIndex>} />
+          <Route path=":ns/:name" element={<WorkflowRoute />} />
         </Route>
 
         <Route path="settings" element={<SettingsLayout />}>

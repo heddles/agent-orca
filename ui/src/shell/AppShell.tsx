@@ -36,6 +36,7 @@ export function buildSidebarGroups(pendingApprovals: number, roles: Roles = null
   if (canSee(roles, 'home')) work.push({ to: ROUTES.home, label: 'Home', icon: ICON.home, end: true })
   if (canSee(roles, 'agents')) work.push({ to: ROUTES.agents, label: 'Agents', icon: ICON.agent })
   if (canSee(roles, 'runs')) work.push({ to: ROUTES.runs, label: 'Runs', icon: ICON.runs })
+  if (canSee(roles, 'workflows')) work.push({ to: ROUTES.workflows, label: 'Workflows', icon: ICON.workflow })
   if (canSee(roles, 'approvals')) {
     work.push({
       to: ROUTES.approvals, label: 'Approvals', icon: ICON.approval,
