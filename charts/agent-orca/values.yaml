@@ -85,8 +85,8 @@ operator:
     # The most USD one experiment's budget may be (EVALS_MAX_BUDGET_PER_EXPERIMENT_USD).
     maxBudgetPerExperimentUSD: 25
     # The most live cases a dataset may have for an experiment to run on it
-    # (EVALS_MAX_CASES_PER_EXPERIMENT).
-    maxCasesPerExperiment: 500
+    # (EVALS_MAX_CASES_PER_EXPERIMENT). 0 removes the cap.
+    maxCasesPerExperiment: 0
     # Experiments one tenant may have queued or running at once
     # (EVALS_MAX_ACTIVE_EXPERIMENTS_PER_TENANT).
     maxActiveExperimentsPerTenant: 2

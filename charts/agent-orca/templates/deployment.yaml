@@ -115,7 +115,7 @@ spec:
             - name: EVALS_MAX_BUDGET_PER_EXPERIMENT_USD
               value: {{ dig "maxBudgetPerExperimentUSD" 25 (.Values.operator.evals | default dict) | toString | quote }}
             - name: EVALS_MAX_CASES_PER_EXPERIMENT
-              value: {{ dig "maxCasesPerExperiment" 500 (.Values.operator.evals | default dict) | toString | quote }}
+              value: {{ dig "maxCasesPerExperiment" 0 (.Values.operator.evals | default dict) | toString | quote }}
             - name: EVALS_MAX_ACTIVE_EXPERIMENTS_PER_TENANT
               value: {{ dig "maxActiveExperimentsPerTenant" 2 (.Values.operator.evals | default dict) | toString | quote }}
             - name: EVALS_RUNNER_INTERVAL_SECONDS

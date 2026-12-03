@@ -863,8 +863,8 @@ func TestConcurrencyIsBoundedByTheExperimentAndTheTenant(t *testing.T) {
 	if len(l.Items) != 1 {
 		t.Errorf("tenant ConcurrentRuns 1: %d runs", len(l.Items))
 	}
-	// 16 is the ceiling whatever the experiment asks for.
-	if per, ten := runLimit(100, tenantLimits{}); per != 16 || ten != 16 {
+	// MaxTenantEvalRuns (50) is the ceiling whatever the experiment asks for.
+	if per, ten := runLimit(100, tenantLimits{}); per != MaxTenantEvalRuns || ten != MaxTenantEvalRuns {
 		t.Errorf("limits = %d, %d", per, ten)
 	}
 }

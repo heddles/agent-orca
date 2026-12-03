@@ -25,7 +25,7 @@ func TestEvalExperimentValidate(t *testing.T) {
 		"bad hash":       func(e *EvalExperiment) { e.Arms[0].Hash = "xyz" },
 		"negative rev":   func(e *EvalExperiment) { e.Arms[0].Revision = -1 },
 		"repeats":        func(e *EvalExperiment) { e.Repeats = 6 },
-		"concurrency":    func(e *EvalExperiment) { e.Concurrency = 17 },
+		"concurrency":    func(e *EvalExperiment) { e.Concurrency = MaxExperimentConcurrency + 1 },
 		"budget":         func(e *EvalExperiment) { e.BudgetUSD = 100 },
 		"run over total": func(e *EvalExperiment) { e.RunBudgetUSD = 6 },
 		"purpose":        func(e *EvalExperiment) { e.Purpose = "x" },
@@ -75,5 +75,9 @@ func TestEvalCheckExperimentValidate(t *testing.T) {
 	cmp.Normalize()
 	if err := cmp.Validate(EvalExperimentLimits{}); !errors.Is(err, ErrInvalidEval) {
 		t.Errorf("maxCases on a compare: %v", err)
+	}
+	if (EvalExperimentLimits{}).cases() != 0 || (EvalExperimentLimits{MaxCasesPerExperiment: 10}).cases() != 10 {
+		t.Errorf("cases limit defaults should be uncapped (0), got default=%d explicit=%d",
+			(EvalExperimentLimits{}).cases(), (EvalExperimentLimits{MaxCasesPerExperiment: 10}).cases())
 	}
 }
