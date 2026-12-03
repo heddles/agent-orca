@@ -8,7 +8,7 @@ import {
   type EvalDataset, type Experiment, type ExperimentArm,
 } from '../api/evals'
 import { listRevisions, type RevisionSummary } from '../api/revisions'
-import { listModelProviders, type ModelProviderSummary } from '../api/sse'
+import { listModelProviders, listWorkflows, type AgentWorkflowSummary, type ModelProviderSummary } from '../api/sse'
 import { canWriteEvals, useRoles } from '../lib/access'
 import { Dialog } from '../lib/dialog'
 import { ds } from '../lib/designSystem'
@@ -51,7 +51,7 @@ export function EvalExperiments() {
     <div style={{ padding: '0 24px 24px' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12 }}>
         <p style={{ margin: 0, fontSize: 13, color: ds.textSecondary }}>
-          An experiment runs two to four versions of an agent over a dataset and compares how often each gives a good answer.
+          An experiment runs one to four versions of an agent, workflow template, or decision model over a dataset and measures how often each gives a good answer.
         </p>
         {writable && <DSButton variant="primary" onClick={() => setCreating(true)}>New experiment</DSButton>}
       </div>
@@ -96,13 +96,78 @@ export function EvalExperiments() {
   )
 }
 
-type ArmKind = 'live' | 'revision' | 'model'
-interface ArmDraft { label: string; kind: ArmKind; agent: string; revision: string; modelProvider: string }
-const newArm = (kind: ArmKind = 'live', agent = ''): ArmDraft => ({ label: '', kind, agent, revision: '', modelProvider: '' })
+type ArmKind = 'live' | 'revision' | 'model' | 'workflow' | 'decisionModel'
+interface ArmDraft {
+  label: string
+  kind: ArmKind
+  agent: string
+  revision: string
+  modelProvider: string
+  workflowTemplate?: string
+  inputParam?: string
+  outputStep?: string
+  questionType?: 'noul' | 'choice' | 'score'
+  instructions?: string
+  criteriaJson?: string
+  scaleCsv?: string
+  noulThreshold?: string
+  lowLabel?: string
+  highLabel?: string
+}
+const newArm = (kind: ArmKind = 'live', agent = ''): ArmDraft => ({
+  label: '',
+  kind,
+  agent,
+  revision: '',
+  modelProvider: '',
+  workflowTemplate: '',
+  inputParam: '',
+  outputStep: '',
+  questionType: 'noul',
+  instructions: '',
+  criteriaJson: '',
+  scaleCsv: '',
+  noulThreshold: '0.50',
+  lowLabel: 'benign',
+  highLabel: 'malicious',
+})
 
 export function armFromDraft(a: ArmDraft): ExperimentArm {
+  const label = a.label.trim() || undefined
+  if (a.kind === 'workflow') {
+    const arm: ExperimentArm = { kind: 'workflow', workflowTemplate: a.workflowTemplate ?? '' }
+    if (label) arm.label = label
+    if (a.inputParam?.trim()) arm.inputParam = a.inputParam.trim()
+    if (a.outputStep?.trim()) arm.outputStep = a.outputStep.trim()
+    return arm
+  }
+  if (a.kind === 'decisionModel') {
+    const qt = a.questionType ?? 'noul'
+    const arm: ExperimentArm = {
+      kind: 'decisionModel',
+      modelProvider: a.modelProvider,
+      question: {
+        type: qt,
+        instructions: a.instructions?.trim() || undefined,
+      },
+    }
+    if (label) arm.label = label
+    if (qt === 'choice' && a.criteriaJson?.trim()) {
+      try { arm.question!.criteria = JSON.parse(a.criteriaJson) } catch { /* validated by armProblem */ }
+    }
+    if (qt === 'score' && a.scaleCsv?.trim()) {
+      arm.question!.scale = a.scaleCsv.split(',').map((s) => s.trim()).filter(Boolean)
+    }
+    if (qt === 'noul' && a.lowLabel?.trim() && a.highLabel?.trim()) {
+      arm.route = [
+        { max: a.noulThreshold?.trim() || '0.50', output: a.lowLabel.trim() },
+        { output: a.highLabel.trim() },
+      ]
+    }
+    return arm
+  }
   const arm: ExperimentArm = { agent: a.agent }
-  if (a.label.trim()) arm.label = a.label.trim()
+  if (label) arm.label = label
   if (a.kind === 'revision' && a.revision) arm.revision = Number(a.revision)
   if (a.kind === 'model' && a.modelProvider) arm.modelProvider = a.modelProvider
   return arm
@@ -111,10 +176,29 @@ export function armFromDraft(a: ArmDraft): ExperimentArm {
 const LABEL_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/
 
 function armProblem(a: ArmDraft): string {
+  if (a.label && (a.label.length > 20 || !LABEL_RE.test(a.label))) return 'A label is lower case letters, digits and dashes, at most 20 characters.'
+  if (a.kind === 'workflow') {
+    if (!a.workflowTemplate) return 'Choose a workflow template.'
+    return ''
+  }
+  if (a.kind === 'decisionModel') {
+    const qt = a.questionType ?? 'noul'
+    if (!a.modelProvider) return 'Choose a decision model provider.'
+    if (qt === 'noul' && !a.instructions?.trim()) return 'Enter instructions for the yes/no decision.'
+    if (qt === 'choice') {
+      try {
+        const c = JSON.parse(a.criteriaJson ?? '')
+        if (!c || typeof c !== 'object' || Array.isArray(c) || Object.keys(c).length < 2) return 'Enter JSON criteria with at least two options.'
+      } catch { return 'Criteria must be a JSON object mapping option keys to descriptions.' }
+    }
+    if (qt === 'score' && (a.scaleCsv ?? '').split(',').map((s) => s.trim()).filter(Boolean).length < 2) {
+      return 'Enter at least two comma-separated scale levels.'
+    }
+    return ''
+  }
   if (!a.agent) return 'Choose an agent.'
   if (a.kind === 'revision' && !a.revision) return 'Choose a saved version.'
   if (a.kind === 'model' && !a.modelProvider) return 'Choose a model.'
-  if (a.label && (a.label.length > 20 || !LABEL_RE.test(a.label))) return 'A label is lower case letters, digits and dashes, at most 20 characters.'
   return ''
 }
 
@@ -125,6 +209,7 @@ function NewExperimentDialog({ defaultNamespace, onClose, onCreated }: { default
   const [datasets, setDatasets] = useState<EvalDataset[] | null>(null)
   const [agents, setAgents] = useState<CatalogEntry[]>([])
   const [providers, setProviders] = useState<ModelProviderSummary[]>([])
+  const [templates, setTemplates] = useState<AgentWorkflowSummary[]>([])
   const [loadError, setLoadError] = useState('')
   const [datasetId, setDatasetId] = useState('')
   const [name, setName] = useState('')
@@ -153,6 +238,7 @@ function NewExperimentDialog({ defaultNamespace, onClose, onCreated }: { default
     let live = true
     getCatalog(armNamespace).then((c) => { if (live) setAgents(c.filter((a) => !a.template)) }).catch(() => {})
     listModelProviders(armNamespace).then((p) => { if (live) setProviders(p) }).catch(() => {})
+    listWorkflows(armNamespace, { mode: 'template' }).then((w) => { if (live) setTemplates(w) }).catch(() => {})
     return () => { live = false }
   }, [armNamespace])
   const setArm = (i: number, patch: Partial<ArmDraft>) => setArms((old) => old.map((a, j) => (j === i ? { ...a, ...patch } : a)))
@@ -241,11 +327,11 @@ function NewExperimentDialog({ defaultNamespace, onClose, onCreated }: { default
         )}
         {step === 1 && (
           <>
-            <p style={field.help}>The first version is the baseline: the others are compared with it. Use 2 to 4.</p>
+            <p style={field.help}>Use 1 to 4 versions: one to benchmark on its own, or two to four to compare against the first.</p>
             {arms.map((a, i) => (
-              <ArmEditor key={i} index={i} arm={a} agents={agents} providers={providers}
+              <ArmEditor key={i} index={i} arm={a} agents={agents} providers={providers} templates={templates}
                 onChange={(patch) => setArm(i, patch)}
-                onRemove={arms.length > 2 ? () => setArms((old) => old.filter((_, j) => j !== i)) : undefined} />
+                onRemove={arms.length > 1 ? () => setArms((old) => old.filter((_, j) => j !== i)) : undefined} />
             ))}
             {arms.length < 4 && <DSButton type="button" size="sm" onClick={() => setArms((old) => [...old, newArm('model', old[0]?.agent ?? '')])}>Add a version</DSButton>}
           </>
@@ -300,8 +386,8 @@ export function MissingRefs({ missing }: { missing: (MissingRef & { arm?: string
   )
 }
 
-function ArmEditor({ index, arm, agents, providers, onChange, onRemove }: {
-  index: number; arm: ArmDraft; agents: CatalogEntry[]; providers: ModelProviderSummary[]
+function ArmEditor({ index, arm, agents, providers, templates, onChange, onRemove }: {
+  index: number; arm: ArmDraft; agents: CatalogEntry[]; providers: ModelProviderSummary[]; templates: AgentWorkflowSummary[]
   onChange: (p: Partial<ArmDraft>) => void; onRemove?: () => void
 }) {
   const [revisions, setRevisions] = useState<RevisionSummary[]>([])
@@ -316,28 +402,39 @@ function ArmEditor({ index, arm, agents, providers, onChange, onRemove }: {
       .catch((e: unknown) => { if (live) { setRevisions([]); setRevError(e instanceof Error ? e.message : String(e)) } })
     return () => { live = false }
   }, [arm.kind, arm.agent, ns])
+
+  const chatProviders = providers.filter((p) => p.protocol !== 'decisions')
+  const decisionProviders = providers.filter((p) => p.protocol === 'decisions')
+  const selectedTpl = templates.find((t) => t.name === arm.workflowTemplate)
+  const tplParams = selectedTpl?.parameters ?? []
   const problem = armProblem(arm)
   const n = index + 1
+  const isAgent = arm.kind === 'live' || arm.kind === 'revision' || arm.kind === 'model'
+
   return (
     <fieldset style={{ border: '1px solid var(--ds-border)', borderRadius: 6, padding: 10, display: 'flex', flexDirection: 'column', gap: 8, margin: 0 }}>
       <legend style={{ fontSize: 12, fontWeight: 600 }}>{index === 0 ? 'Baseline (version 1)' : `Version ${n}`}</legend>
-      <Field label={`Version ${n} agent`}>
-        {(p) => (
-          <select {...p} style={field.control} value={arm.agent} onChange={(e) => onChange({ agent: e.target.value, revision: '' })}>
-            <option value="">Choose an agent…</option>
-            {agents.map((a) => <option key={`${a.namespace}/${a.name}`} value={a.name}>{a.name}</option>)}
-          </select>
-        )}
-      </Field>
       <Field label={`Version ${n} runs`}>
         {(p) => (
-          <select {...p} style={field.control} value={arm.kind} onChange={(e) => onChange({ kind: e.target.value as ArmKind })}>
+          <select {...p} style={field.control} value={arm.kind} onChange={(e) => onChange({ kind: e.target.value as ArmKind, modelProvider: '' })}>
             <option value="live">The agent as it is now</option>
             <option value="revision">A saved version of the agent</option>
             <option value="model">The agent on a different model</option>
+            <option value="workflow">A workflow template</option>
+            <option value="decisionModel">A decision model</option>
           </select>
         )}
       </Field>
+      {isAgent && (
+        <Field label={`Version ${n} agent`}>
+          {(p) => (
+            <select {...p} style={field.control} value={arm.agent} onChange={(e) => onChange({ agent: e.target.value, revision: '' })}>
+              <option value="">Choose an agent…</option>
+              {agents.map((a) => <option key={`${a.namespace}/${a.name}`} value={a.name}>{a.name}</option>)}
+            </select>
+          )}
+        </Field>
+      )}
       {arm.kind === 'revision' && (
         <Field label={`Version ${n} saved version`} error={revError ? `Could not load saved versions: ${revError}` : ''}>
           {(p) => (
@@ -353,15 +450,96 @@ function ArmEditor({ index, arm, agents, providers, onChange, onRemove }: {
           {(p) => (
             <select {...p} style={field.control} value={arm.modelProvider} onChange={(e) => onChange({ modelProvider: e.target.value })}>
               <option value="">Choose a model…</option>
-              {providers.map((m) => <option key={`${m.namespace}/${m.name}`} value={m.name}>{m.name} ({m.litellmModel})</option>)}
+              {chatProviders.map((m) => <option key={`${m.namespace}/${m.name}`} value={m.name}>{m.name} ({m.litellmModel})</option>)}
             </select>
           )}
         </Field>
       )}
+      {arm.kind === 'workflow' && (
+        <>
+          <Field label={`Version ${n} workflow template`}>
+            {(p) => (
+              <select
+                {...p}
+                style={field.control}
+                value={arm.workflowTemplate}
+                onChange={(e) => {
+                  const tpl = templates.find((t) => t.name === e.target.value)
+                  const single = tpl?.parameters?.length === 1 ? tpl.parameters[0].name : ''
+                  onChange({ workflowTemplate: e.target.value, inputParam: single })
+                }}
+              >
+                <option value="">Choose a workflow template…</option>
+                {templates.map((t) => <option key={`${t.namespace}/${t.name}`} value={t.name}>{t.name}</option>)}
+              </select>
+            )}
+          </Field>
+          {tplParams.length > 1 && (
+            <Field label={`Version ${n} input parameter`} help="Which template parameter receives each case's input.">
+              {(p) => (
+                <select {...p} style={field.control} value={arm.inputParam} onChange={(e) => onChange({ inputParam: e.target.value })}>
+                  <option value="">Choose a parameter…</option>
+                  {tplParams.map((param) => <option key={param.name} value={param.name}>{param.name}</option>)}
+                </select>
+              )}
+            </Field>
+          )}
+          <Field label={`Version ${n} output step (optional)`} help="Leave empty to grade the last step that finished.">
+            {(p) => <input {...p} style={field.control} value={arm.outputStep} onChange={(e) => onChange({ outputStep: e.target.value })} />}
+          </Field>
+        </>
+      )}
+      {arm.kind === 'decisionModel' && (
+        <>
+          <Field label={`Version ${n} decision model`}>
+            {(p) => (
+              <select {...p} style={field.control} value={arm.modelProvider} onChange={(e) => onChange({ modelProvider: e.target.value })}>
+                <option value="">Choose a decision model…</option>
+                {decisionProviders.map((m) => <option key={`${m.namespace}/${m.name}`} value={m.name}>{m.name} ({m.model || m.litellmModel})</option>)}
+              </select>
+            )}
+          </Field>
+          <Field label={`Version ${n} question type`}>
+            {(p) => (
+              <select {...p} style={field.control} value={arm.questionType} onChange={(e) => onChange({ questionType: e.target.value as 'noul' | 'choice' | 'score' })}>
+                <option value="noul">Yes / no probability (noul)</option>
+                <option value="choice">Closed-set category (choice)</option>
+                <option value="score">Ordered score (score)</option>
+              </select>
+            )}
+          </Field>
+          <Field label={`Version ${n} instructions`}>
+            {(p) => <input {...p} style={field.control} value={arm.instructions} placeholder="Is this security alert malicious?" onChange={(e) => onChange({ instructions: e.target.value })} />}
+          </Field>
+          {arm.questionType === 'noul' && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+              <Field label="Threshold (max)">
+                {(p) => <input {...p} style={field.control} value={arm.noulThreshold} onChange={(e) => onChange({ noulThreshold: e.target.value })} />}
+              </Field>
+              <Field label="Below threshold label">
+                {(p) => <input {...p} style={field.control} value={arm.lowLabel} onChange={(e) => onChange({ lowLabel: e.target.value })} />}
+              </Field>
+              <Field label="Above threshold label">
+                {(p) => <input {...p} style={field.control} value={arm.highLabel} onChange={(e) => onChange({ highLabel: e.target.value })} />}
+              </Field>
+            </div>
+          )}
+          {arm.questionType === 'choice' && (
+            <Field label={`Version ${n} criteria (JSON)`} help='Map option keys to descriptions, e.g. {"benign":"Safe","malicious":"Threat"}.'>
+              {(p) => <textarea {...p} rows={3} style={field.control} value={arm.criteriaJson} onChange={(e) => onChange({ criteriaJson: e.target.value })} />}
+            </Field>
+          )}
+          {arm.questionType === 'score' && (
+            <Field label={`Version ${n} scale levels`} help="Comma-separated ordered levels, e.g. low, medium, high.">
+              {(p) => <input {...p} style={field.control} value={arm.scaleCsv} onChange={(e) => onChange({ scaleCsv: e.target.value })} />}
+            </Field>
+          )}
+        </>
+      )}
       <Field label={`Version ${n} label (optional)`} help="Shown in the results. Defaults to arm1, arm2.">
         {(p) => <input {...p} style={field.control} value={arm.label} onChange={(e) => onChange({ label: e.target.value })} />}
       </Field>
-      {problem && arm.agent && <p style={field.help}>{problem}</p>}
+      {problem && <p style={field.help}>{problem}</p>}
       {onRemove && <div><DSButton type="button" size="sm" variant="ghost" onClick={onRemove}>Remove version {n}</DSButton></div>}
     </fieldset>
   )

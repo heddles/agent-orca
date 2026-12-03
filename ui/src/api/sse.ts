@@ -241,7 +241,9 @@ export interface MCPServerSummary {
 export interface ModelProviderSummary {
   name: string
   namespace: string
+  protocol?: 'chat' | 'decisions' | string
   litellmModel: string
+  model?: string
   baseURL?: string
   latencyProfile: string
   capabilities: string[]
