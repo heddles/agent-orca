@@ -25,6 +25,9 @@ import (
 // HarnessAgy names the Antigravity CLI (`agy`) harness.
 const HarnessAgy = "agy"
 
+// agyEventResult is the stream-json event that carries the final result.
+const agyEventResult = "result"
+
 // agyLine is one line of `agy -p --output-format stream-json`, or the single
 // envelope `--output-format json` prints. The envelope has no "event" key and
 // carries the result's fields at the top level, which the embedded agyResult
@@ -120,7 +123,7 @@ func agyEvents(l *agyLine, text map[int]*strings.Builder, called map[int]bool) [
 		return []HarnessEvent{{Kind: HarnessInit, Text: truncateText(t)}}
 	case l.Event == "step_update" && l.StepUpdate != nil:
 		return agyStepEvents(l.StepUpdate, text, called)
-	case l.Event == "result" && l.Result != nil:
+	case l.Event == agyEventResult && l.Result != nil:
 		return []HarnessEvent{agyResultEvent(l.Result)}
 	case l.Event == "" && l.Status != "":
 		// The --output-format json envelope.
@@ -216,7 +219,7 @@ func AgyResult(logs string) (text string, isError, ok bool) {
 		}
 		var r *agyResult
 		switch {
-		case l.Event == "result" && l.Result != nil:
+		case l.Event == agyEventResult && l.Result != nil:
 			r = l.Result
 		case l.Event == "" && l.Status != "":
 			r = &l.agyResult
