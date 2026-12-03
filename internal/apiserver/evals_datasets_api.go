@@ -316,6 +316,14 @@ func (s *UIServer) handleEvalDataset(w http.ResponseWriter, r *http.Request) {
 		s.exportEvalDataset(w, r, id)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "replay" {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		s.replayEvalDatasetToWorkflow(w, r, id)
+		return
+	}
 	if len(parts) >= 2 && parts[1] != "cases" {
 		s.handleEvalDatasetSub(w, r, id, parts[1:])
 		return

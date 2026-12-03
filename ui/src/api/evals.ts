@@ -157,6 +157,38 @@ export const patchDataset = (id: number, patch: { description?: string; agent?: 
 
 export const deleteDataset = (id: number) => send<void>(`${root}/datasets/${id}`, 'DELETE')
 
+export interface DatasetReplayRequest {
+  namespace?: string
+  workflowTemplate: string
+  targetParam?: string
+  inputPath?: string
+  limit?: number
+  after?: number
+  tag?: string
+  caseIds?: number[]
+  extraParameters?: Record<string, string>
+}
+
+export interface DatasetReplayRun {
+  caseId: number
+  workflowName: string
+  namespace: string
+}
+
+export interface DatasetReplayResponse {
+  datasetId: number
+  datasetName: string
+  workflowTemplate: string
+  namespace: string
+  started: number
+  runs: DatasetReplayRun[]
+  errors?: { caseId: number; error: string }[]
+}
+
+/** Feeds cases from an existing dataset into an AgentWorkflow template, like an event source. */
+export const replayDatasetToWorkflow = (datasetId: number, req: DatasetReplayRequest) =>
+  send<DatasetReplayResponse>(`${root}/datasets/${datasetId}/replay`, 'POST', req)
+
 /** Downloads the dataset's live cases as JSON lines (builder role; the export is audited). */
 export async function exportDataset(id: number): Promise<{ blob: Blob; filename: string }> {
   const res = await apiFetch(`${root}/datasets/${id}/export`, { method: 'GET' })
