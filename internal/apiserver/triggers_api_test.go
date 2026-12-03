@@ -38,8 +38,9 @@ import (
 
 // fakeTriggerStore keeps rows per tenant like the real store's scope does.
 type fakeTriggerStore struct {
-	mu   sync.Mutex
-	rows map[string]*postgresql.Trigger
+	mu         sync.Mutex
+	rows       map[string]*postgresql.Trigger
+	deliveries map[string]string
 }
 
 func newFakeTriggerStore() *fakeTriggerStore {
@@ -58,8 +59,9 @@ func (f *fakeTriggerStore) CreateTrigger(ctx context.Context, t postgresql.Trigg
 		return t, err
 	}
 	t.TenantID, t.Enabled, t.CreatedAt = scopeOf(ctx), true, time.Now()
+	t.Normalize()
 	for _, o := range f.rows {
-		if o.TenantID == t.TenantID && o.Namespace == t.Namespace && o.Agent == t.Agent && o.Name == t.Name {
+		if o.TenantID == t.TenantID && o.Namespace == t.Namespace && o.Agent == t.Agent && o.WorkflowTemplate == t.WorkflowTemplate && o.Name == t.Name {
 			return t, postgresql.ErrTriggerExists
 		}
 	}
@@ -128,6 +130,37 @@ func (f *fakeTriggerStore) RecordTriggerFire(ctx context.Context, id string, at 
 		t.LastFiredAt = &at
 		t.FireCount++
 	}
+	return nil
+}
+
+func (f *fakeTriggerStore) RecordTriggerRefusal(ctx context.Context, id, reason string, at time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if t, ok := f.rows[id]; ok && f.visible(ctx, t.TenantID) {
+		t.RefusedCount++
+		t.LastAuthError, t.LastAuthErrorAt = reason, &at
+	}
+	return nil
+}
+
+func (f *fakeTriggerStore) ClaimTriggerDelivery(_ context.Context, triggerID, _, deliveryID, workflowName string, _ time.Time) (string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.deliveries == nil {
+		f.deliveries = map[string]string{}
+	}
+	key := triggerID + "|" + deliveryID
+	if existing, dup := f.deliveries[key]; dup {
+		return existing, false, nil
+	}
+	f.deliveries[key] = workflowName
+	return "", true, nil
+}
+
+func (f *fakeTriggerStore) ReleaseTriggerDelivery(_ context.Context, triggerID, deliveryID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.deliveries, triggerID+"|"+deliveryID)
 	return nil
 }
 

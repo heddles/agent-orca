@@ -140,6 +140,8 @@ func (s *ExternalAPIServer) Handler() http.Handler {
 	// Task endpoints (authenticated via middleware).
 	mux.HandleFunc("/v1/tasks", s.handleTasks)
 	mux.HandleFunc("/v1/tasks/", s.handleTaskByID)
+	// Workflow endpoints: start a run of an AgentWorkflow template, and read it.
+	mux.HandleFunc("/v1/workflows/", s.handleWorkflowRuns)
 
 	// /admin/* is the cluster-wide admin surface. Two auth layers are stacked in
 	// front of it:

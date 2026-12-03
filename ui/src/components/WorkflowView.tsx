@@ -4,10 +4,11 @@
  */
 import React, { useEffect, useRef, useState } from 'react'
 import { STREAM_EVENT_TYPE } from '../contracts/events'
-import { answerClarification, getRun, getWorkflow, retryWorkflowStep, subscribeToRunStream, type AgentWorkflowDetail, type TraceEntry, type TraceEvent, type WorkflowLoopSummary, type WorkflowStepPass, type WorkflowStepSummary } from '../api/sse'
+import { answerClarification, getRun, getWorkflow, retryWorkflowStep, subscribeToRunStream, type AgentWorkflowDetail, type TraceEntry, type TraceEvent, type WorkflowLoopSummary, type WorkflowParameter, type WorkflowStepPass, type WorkflowStepSummary } from '../api/sse'
 import { StatusBadge } from './StatusBadge'
 import { TraceAccordion } from './TraceAccordion'
 import { DecisionCard } from './DecisionCard'
+import { EventSources } from './EventSources'
 import { WorkflowRunForm } from './WorkflowRunForm'
 import { DESIGN } from '../lib/designSystem'
 import { Icon, ICON } from '../lib/icons'
@@ -239,9 +240,9 @@ export function WorkflowView({ name, namespace }: Props) {
         </div>
       </div>
 
-      {/* Template: run it from here */}
+      {/* Template: run it manually or connect event sources */}
       {detail.mode === 'template' && (
-        <WorkflowRunForm namespace={namespace} name={name} parameters={detail.parameters ?? []} />
+        <TemplatePanel namespace={namespace} name={name} parameters={detail.parameters ?? []} />
       )}
       {detail.fromTemplate && (
         <div style={s.subtitle}>
@@ -430,6 +431,37 @@ export function WorkflowView({ name, namespace }: Props) {
         entries={stepTraceEntries}
         streaming={!viewedPassRun && (selectedStep?.phase === 'Running' || selectedStep?.phase === 'Pending')}
       />
+    </div>
+  )
+}
+
+function TemplatePanel({ namespace, name, parameters }: { namespace: string; name: string; parameters: WorkflowParameter[] }) {
+  const [tab, setTab] = useState<'run' | 'triggers'>('run')
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div role="tablist" aria-label="Template actions" style={{ display: 'flex', gap: 6 }}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'run'}
+          style={{ ...s.passChip, ...(tab === 'run' ? s.passChipActive : {}) }}
+          onClick={() => setTab('run')}
+        >
+          Run
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'triggers'}
+          style={{ ...s.passChip, ...(tab === 'triggers' ? s.passChipActive : {}) }}
+          onClick={() => setTab('triggers')}
+        >
+          Event sources
+        </button>
+      </div>
+      {tab === 'run'
+        ? <WorkflowRunForm namespace={namespace} name={name} parameters={parameters} />
+        : <EventSources workflowTemplate={{ namespace, name }} />}
     </div>
   )
 }
