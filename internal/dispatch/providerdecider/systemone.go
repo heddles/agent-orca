@@ -71,27 +71,27 @@ type systemOneQuestion struct {
 }
 
 type systemOneWireResponse struct {
-	Model   string                       `json:"model,omitempty"`
-	Answers map[string]systemOneAnswer   `json:"answers,omitempty"`
-	Nouls   map[string]systemOneNoul     `json:"nouls,omitempty"`
-	Choices map[string]systemOneChoice   `json:"choices,omitempty"`
-	Scores  map[string]systemOneScore    `json:"scores,omitempty"`
-	Usage   systemOneUsage               `json:"usage,omitempty"`
+	Model   string                     `json:"model,omitempty"`
+	Answers map[string]systemOneAnswer `json:"answers,omitempty"`
+	Nouls   map[string]systemOneNoul   `json:"nouls,omitempty"`
+	Choices map[string]systemOneChoice `json:"choices,omitempty"`
+	Scores  map[string]systemOneScore  `json:"scores,omitempty"`
+	Usage   systemOneUsage             `json:"usage,omitempty"`
 }
 
 type systemOneAnswer struct {
-	Type          string                 `json:"type,omitempty"`
-	Choice        string                 `json:"choice,omitempty"`
-	Noul          *float64               `json:"noul,omitempty"`
-	Probability   *float64               `json:"probability,omitempty"`
-	Score         *float64               `json:"score,omitempty"`
-	Value         json.RawMessage        `json:"value,omitempty"`
-	Probabilities json.RawMessage        `json:"probabilities,omitempty"`
-	Legend        []string               `json:"legend,omitempty"`
-	Confidence    *float64               `json:"confidence,omitempty"`
-	Metadata      *systemOneAnswerMeta   `json:"metadata,omitempty"`
-	Fit           *float64               `json:"fit,omitempty"`
-	Reason        string                 `json:"reason,omitempty"`
+	Type          string               `json:"type,omitempty"`
+	Choice        string               `json:"choice,omitempty"`
+	Noul          *float64             `json:"noul,omitempty"`
+	Probability   *float64             `json:"probability,omitempty"`
+	Score         *float64             `json:"score,omitempty"`
+	Value         json.RawMessage      `json:"value,omitempty"`
+	Probabilities json.RawMessage      `json:"probabilities,omitempty"`
+	Legend        []string             `json:"legend,omitempty"`
+	Confidence    *float64             `json:"confidence,omitempty"`
+	Metadata      *systemOneAnswerMeta `json:"metadata,omitempty"`
+	Fit           *float64             `json:"fit,omitempty"`
+	Reason        string               `json:"reason,omitempty"`
 }
 
 type systemOneAnswerMeta struct {

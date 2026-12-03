@@ -366,77 +366,91 @@ func (r Request) Validate() error {
 	}
 	textBytes := 0
 	for id, q := range r.Questions {
-		if q.Type == "" {
-			return invalid("question %q has no type", id)
+		if err := validateQuestion(id, q, &textBytes); err != nil {
+			return err
 		}
-		if len(q.Instructions) > MaxCriterionBytes {
-			return invalid("the instructions of question %q are over %d bytes", id, MaxCriterionBytes)
+	}
+	return nil
+}
+
+// validateQuestion checks one question. textBytes is the options' text read so
+// far across all questions, which the limit applies to.
+func validateQuestion(id string, q Question, textBytes *int) error {
+	if q.Type == "" {
+		return invalid("question %q has no type", id)
+	}
+	if len(q.Instructions) > MaxCriterionBytes {
+		return invalid("the instructions of question %q are over %d bytes", id, MaxCriterionBytes)
+	}
+	if !utf8.ValidString(q.Instructions) {
+		return invalid("the instructions of question %q are not valid UTF-8", id)
+	}
+	switch q.Type {
+	case TypeChoice:
+		return validateChoice(id, q, textBytes)
+	case TypeNoul:
+		if strings.TrimSpace(q.Instructions) == "" {
+			return invalid("noul %q needs instructions", id)
 		}
-		if !utf8.ValidString(q.Instructions) {
-			return invalid("the instructions of question %q are not valid UTF-8", id)
+		if len(q.Criteria) > 0 || len(q.Scale) > 0 || len(q.Texts) > 0 {
+			return invalid("noul %q cannot set criteria, scale, or texts", id)
 		}
-		switch q.Type {
-		case TypeChoice:
-			if len(q.Scale) > 0 {
-				return invalid("choice %q cannot set scale", id)
+	case TypeScore:
+		if len(q.Criteria) > 0 || len(q.Texts) > 0 {
+			return invalid("score %q cannot set criteria or texts", id)
+		}
+		if len(q.Scale) < 2 {
+			return invalid("score %q needs at least 2 scale levels", id)
+		}
+		if len(q.Scale) > MaxScaleLevels {
+			return invalid("score %q has more than %d scale levels", id, MaxScaleLevels)
+		}
+		for i, level := range q.Scale {
+			if level == "" || len(level) > MaxCriterionBytes || !utf8.ValidString(level) {
+				return invalid("scale level %d of score %q is empty, oversized, or invalid UTF-8", i, id)
 			}
-			for k, texts := range q.Texts {
-				if _, offered := q.Criteria[k]; !offered {
-					return invalid("question %q has texts for an option it does not offer", id)
+		}
+	default:
+		return invalid("question %q has unknown type %q", id, q.Type)
+	}
+	return nil
+}
+
+func validateChoice(id string, q Question, textBytes *int) error {
+	if len(q.Scale) > 0 {
+		return invalid("choice %q cannot set scale", id)
+	}
+	for k, texts := range q.Texts {
+		if _, offered := q.Criteria[k]; !offered {
+			return invalid("question %q has texts for an option it does not offer", id)
+		}
+		if len(texts.Descriptions) > MaxDescriptions || len(texts.Examples) > MaxExamples {
+			return invalid("an option of question %q has more than %d descriptions or %d examples", id, MaxDescriptions, MaxExamples)
+		}
+		for _, list := range [][]string{texts.Descriptions, texts.Examples} {
+			for _, t := range list {
+				if t == "" || len(t) > MaxTextBytes || !utf8.ValidString(t) {
+					return invalid("an option of question %q has an empty, oversized or invalid text", id)
 				}
-				if len(texts.Descriptions) > MaxDescriptions || len(texts.Examples) > MaxExamples {
-					return invalid("an option of question %q has more than %d descriptions or %d examples", id, MaxDescriptions, MaxExamples)
-				}
-				for _, list := range [][]string{texts.Descriptions, texts.Examples} {
-					for _, t := range list {
-						if t == "" || len(t) > MaxTextBytes || !utf8.ValidString(t) {
-							return invalid("an option of question %q has an empty, oversized or invalid text", id)
-						}
-						textBytes += len(t)
-					}
-				}
+				*textBytes += len(t)
 			}
-			if textBytes > MaxTotalTextBytes {
-				return invalid("the options' texts are over %d bytes", MaxTotalTextBytes)
-			}
-			if len(q.Criteria) == 0 {
-				return invalid("choice %q has no options", id)
-			}
-			if len(q.Criteria) > MaxOptions {
-				return invalid("choice %q has more than %d options", id, MaxOptions)
-			}
-			for k, c := range q.Criteria {
-				if k == "" || len(k) > MaxKeyBytes {
-					return invalid("choice %q has an empty or oversized option key", id)
-				}
-				if len(c) > MaxCriterionBytes {
-					return invalid("option %q of choice %q is over %d bytes", k, id, MaxCriterionBytes)
-				}
-			}
-		case TypeNoul:
-			if strings.TrimSpace(q.Instructions) == "" {
-				return invalid("noul %q needs instructions", id)
-			}
-			if len(q.Criteria) > 0 || len(q.Scale) > 0 || len(q.Texts) > 0 {
-				return invalid("noul %q cannot set criteria, scale, or texts", id)
-			}
-		case TypeScore:
-			if len(q.Criteria) > 0 || len(q.Texts) > 0 {
-				return invalid("score %q cannot set criteria or texts", id)
-			}
-			if len(q.Scale) < 2 {
-				return invalid("score %q needs at least 2 scale levels", id)
-			}
-			if len(q.Scale) > MaxScaleLevels {
-				return invalid("score %q has more than %d scale levels", id, MaxScaleLevels)
-			}
-			for i, level := range q.Scale {
-				if level == "" || len(level) > MaxCriterionBytes || !utf8.ValidString(level) {
-					return invalid("scale level %d of score %q is empty, oversized, or invalid UTF-8", i, id)
-				}
-			}
-		default:
-			return invalid("question %q has unknown type %q", id, q.Type)
+		}
+	}
+	if *textBytes > MaxTotalTextBytes {
+		return invalid("the options' texts are over %d bytes", MaxTotalTextBytes)
+	}
+	if len(q.Criteria) == 0 {
+		return invalid("choice %q has no options", id)
+	}
+	if len(q.Criteria) > MaxOptions {
+		return invalid("choice %q has more than %d options", id, MaxOptions)
+	}
+	for k, c := range q.Criteria {
+		if k == "" || len(k) > MaxKeyBytes {
+			return invalid("choice %q has an empty or oversized option key", id)
+		}
+		if len(c) > MaxCriterionBytes {
+			return invalid("option %q of choice %q is over %d bytes", k, id, MaxCriterionBytes)
 		}
 	}
 	return nil

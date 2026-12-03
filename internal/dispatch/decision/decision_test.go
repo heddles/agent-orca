@@ -30,9 +30,9 @@ func TestValidate(t *testing.T) {
 		many[strings.Repeat("k", i+1)] = ""
 	}
 	for name, mutate := range map[string]func(*Request){
-		"empty state":  func(r *Request) { r.State = State{} },
-		"huge state":   func(r *Request) { r.State = TextState(strings.Repeat("a", MaxStateBytes+1)) },
-		"bad utf8":     func(r *Request) { r.State = TextState("\xff") },
+		"empty state": func(r *Request) { r.State = State{} },
+		"huge state":  func(r *Request) { r.State = TextState(strings.Repeat("a", MaxStateBytes+1)) },
+		"bad utf8":    func(r *Request) { r.State = TextState("\xff") },
 		"ambiguous state": func(r *Request) {
 			r.State = State{Text: "hi", Object: json.RawMessage(`{"a":1}`)}
 		},
@@ -44,10 +44,10 @@ func TestValidate(t *testing.T) {
 		"image without media": func(r *Request) {
 			r.State = PartsState(Part{Type: string(ModalityImage)})
 		},
-		"no questions":      func(r *Request) { r.Questions = nil },
-		"untyped":           func(r *Request) { r.Questions = map[string]Question{"q": {}} },
-		"unknown type":      func(r *Request) { r.Questions = map[string]Question{"q": {Type: "bogus"}} },
-		"noul no instr":     func(r *Request) { r.Questions = map[string]Question{"q": {Type: TypeNoul}} },
+		"no questions":  func(r *Request) { r.Questions = nil },
+		"untyped":       func(r *Request) { r.Questions = map[string]Question{"q": {}} },
+		"unknown type":  func(r *Request) { r.Questions = map[string]Question{"q": {Type: "bogus"}} },
+		"noul no instr": func(r *Request) { r.Questions = map[string]Question{"q": {Type: TypeNoul}} },
 		"noul with criteria": func(r *Request) {
 			r.Questions = map[string]Question{"q": {Type: TypeNoul, Instructions: "x?", Criteria: map[string]string{"a": "b"}}}
 		},
@@ -115,15 +115,16 @@ func TestStateJSONAndModalities(t *testing.T) {
 	}
 
 	// Object round-trip.
-	obj := ObjectState(json.RawMessage(`{"k":"v"}`))
+	const objJSON = `{"k":"v"}`
+	obj := ObjectState(json.RawMessage(objJSON))
 	raw, err = json.Marshal(obj)
-	if err != nil || string(raw) != `{"k":"v"}` {
+	if err != nil || string(raw) != objJSON {
 		t.Fatalf("object marshal: %s, %v", raw, err)
 	}
-	if err := json.Unmarshal(raw, &s); err != nil || string(s.Object) != `{"k":"v"}` {
+	if err := json.Unmarshal(raw, &s); err != nil || string(s.Object) != objJSON {
 		t.Fatalf("object unmarshal: %+v, %v", s, err)
 	}
-	if text, ok := s.PlainText(); !ok || text != `{"k":"v"}` {
+	if text, ok := s.PlainText(); !ok || text != objJSON {
 		t.Fatalf("object plain text: %q, %v", text, ok)
 	}
 

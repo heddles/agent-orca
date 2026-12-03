@@ -58,7 +58,17 @@ func validateDecisionStep(s *agentorcav1alpha1.WorkflowStep) []string {
 	if hasInput && hasParts {
 		add("decision.input and decision.parts are mutually exclusive")
 	}
-	for i, p := range d.Parts {
+	validateDecisionParts(d.Parts, add)
+	validateDecisionQuestion(d, add)
+	validateDecisionRoute(d, add)
+	return problems
+}
+
+// decisionProblem records one problem found in a decision step.
+type decisionProblem func(format string, args ...any)
+
+func validateDecisionParts(parts []agentorcav1alpha1.DecisionInputPart, add decisionProblem) {
+	for i, p := range parts {
 		switch p.Type {
 		case agentorcav1alpha1.CapabilityText:
 			if strings.TrimSpace(p.Text) == "" {
@@ -70,7 +80,9 @@ func validateDecisionStep(s *agentorcav1alpha1.WorkflowStep) []string {
 			add("decision.parts[%d] has unknown type %q", i, p.Type)
 		}
 	}
+}
 
+func validateDecisionQuestion(d *agentorcav1alpha1.DecisionStep, add decisionProblem) {
 	q := d.Question
 	switch q.Type {
 	case decisionapi.TypeNoul:
@@ -103,7 +115,10 @@ func validateDecisionStep(s *agentorcav1alpha1.WorkflowStep) []string {
 	default:
 		add("decision.question.type %q must be noul, choice, or score", q.Type)
 	}
+}
 
+func validateDecisionRoute(d *agentorcav1alpha1.DecisionStep, add decisionProblem) {
+	q := d.Question
 	for i, rule := range d.Route {
 		if strings.TrimSpace(rule.Output) == "" {
 			add("decision.route[%d].output is required", i)
@@ -141,7 +156,6 @@ func validateDecisionStep(s *agentorcav1alpha1.WorkflowStep) []string {
 			}
 		}
 	}
-	return problems
 }
 
 // startDecisionStep executes a deterministic decision step directly from the

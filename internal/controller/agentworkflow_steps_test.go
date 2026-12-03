@@ -541,7 +541,7 @@ func TestStepShapeIsChecked(t *testing.T) {
 		"container without a block":   {agentorcav1alpha1.WorkflowStep{Name: "a", Type: agentorcav1alpha1.WorkflowStepTypeContainer}, "needs container.image"},
 		"container with an agentRef":  {agentorcav1alpha1.WorkflowStep{Name: "a", Type: agentorcav1alpha1.WorkflowStepTypeContainer, AgentRef: "x", Container: &agentorcav1alpha1.ContainerStep{Image: "i"}}, "has agentRef, input"},
 		"approval without a message":  {agentorcav1alpha1.WorkflowStep{Name: "a", Type: agentorcav1alpha1.WorkflowStepTypeApproval, Approval: &agentorcav1alpha1.ApprovalStep{}}, "needs approval.message"},
-		"agent step with a container": {agentorcav1alpha1.WorkflowStep{Name: "a", AgentRef: "x", Container: &agentorcav1alpha1.ContainerStep{Image: "i"}}, "container or approval block"},
+		"agent step with a container": {agentorcav1alpha1.WorkflowStep{Name: "a", AgentRef: "x", Container: &agentorcav1alpha1.ContainerStep{Image: "i"}}, "container, approval, or decision block"},
 		"unknown type":                {agentorcav1alpha1.WorkflowStep{Name: "a", Type: "shell"}, "unknown type"},
 	} {
 		if p := validateStepShape(&tc.step); !hasProblem(p, tc.want) {

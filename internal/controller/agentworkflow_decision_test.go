@@ -61,15 +61,15 @@ func TestEvaluateDecisionRoute(t *testing.T) {
 		}
 	}
 
-	choiceQ := decisionapi.Question{Type: decisionapi.TypeChoice, Criteria: map[string]string{"ops": "infra", "billing": "invoices"}}
-	choiceAns := decisionapi.Answer{Type: decisionapi.TypeChoice, Choice: "ops", Confidence: 0.9, Probabilities: map[string]float64{"ops": 0.9, "billing": 0.1}}
+	choiceQ := decisionapi.Question{Type: decisionapi.TypeChoice, Criteria: map[string]string{"infra": "servers", "billing": "invoices"}}
+	choiceAns := decisionapi.Answer{Type: decisionapi.TypeChoice, Choice: "infra", Confidence: 0.9, Probabilities: map[string]float64{"infra": 0.9, "billing": 0.1}}
 	// Empty route defaults to winning choice key.
-	if got, ok, err := evaluateDecisionRoute(choiceQ, choiceAns, nil); err != nil || !ok || got != "ops" {
+	if got, ok, err := evaluateDecisionRoute(choiceQ, choiceAns, nil); err != nil || !ok || got != "infra" {
 		t.Errorf("choice default: got (%q, %v, %v)", got, ok, err)
 	}
 	// Choice rule with minProbability threshold.
 	choiceRules := []agentorcav1alpha1.DecisionRouteRule{
-		{Choice: "ops", MinProbability: "0.95", Output: "page-ops"},
+		{Choice: "infra", MinProbability: "0.95", Output: "page-infra"},
 		{Output: "triage"},
 	}
 	if got, ok, err := evaluateDecisionRoute(choiceQ, choiceAns, choiceRules); err != nil || !ok || got != "triage" {
@@ -94,7 +94,7 @@ func TestDecisionWorkflowBranchesWithoutAgent(t *testing.T) {
 		if calls == 1 {
 			_, _ = w.Write([]byte(`{
 				"model": "jev-1.14",
-				"answers": {"decision": {"type": "noul", "noul": 0.42}},
+				"answers": {"decision": {"type": "noul", "noul": 0.37}},
 				"usage": {"input_tokens": 1000, "output_tokens": 0}
 			}`))
 			return
@@ -213,7 +213,7 @@ func TestDecisionWorkflowBranchesWithoutAgent(t *testing.T) {
 	for _, ss := range got.Status.Steps {
 		byName[ss.Name] = ss
 	}
-	if byName["gate"].Output != "review" || byName["gate"].Decision == nil || byName["gate"].Decision.Score != "0.42" || byName["gate"].Decision.InputTokens != 1000 {
+	if byName["gate"].Output != "review" || byName["gate"].Decision == nil || byName["gate"].Decision.Score != "0.37" || byName["gate"].Decision.InputTokens != 1000 {
 		t.Errorf("gate step status unexpected: %+v", byName["gate"])
 	}
 	if byName["allow-branch"].Phase != agentorcav1alpha1.WorkflowStepPhaseSkipped {
