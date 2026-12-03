@@ -19,12 +19,16 @@ import (
 	"github.com/heddles/agent-orca/internal/tenancy"
 )
 
-const defaultWorkflowParamMaxLength = 8192
+const (
+	defaultWorkflowParamMaxLength = 8192
+	// workflowRunSegment ends the path that starts a run from a template.
+	workflowRunSegment = "run"
+)
 
 // parseWorkflowRunPath reads /api/workflows/{namespace}/{name}/run.
 func parseWorkflowRunPath(path string) (ns, name string, ok bool) {
 	parts := strings.Split(strings.TrimPrefix(path, "/api/workflows/"), "/")
-	if len(parts) != 3 || parts[2] != "run" || parts[0] == "" || parts[1] == "" {
+	if len(parts) != 3 || parts[2] != workflowRunSegment || parts[0] == "" || parts[1] == "" {
 		return "", "", false
 	}
 	return parts[0], parts[1], true
@@ -146,7 +150,7 @@ func validateWorkflowParameters(declared []agentorcav1alpha1.WorkflowParameter, 
 				return nil, fmt.Errorf("parameter %q must be an integer", p.Name)
 			}
 		case "boolean":
-			if val != "true" && val != "false" {
+			if val != strconv.FormatBool(true) && val != strconv.FormatBool(false) {
 				return nil, fmt.Errorf("parameter %q must be true or false", p.Name)
 			}
 		}

@@ -15,9 +15,12 @@ import (
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 )
 
+// socTriage is the workflow template the tests start runs from.
+const socTriage = "soc-triage"
+
 func TestListWorkflowsModeAndEvalFiltering(t *testing.T) {
 	tpl := &agentorcav1alpha1.AgentWorkflow{
-		ObjectMeta: metav1.ObjectMeta{Name: "soc-triage", Namespace: "default"},
+		ObjectMeta: metav1.ObjectMeta{Name: socTriage, Namespace: "default"},
 		Spec: agentorcav1alpha1.AgentWorkflowSpec{
 			Mode: agentorcav1alpha1.WorkflowModeTemplate,
 			Parameters: []agentorcav1alpha1.WorkflowParameter{
@@ -29,12 +32,12 @@ func TestListWorkflowsModeAndEvalFiltering(t *testing.T) {
 	run := &agentorcav1alpha1.AgentWorkflow{
 		ObjectMeta: metav1.ObjectMeta{Name: "soc-triage-1", Namespace: "default"},
 		Spec: agentorcav1alpha1.AgentWorkflowSpec{
-			FromTemplate: &agentorcav1alpha1.WorkflowFromTemplate{Name: "soc-triage"},
+			FromTemplate: &agentorcav1alpha1.WorkflowFromTemplate{Name: socTriage},
 			Steps:        []agentorcav1alpha1.WorkflowStep{{Name: "screen", Type: agentorcav1alpha1.WorkflowStepTypeDecision}},
 		},
 		Status: agentorcav1alpha1.AgentWorkflowStatus{
 			Phase:    agentorcav1alpha1.AgentWorkflowPhaseSucceeded,
-			Template: &agentorcav1alpha1.WorkflowTemplateRevision{Name: "soc-triage", Generation: 2},
+			Template: &agentorcav1alpha1.WorkflowTemplateRevision{Name: socTriage, Generation: 2},
 		},
 	}
 	evalRun := &agentorcav1alpha1.AgentWorkflow{
@@ -78,13 +81,13 @@ func TestListWorkflowsModeAndEvalFiltering(t *testing.T) {
 
 	// mode=template returns only templates with parameters.
 	templates := get("/api/workflows?namespace=default&mode=template")
-	if len(templates) != 1 || templates[0]["name"] != "soc-triage" || templates[0]["mode"] != "template" {
+	if len(templates) != 1 || templates[0]["name"] != socTriage || templates[0]["mode"] != "template" {
 		t.Fatalf("mode=template = %v", templates)
 	}
 
 	// mode=workflow returns only runnable instances.
 	runs := get("/api/workflows?namespace=default&mode=workflow")
-	if len(runs) != 1 || runs[0]["name"] != "soc-triage-1" || runs[0]["fromTemplate"] != "soc-triage" {
+	if len(runs) != 1 || runs[0]["name"] != "soc-triage-1" || runs[0]["fromTemplate"] != socTriage {
 		t.Fatalf("mode=workflow = %v", runs)
 	}
 }
@@ -92,7 +95,7 @@ func TestListWorkflowsModeAndEvalFiltering(t *testing.T) {
 func TestRunWorkflowTemplateCreatesInstanceAndValidatesParams(t *testing.T) {
 	defPriority := "medium"
 	tpl := &agentorcav1alpha1.AgentWorkflow{
-		ObjectMeta: metav1.ObjectMeta{Name: "soc-triage", Namespace: "default"},
+		ObjectMeta: metav1.ObjectMeta{Name: socTriage, Namespace: "default"},
 		Spec: agentorcav1alpha1.AgentWorkflowSpec{
 			Mode: agentorcav1alpha1.WorkflowModeTemplate,
 			Parameters: []agentorcav1alpha1.WorkflowParameter{
@@ -145,14 +148,14 @@ func TestRunWorkflowTemplateCreatesInstanceAndValidatesParams(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
-	if resp["template"] != "soc-triage" || !strings.HasPrefix(resp["name"], "soc-triage-") {
+	if resp["template"] != socTriage || !strings.HasPrefix(resp["name"], "soc-triage-") {
 		t.Fatalf("unexpected response: %v", resp)
 	}
 	var created agentorcav1alpha1.AgentWorkflow
 	if err := c.Get(context.Background(), client.ObjectKey{Name: resp["name"], Namespace: "default"}, &created); err != nil {
 		t.Fatalf("created workflow not found: %v", err)
 	}
-	if created.Spec.FromTemplate == nil || created.Spec.FromTemplate.Name != "soc-triage" {
+	if created.Spec.FromTemplate == nil || created.Spec.FromTemplate.Name != socTriage {
 		t.Fatalf("fromTemplate = %+v", created.Spec.FromTemplate)
 	}
 	if created.Spec.FromTemplate.Parameters["alert_json"] != `{"id":1}` || created.Spec.FromTemplate.Parameters["priority"] != "high" {
