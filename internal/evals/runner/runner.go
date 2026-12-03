@@ -65,7 +65,7 @@ const (
 	// minRunBudgetUSD is the smallest per-run cap worth starting a run with.
 	minRunBudgetUSD = 0.0001
 	// MaxTenantEvalRuns is the most eval runs one tenant has active at once.
-	MaxTenantEvalRuns = 16
+	MaxTenantEvalRuns = 50
 	runnerUser        = "eval-runner"
 )
 

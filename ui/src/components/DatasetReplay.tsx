@@ -1,21 +1,28 @@
 /**
- * DatasetReplay — feed cases from an existing evaluation dataset into an AgentWorkflow
- * template, just like an Event Source does. Works in two places:
- *   1. On a Dataset page (DatasetReplayDialog): dataset is fixed, pick a workflow template.
- *   2. On a Workflow Template page (DatasetReplayForm): workflow template is fixed, pick a dataset.
+ * DatasetReplay — run an entire evaluation dataset through an AgentWorkflow template
+ * in rolling batches (backed by a durable EvalExperiment so progress, cost, results,
+ * and cancellation survive refreshes and restarts).
+ *
+ * Also provides DatasetRunsSection, a persistent, auto-polling table of runs attributed
+ * to a dataset (shown on EvalDatasetDetail) or to a workflow template (shown on WorkflowView).
  */
-import { useEffect, useState, type CSSProperties } from 'react'
-import { Link } from 'react-router'
+import { useCallback, useEffect, useState, type CSSProperties } from 'react'
+import { Link, useNavigate } from 'react-router'
 import {
-  describeEvalError, listDatasets, replayDatasetToWorkflow,
-  type DatasetReplayResponse, type EvalDataset,
+  describeEvalError, listDatasets, listExperiments, replayDatasetToWorkflow,
+  type EvalDataset, type Experiment,
 } from '../api/evals'
 import { listWorkflows, type AgentWorkflowSummary, type WorkflowParameter } from '../api/sse'
-import { DESIGN, ds } from '../lib/designSystem'
+import { ds } from '../lib/designSystem'
 import { Dialog } from '../lib/dialog'
-import { DSButton } from '../lib/primitives'
-import { workflowPath } from '../lib/routes'
+import { armWords, isActive, STATUS_VARIANT, STATUS_WORDS, usd, when } from '../lib/evalFormat'
+import { Section } from '../lib/layout'
+import { DSButton, DSChip } from '../lib/primitives'
+import { experimentPath } from '../lib/routes'
 import { Field, field } from './BuilderParts'
+import { table, td, th } from './EvalDatasets'
+
+const POLL_MS = 4000
 
 interface FormProps {
   /** Fixed dataset (when opened from a Dataset page). */
@@ -26,6 +33,7 @@ interface FormProps {
 }
 
 export function DatasetReplayForm({ dataset, workflowTemplate, onClose }: FormProps) {
+  const navigate = useNavigate()
   const [datasets, setDatasets] = useState<EvalDataset[]>([])
   const [templates, setTemplates] = useState<AgentWorkflowSummary[]>([])
   const [datasetId, setDatasetId] = useState(dataset ? String(dataset.id) : '')
@@ -33,12 +41,11 @@ export function DatasetReplayForm({ dataset, workflowTemplate, onClose }: FormPr
   const [targetParam, setTargetParam] = useState(() =>
     workflowTemplate?.parameters?.length === 1 ? workflowTemplate.parameters[0].name : '',
   )
-  const [limit, setLimit] = useState('5')
-  const [tag, setTag] = useState('')
-  const [inputPath, setInputPath] = useState('')
+  const [batchSize, setBatchSize] = useState('10')
+  const [budgetUsd, setBudgetUsd] = useState('25')
+  const [outputStep, setOutputStep] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [result, setResult] = useState<DatasetReplayResponse | null>(null)
 
   useEffect(() => {
     if (!dataset) {
@@ -65,6 +72,7 @@ export function DatasetReplayForm({ dataset, workflowTemplate, onClose }: FormPr
     }
   }, [dataset?.namespace, workflowTemplate])
 
+  const selectedDataset = dataset ?? datasets.find((d) => String(d.id) === datasetId)
   const selectedTpl = workflowTemplate
     ? { namespace: workflowTemplate.namespace, name: workflowTemplate.name, parameters: workflowTemplate.parameters ?? [] }
     : templates.find((t) => `${t.namespace}/${t.name}` === tplKey)
@@ -83,27 +91,31 @@ export function DatasetReplayForm({ dataset, workflowTemplate, onClose }: FormPr
     const dsId = dataset ? dataset.id : Number(datasetId)
     if (!dsId) { setError('Pick a dataset.'); return }
     if (!selectedTpl) { setError('Pick a workflow template.'); return }
-    const limitNum = Number(limit)
-    if (!Number.isInteger(limitNum) || limitNum < 1 || limitNum > 50) {
-      setError('Cases to replay must be a whole number between 1 and 50.')
+    const batchNum = Number(batchSize)
+    if (!Number.isInteger(batchNum) || batchNum < 1 || batchNum > 50) {
+      setError('Batch size must be a whole number between 1 and 50.')
+      return
+    }
+    const budgetNum = Number(budgetUsd)
+    if (!(budgetNum > 0)) {
+      setError('Budget must be more than zero.')
       return
     }
     setBusy(true)
     setError('')
-    setResult(null)
     try {
       const res = await replayDatasetToWorkflow(dsId, {
         namespace: selectedTpl.namespace,
         workflowTemplate: selectedTpl.name,
         targetParam: targetParam.trim() || undefined,
-        inputPath: inputPath.trim() || undefined,
-        limit: limitNum,
-        tag: tag.trim() || undefined,
+        outputStep: outputStep.trim() || undefined,
+        batchSize: batchNum,
+        budgetUsd: budgetNum,
       })
-      setResult(res)
+      onClose?.()
+      navigate(experimentPath(res.experimentId))
     } catch (err) {
       setError(describeEvalError(err))
-    } finally {
       setBusy(false)
     }
   }
@@ -111,10 +123,10 @@ export function DatasetReplayForm({ dataset, workflowTemplate, onClose }: FormPr
   return (
     <form onSubmit={submit} noValidate style={s.form} aria-label="Replay dataset into workflow">
       <p style={s.lead}>
-        Send cases from an existing dataset into a workflow template as live runs — just like an event source.
+        Runs every case{selectedDataset ? ` (${selectedDataset.caseCount} cases)` : ''} through the workflow template in rolling batches. Progress, cost, and per-case results are tracked persistently.
       </p>
       {!dataset && (
-        <Field label="Dataset" help="Cases from this dataset will be sent into the workflow.">
+        <Field label="Dataset" help="Every case in this dataset will be run.">
           {(p) => (
             <select {...p} style={field.control} value={datasetId} onChange={(e) => setDatasetId(e.target.value)}>
               <option value="">Choose a dataset…</option>
@@ -149,48 +161,24 @@ export function DatasetReplayForm({ dataset, workflowTemplate, onClose }: FormPr
         </Field>
       )}
       <div style={s.grid}>
-        <Field label="Cases to replay" help="1 to 50 cases per batch.">
-          {(p) => <input {...p} type="number" min={1} max={50} style={field.control} value={limit} onChange={(e) => setLimit(e.target.value)} />}
+        <Field label="Batch size (in flight)" help="Concurrent workflows kept running (1–50) until all cases finish.">
+          {(p) => <input {...p} type="number" min={1} max={50} style={field.control} value={batchSize} onChange={(e) => setBatchSize(e.target.value)} />}
         </Field>
-        <Field label="Tag filter (optional)" help="Only cases with this tag.">
-          {(p) => <input {...p} style={field.control} value={tag} placeholder="e.g. malicious" onChange={(e) => setTag(e.target.value)} />}
+        <Field label="Budget cap (USD)" help="Hard spend cap across the whole dataset run.">
+          {(p) => <input {...p} type="number" min={0.5} step={0.5} style={field.control} value={budgetUsd} onChange={(e) => setBudgetUsd(e.target.value)} />}
         </Field>
       </div>
-      <Field label="JSON field path (optional)" help="Leave empty to pass the full case input, or enter a dotted path like alert.body.">
-        {(p) => <input {...p} style={field.control} value={inputPath} placeholder="e.g. alerts.0" onChange={(e) => setInputPath(e.target.value)} />}
+      <Field label="Output step (optional)" help="Leave empty to capture the last step that succeeded.">
+        {(p) => <input {...p} style={field.control} value={outputStep} placeholder="e.g. tier2" onChange={(e) => setOutputStep(e.target.value)} />}
       </Field>
 
       {error && <p role="alert" style={field.error}>{error}</p>}
 
-      {result && (
-        <div role="status" style={s.resultBox}>
-          <div style={s.ok}>
-            Started {result.started} workflow {result.started === 1 ? 'run' : 'runs'} on <strong>{result.workflowTemplate}</strong>:
-          </div>
-          <ul style={s.runList}>
-            {result.runs.map((r) => (
-              <li key={r.workflowName}>
-                Case #{r.caseId} →{' '}
-                <Link to={workflowPath(r.namespace, r.workflowName)} style={s.link}>
-                  {r.workflowName}
-                </Link>
-              </li>
-            ))}
-          </ul>
-          {result.errors && result.errors.length > 0 && (
-            <div style={s.warn}>
-              {result.errors.length} {result.errors.length === 1 ? 'case failed' : 'cases failed'}:{' '}
-              {result.errors.map((e) => `#${e.caseId} (${e.error})`).join(', ')}
-            </div>
-          )}
-        </div>
-      )}
-
       <div style={s.row}>
         <DSButton type="submit" variant="primary" disabled={busy}>
-          {busy ? 'Replaying…' : 'Replay into workflow'}
+          {busy ? 'Starting…' : 'Start dataset run'}
         </DSButton>
-        {onClose && <DSButton type="button" variant="ghost" onClick={onClose}>Close</DSButton>}
+        {onClose && <DSButton type="button" variant="ghost" onClick={onClose}>Cancel</DSButton>}
       </div>
     </form>
   )
@@ -198,9 +186,110 @@ export function DatasetReplayForm({ dataset, workflowTemplate, onClose }: FormPr
 
 export function DatasetReplayDialog({ dataset, onClose }: { dataset: EvalDataset; onClose: () => void }) {
   return (
-    <Dialog title={`Replay ${dataset.name} into workflow`} onClose={onClose} width={540}>
+    <Dialog title={`Run ${dataset.name} on workflow`} onClose={onClose} width={540}>
       <DatasetReplayForm dataset={dataset} onClose={onClose} />
     </Dialog>
+  )
+}
+
+/**
+ * Persistent, auto-polling table of dataset runs/experiments attributed either to one
+ * dataset (`datasetId`) or to one workflow template (`workflowTemplate`).
+ */
+export function DatasetRunsSection({
+  datasetId,
+  workflowTemplate,
+  namespace,
+  title = 'Workflow & evaluation runs',
+}: {
+  datasetId?: number
+  workflowTemplate?: string
+  namespace?: string
+  title?: string
+}) {
+  const [runs, setRuns] = useState<Experiment[] | null>(null)
+  const [error, setError] = useState('')
+
+  const load = useCallback(() => {
+    let live = true
+    listExperiments({ datasetId, namespace, limit: 50 })
+      .then((res) => {
+        if (!live) return
+        const filtered = workflowTemplate
+          ? res.experiments.filter((e) => e.arms.some((a) => a.kind === 'workflow' && a.workflowTemplate === workflowTemplate))
+          : res.experiments
+        setRuns(filtered)
+        setError('')
+      })
+      .catch((e: unknown) => {
+        if (live) { setError(describeEvalError(e)); setRuns((old) => old ?? []) }
+      })
+    return () => { live = false }
+  }, [datasetId, workflowTemplate, namespace])
+
+  useEffect(() => load(), [load])
+
+  const anyActive = Boolean(runs?.some(isActive))
+  useEffect(() => {
+    if (!anyActive) return
+    const id = setInterval(() => { load() }, POLL_MS)
+    return () => clearInterval(id)
+  }, [anyActive, load])
+
+  return (
+    <Section title={title}>
+      {error && <p role="alert" style={field.error}>Could not load runs: {error}</p>}
+      {!runs ? (
+        <div role="status" style={{ color: ds.textMuted, fontSize: 13 }}>Loading runs…</div>
+      ) : runs.length === 0 ? (
+        !error && (
+          <p style={{ margin: 0, fontSize: 13, color: ds.textSecondary }}>
+            {workflowTemplate
+              ? 'No dataset runs have been started on this template yet.'
+              : 'No workflow or evaluation runs have been started on this dataset yet.'}
+          </p>
+        )
+      ) : (
+        <table style={table} aria-label={title}>
+          <thead>
+            <tr>
+              <th style={th}>Run</th>
+              <th style={th}>Status</th>
+              <th style={th}>Target</th>
+              <th style={th}>Progress</th>
+              <th style={th}>Batch</th>
+              <th style={th}>Spent</th>
+              <th style={th}>Started</th>
+            </tr>
+          </thead>
+          <tbody>
+            {runs.map((e) => {
+              const frac = e.resultsTotal > 0 ? Math.min(1, e.resultsDone / e.resultsTotal) : 0
+              return (
+                <tr key={e.id}>
+                  <td style={td}>
+                    <Link to={experimentPath(e.id)} style={s.link}>
+                      {e.name || `Run #${e.id}`}
+                    </Link>
+                  </td>
+                  <td style={td}>
+                    <DSChip size="sm" variant={STATUS_VARIANT[e.status]}>{STATUS_WORDS[e.status] ?? e.status}</DSChip>
+                  </td>
+                  <td style={td}>{e.arms.map((a, i) => <div key={i}>{armWords(a)}</div>)}</td>
+                  <td style={td}>
+                    <div>{e.resultsDone} of {e.resultsTotal}</div>
+                    <progress value={frac} max={1} style={{ width: 96, height: 6 }} />
+                  </td>
+                  <td style={td}>{e.concurrency ?? '-'}</td>
+                  <td style={td}>{usd(e.spentUsd)} / {usd(e.budgetUsd)}</td>
+                  <td style={td}>{when(e.startedAt ?? e.createdAt)}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      )}
+    </Section>
   )
 }
 
@@ -209,12 +298,5 @@ const s: Record<string, CSSProperties> = {
   lead: { margin: 0, fontSize: 13, color: ds.textSecondary },
   grid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 },
   row: { display: 'flex', gap: 8, alignItems: 'center' },
-  resultBox: {
-    border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.md,
-    background: ds.surface, padding: 12, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12,
-  },
-  ok: { color: ds.success },
-  warn: { color: ds.warning },
-  runList: { margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 3, maxHeight: 180, overflowY: 'auto' },
-  link: { color: ds.accent, fontWeight: 600, textDecoration: 'underline' },
+  link: { color: ds.accent, fontWeight: 600, textDecoration: 'none' },
 }

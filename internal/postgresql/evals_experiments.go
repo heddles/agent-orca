@@ -73,11 +73,11 @@ const (
 	MinExperimentArms             = 1
 	MaxExperimentArms             = 4
 	MaxExperimentRepeats          = 5
-	MaxExperimentConcurrency      = 16
+	MaxExperimentConcurrency      = 50
 	DefaultExperimentConcurrency  = 4
 	DefaultExperimentTimeoutSecs  = 600
 	DefaultMaxActiveExperiments   = 2
-	DefaultMaxCasesPerExperiment  = 500
+	DefaultMaxCasesPerExperiment  = 2000
 	DefaultMaxExperimentBudgetUSD = 25.0
 	// DefaultRunBudgetUSD is the per-run cap when the request names none.
 	DefaultRunBudgetUSD = 1.0

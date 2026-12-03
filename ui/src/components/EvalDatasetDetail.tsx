@@ -10,7 +10,7 @@ import { DSButton } from '../lib/primitives'
 import { ROUTES } from '../lib/routes'
 import { EvalCases } from './EvalCases'
 import { EvalGraders } from './EvalGraders'
-import { DatasetReplayDialog } from './DatasetReplay'
+import { DatasetReplayDialog, DatasetRunsSection } from './DatasetReplay'
 
 export function EvalDatasetDetail({ id }: { id: number }) {
   const roles = useRoles()
@@ -79,6 +79,7 @@ export function EvalDatasetDetail({ id }: { id: number }) {
       <div style={{ padding: '0 24px 24px', display: 'flex', flexDirection: 'column', gap: 24 }}>
         {exportError && <p role="alert" style={{ margin: 0, fontSize: 12, color: ds.error }}>Could not export the dataset: {exportError}</p>}
         {!writable && <p role="status" style={{ margin: 0, fontSize: 12, color: ds.textSecondary }}>You can read this dataset. Changing it needs the builder role.</p>}
+        <DatasetRunsSection datasetId={dataset.id} namespace={dataset.namespace} />
         <EvalCases datasetId={dataset.id} caseCount={dataset.caseCount} writable={writable} onChanged={load} />
         <EvalGraders datasetId={dataset.id} writable={writable} canGrade={runnable} />
       </div>

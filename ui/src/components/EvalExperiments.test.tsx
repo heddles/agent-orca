@@ -165,8 +165,8 @@ describe('EvalExperiments', () => {
     await user.selectOptions(within(dialog).getByLabelText('Version 2 model'), 'cheap')
     await user.click(within(dialog).getByRole('button', { name: 'Next' }))
     await user.clear(within(dialog).getByLabelText('Concurrency'))
-    await user.type(within(dialog).getByLabelText('Concurrency'), '40')
-    expect(within(dialog).getByText(/Concurrency is a whole number from 1 to 16/)).toBeInTheDocument()
+    await user.type(within(dialog).getByLabelText('Concurrency'), '60')
+    expect(within(dialog).getByText(/Concurrency is a whole number from 1 to 50/)).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Start experiment' })).toBeDisabled()
   })
 

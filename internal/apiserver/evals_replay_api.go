@@ -19,64 +19,54 @@ package apiserver
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/postgresql"
-	"github.com/heddles/agent-orca/internal/security"
 	"github.com/heddles/agent-orca/internal/tenancy"
 )
 
 const (
-	defaultDatasetReplayLimit = 5
-	maxDatasetReplayLimit     = 50
-	maxDatasetReplayBody      = 32 << 10
+	defaultDatasetReplayBatchSize = 10
+	defaultDatasetReplayBudgetUSD = 25.0
+	maxDatasetReplayBody          = 32 << 10
 )
 
 type datasetReplayRequest struct {
-	Namespace        string            `json:"namespace,omitempty"`
-	WorkflowTemplate string            `json:"workflowTemplate"`
-	TargetParam      string            `json:"targetParam,omitempty"`
-	InputPath        string            `json:"inputPath,omitempty"`
-	Limit            int               `json:"limit,omitempty"`
-	After            int64             `json:"after,omitempty"`
-	Tag              string            `json:"tag,omitempty"`
-	CaseIDs          []int64           `json:"caseIds,omitempty"`
-	ExtraParameters  map[string]string `json:"extraParameters,omitempty"`
-}
-
-type datasetReplayRun struct {
-	CaseID       int64  `json:"caseId"`
-	WorkflowName string `json:"workflowName"`
-	Namespace    string `json:"namespace"`
-}
-
-type datasetReplayError struct {
-	CaseID int64  `json:"caseId"`
-	Error  string `json:"error"`
+	Namespace        string  `json:"namespace,omitempty"`
+	WorkflowTemplate string  `json:"workflowTemplate"`
+	TargetParam      string  `json:"targetParam,omitempty"`
+	OutputStep       string  `json:"outputStep,omitempty"`
+	Name             string  `json:"name,omitempty"`
+	// BatchSize is how many workflow runs stay in flight concurrently as the runner
+	// works through every case in the dataset (1..MaxExperimentConcurrency).
+	BatchSize      int     `json:"batchSize,omitempty"`
+	BudgetUSD      float64 `json:"budgetUsd,omitempty"`
+	RunBudgetUSD   float64 `json:"runBudgetUsd,omitempty"`
+	TimeoutSeconds int     `json:"timeoutSeconds,omitempty"`
 }
 
 type datasetReplayResponse struct {
-	DatasetID        int64                `json:"datasetId"`
-	DatasetName      string               `json:"datasetName"`
-	WorkflowTemplate string               `json:"workflowTemplate"`
-	Namespace        string               `json:"namespace"`
-	Started          int                  `json:"started"`
-	Runs             []datasetReplayRun   `json:"runs"`
-	Errors           []datasetReplayError `json:"errors,omitempty"`
+	ExperimentID     int64          `json:"experimentId"`
+	Experiment       experimentView `json:"experiment"`
+	DatasetID        int64          `json:"datasetId"`
+	DatasetName      string         `json:"datasetName"`
+	WorkflowTemplate string         `json:"workflowTemplate"`
+	Namespace        string         `json:"namespace"`
+	BatchSize        int            `json:"batchSize"`
+	TotalCases       int            `json:"totalCases"`
 }
 
-// replayEvalDatasetToWorkflow feeds cases from an existing evaluation dataset
-// into a mode: template AgentWorkflow, just like an event source does.
+// replayEvalDatasetToWorkflow queues a durable 1-arm workflow EvalExperiment so
+// every case in the dataset runs through the workflow template in rolling batches
+// of BatchSize, with full progress tracking, cancellation, cost accounting, and
+// per-case results persisted in PostgreSQL.
 func (s *UIServer) replayEvalDatasetToWorkflow(w http.ResponseWriter, r *http.Request, datasetID int64) {
-	store, ok := s.evalPreflight(w, r, tenancy.RoleRunner)
+	store, ok := s.experimentPreflight(w, r, tenancy.RoleRunner)
 	if !ok {
 		return
 	}
@@ -84,8 +74,12 @@ func (s *UIServer) replayEvalDatasetToWorkflow(w http.ResponseWriter, r *http.Re
 	if !readJSONBody(w, r, maxDatasetReplayBody, &req) {
 		return
 	}
-	ds, ok := s.loadDataset(w, r, store, datasetID)
-	if !ok {
+	ds, err := store.GetEvalDataset(pgScope(r.Context()), datasetID)
+	if err == nil && !namespaceAllowed(r.Context(), ds.Namespace) {
+		err = postgresql.ErrEvalNotFound
+	}
+	if err != nil {
+		evalFail(w, "loading the dataset", err)
 		return
 	}
 
@@ -97,6 +91,10 @@ func (s *UIServer) replayEvalDatasetToWorkflow(w http.ResponseWriter, r *http.Re
 	ns := strings.TrimSpace(req.Namespace)
 	if ns == "" {
 		ns = ds.Namespace
+	}
+	if ns != ds.Namespace {
+		jsonError(w, "workflow template must be in the dataset's workspace", http.StatusBadRequest)
+		return
 	}
 	if !namespaceAllowed(r.Context(), ns) {
 		jsonError(w, "not found", http.StatusNotFound)
@@ -134,116 +132,65 @@ func (s *UIServer) replayEvalDatasetToWorkflow(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	limit := req.Limit
-	if limit == 0 {
-		limit = defaultDatasetReplayLimit
+	batchSize := req.BatchSize
+	if batchSize == 0 {
+		batchSize = defaultDatasetReplayBatchSize
 	}
-	if limit < 1 || limit > maxDatasetReplayLimit {
-		jsonError(w, fmt.Sprintf("limit must be between 1 and %d", maxDatasetReplayLimit), http.StatusBadRequest)
+	if batchSize < 1 || batchSize > postgresql.MaxExperimentConcurrency {
+		jsonError(w, fmt.Sprintf("batchSize must be between 1 and %d", postgresql.MaxExperimentConcurrency), http.StatusBadRequest)
 		return
 	}
-	if len(req.CaseIDs) > maxDatasetReplayLimit {
-		jsonError(w, fmt.Sprintf("caseIds may contain at most %d cases", maxDatasetReplayLimit), http.StatusBadRequest)
+	budget := req.BudgetUSD
+	if budget == 0 {
+		budget = defaultDatasetReplayBudgetUSD
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = fmt.Sprintf("Replay %s -> %s", ds.Name, tpl.Name)
+	}
+
+	exp := postgresql.EvalExperiment{
+		Namespace: ds.Namespace,
+		DatasetID: ds.ID,
+		Name:      name,
+		Arms: []postgresql.EvalArm{
+			{
+				Label:            "workflow",
+				Kind:             postgresql.EvalArmKindWorkflow,
+				WorkflowTemplate: tpl.Name,
+				InputParam:       param,
+				OutputStep:       strings.TrimSpace(req.OutputStep),
+			},
+		},
+		Repeats:        1,
+		BudgetUSD:      budget,
+		RunBudgetUSD:   req.RunBudgetUSD,
+		TimeoutSeconds: req.TimeoutSeconds,
+		Concurrency:    batchSize,
+		Purpose:        postgresql.PurposeCompare,
+		CreatedBy:      actorOf(r.Context()),
+	}
+	created, warnings, ok := s.queueExperiment(w, r, store, ds, exp)
+	if !ok {
 		return
 	}
 
-	listLimit := limit
-	if len(req.CaseIDs) > 0 {
-		listLimit = postgresql.MaxEvalCasesPerPage
-	}
-	cases, err := store.ListEvalCases(pgScope(r.Context()), ds.ID, postgresql.EvalCaseQuery{
-		Tag:   strings.TrimSpace(req.Tag),
-		After: req.After,
-		Limit: listLimit,
-	})
-	if err != nil {
-		evalFail(w, "listing dataset cases", err)
-		return
-	}
-	if len(req.CaseIDs) > 0 {
-		selected := make([]postgresql.EvalCase, 0, len(req.CaseIDs))
-		for _, c := range cases {
-			if slices.Contains(req.CaseIDs, c.ID) {
-				selected = append(selected, c)
-			}
-		}
-		cases = selected
-	}
-	if len(cases) == 0 {
-		jsonError(w, "no matching cases in dataset", http.StatusUnprocessableEntity)
-		return
-	}
+	s.recordAudit(w, r, auditEventFor(postgresql.AuditCreate, kindAgentWorkflow, tpl.Namespace, tpl.Name, strconv.FormatInt(created.ID, 10),
+		fmt.Sprintf("queued dataset replay experiment #%d for %q (%d cases, batch size %d) on workflow %q",
+			created.ID, ds.Name, created.Cases, created.Concurrency, tpl.Name)))
 
-	resp := datasetReplayResponse{
+	view := experimentViewOf(created)
+	view.Warnings = warnings
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(datasetReplayResponse{
+		ExperimentID:     created.ID,
+		Experiment:       view,
 		DatasetID:        ds.ID,
 		DatasetName:      ds.Name,
 		WorkflowTemplate: tpl.Name,
 		Namespace:        tpl.Namespace,
-		Runs:             make([]datasetReplayRun, 0, len(cases)),
-	}
-	inputPath := strings.TrimSpace(req.InputPath)
-	prefix := truncateDNSLabelPrefix(tpl.Name, 36)
-	actor := actorOf(r.Context())
-
-	for _, c := range cases {
-		payload, status, msg := hookInput([]byte(c.Input), inputPath)
-		if status != 0 {
-			resp.Errors = append(resp.Errors, datasetReplayError{CaseID: c.ID, Error: msg})
-			continue
-		}
-		rawParams := make(map[string]string, len(req.ExtraParameters)+1)
-		maps.Copy(rawParams, req.ExtraParameters)
-		rawParams[param] = payload
-		params, err := validateWorkflowParameters(tpl.Spec.Parameters, rawParams)
-		if err != nil {
-			resp.Errors = append(resp.Errors, datasetReplayError{CaseID: c.ID, Error: err.Error()})
-			continue
-		}
-
-		wf := &agentorcav1alpha1.AgentWorkflow{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      fmt.Sprintf("%s-ds%d-c%d-%s", prefix, ds.ID, c.ID, randomWorkflowSuffix()),
-				Namespace: tpl.Namespace,
-				Labels: map[string]string{
-					security.LabelManagedBy:          security.ManagedByValue,
-					"agentorca.io/workflow-template": tpl.Name,
-					"agentorca.io/source":            "dataset-replay",
-					"agentorca.io/dataset":           strconv.FormatInt(ds.ID, 10),
-					"agentorca.io/dataset-case":      strconv.FormatInt(c.ID, 10),
-				},
-				Annotations: map[string]string{
-					AnnotationCreatedBy:       actor,
-					"agentorca.io/dataset":    ds.Name,
-				},
-			},
-			Spec: agentorcav1alpha1.AgentWorkflowSpec{
-				FromTemplate: &agentorcav1alpha1.WorkflowFromTemplate{
-					Name:       tpl.Name,
-					Parameters: params,
-				},
-			},
-		}
-		if t, ok := TenantFromContext(r.Context()); ok && t != nil && t.TenantName != "" {
-			wf.Labels["agentorca.io/tenant"] = t.TenantName
-		}
-		stampOwner(r.Context(), wf)
-
-		if err := s.crdClient.Create(r.Context(), wf); err != nil {
-			resp.Errors = append(resp.Errors, datasetReplayError{CaseID: c.ID, Error: err.Error()})
-			continue
-		}
-		resp.Runs = append(resp.Runs, datasetReplayRun{
-			CaseID:       c.ID,
-			WorkflowName: wf.Name,
-			Namespace:    wf.Namespace,
-		})
-	}
-	resp.Started = len(resp.Runs)
-
-	s.recordAudit(w, r, auditEventFor(postgresql.AuditCreate, kindAgentWorkflow, tpl.Namespace, tpl.Name, strconv.FormatInt(ds.ID, 10),
-		fmt.Sprintf("replayed %d cases from dataset %q into workflow template %q", resp.Started, ds.Name, tpl.Name)))
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(resp)
+		BatchSize:        created.Concurrency,
+		TotalCases:       created.Cases,
+	})
 }

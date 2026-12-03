@@ -161,31 +161,27 @@ export interface DatasetReplayRequest {
   namespace?: string
   workflowTemplate: string
   targetParam?: string
-  inputPath?: string
-  limit?: number
-  after?: number
-  tag?: string
-  caseIds?: number[]
-  extraParameters?: Record<string, string>
-}
-
-export interface DatasetReplayRun {
-  caseId: number
-  workflowName: string
-  namespace: string
+  outputStep?: string
+  name?: string
+  /** Concurrent workflow runs in flight as the runner works through every case (1..50). */
+  batchSize?: number
+  budgetUsd?: number
+  runBudgetUsd?: number
+  timeoutSeconds?: number
 }
 
 export interface DatasetReplayResponse {
+  experimentId: number
+  experiment: Experiment
   datasetId: number
   datasetName: string
   workflowTemplate: string
   namespace: string
-  started: number
-  runs: DatasetReplayRun[]
-  errors?: { caseId: number; error: string }[]
+  batchSize: number
+  totalCases: number
 }
 
-/** Feeds cases from an existing dataset into an AgentWorkflow template, like an event source. */
+/** Queues a durable 1-arm workflow experiment so every case in the dataset runs in rolling batches. */
 export const replayDatasetToWorkflow = (datasetId: number, req: DatasetReplayRequest) =>
   send<DatasetReplayResponse>(`${root}/datasets/${datasetId}/replay`, 'POST', req)
 
@@ -455,6 +451,7 @@ export interface ExperimentResult extends EvalResult {
   phase?: string
   costIncomplete?: boolean
   runName?: string
+  runNamespace?: string
 }
 
 export interface SummaryResponse {

@@ -8,7 +8,7 @@ import { answerClarification, getRun, getWorkflow, retryWorkflowStep, subscribeT
 import { StatusBadge } from './StatusBadge'
 import { TraceAccordion } from './TraceAccordion'
 import { DecisionCard } from './DecisionCard'
-import { DatasetReplayForm } from './DatasetReplay'
+import { DatasetReplayForm, DatasetRunsSection } from './DatasetReplay'
 import { EventSources } from './EventSources'
 import { WorkflowRunForm } from './WorkflowRunForm'
 import { DESIGN } from '../lib/designSystem'
@@ -473,7 +473,12 @@ function TemplatePanel({ namespace, name, parameters }: { namespace: string; nam
         ? <WorkflowRunForm namespace={namespace} name={name} parameters={parameters} />
         : tab === 'triggers'
           ? <EventSources workflowTemplate={{ namespace, name }} />
-          : <DatasetReplayForm workflowTemplate={{ namespace, name, parameters }} />}
+          : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+              <DatasetReplayForm workflowTemplate={{ namespace, name, parameters }} />
+              <DatasetRunsSection workflowTemplate={name} namespace={namespace} title="Recent dataset runs" />
+            </div>
+          )}
     </div>
   )
 }

@@ -4,13 +4,12 @@ import (
 	"context"
 	"net/http"
 	"strconv"
-	"strings"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
+	"github.com/heddles/agent-orca/internal/postgresql"
 	"github.com/heddles/agent-orca/internal/tenancy"
 )
 
@@ -19,17 +18,12 @@ func TestEvalDatasetReplayIntoWorkflow(t *testing.T) {
 	d := f.dataset("alerts")
 
 	idStr := strconv.FormatInt(d.ID, 10)
-	// Add 3 cases (2 tagged "benign", 1 tagged "malicious").
-	add := func(input, tag string) {
-		rec := f.do(f.builder(), http.MethodPost, "/api/evals/datasets/"+idStr+"/cases",
-			`{"input":`+input+`,"tags":["`+tag+`"]}`)
+	for _, input := range []string{`"{\"alert\":\"cron\"}"`, `"{\"alert\":\"powershell\"}"`, `"{\"alert\":\"backup\"}"`} {
+		rec := f.do(f.builder(), http.MethodPost, "/api/evals/datasets/"+idStr+"/cases", `{"input":`+input+`}`)
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("add case = %d %s", rec.Code, rec.Body)
 		}
 	}
-	add(`"{\"alert\":\"cron\"}"`, "benign")
-	add(`"{\"alert\":\"powershell\"}"`, "malicious")
-	add(`"{\"alert\":\"backup\"}"`, "benign")
 
 	tpl := &agentorcav1alpha1.AgentWorkflow{
 		ObjectMeta: metav1.ObjectMeta{
@@ -55,35 +49,33 @@ func TestEvalDatasetReplayIntoWorkflow(t *testing.T) {
 		t.Fatalf("viewer replay = %d, want 403", rec.Code)
 	}
 
-	// Filter by tag="benign", auto-select single param alert_json.
-	rec := f.do(runner, http.MethodPost, path, `{"workflowTemplate":"soc-triage","tag":"benign","limit":10}`)
+	// Queue a durable replay experiment with batchSize=50 on an ungraded dataset.
+	rec := f.do(runner, http.MethodPost, path, `{"workflowTemplate":"soc-triage","batchSize":50,"budgetUsd":10}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("replay = %d %s", rec.Code, rec.Body)
 	}
 	resp := evalDecode[datasetReplayResponse](t, rec)
-	if resp.Started != 2 || len(resp.Runs) != 2 || resp.WorkflowTemplate != "soc-triage" {
+	if resp.ExperimentID == 0 || resp.BatchSize != 50 || resp.TotalCases != 3 || resp.WorkflowTemplate != "soc-triage" {
 		t.Fatalf("unexpected replay response: %+v", resp)
 	}
-
-	var list agentorcav1alpha1.AgentWorkflowList
-	if err := f.s.crdClient.List(context.Background(), &list, client.InNamespace("shared"),
-		client.MatchingLabels{"agentorca.io/source": "dataset-replay"}); err != nil {
-		t.Fatal(err)
-	}
-	if len(list.Items) != 2 {
-		t.Fatalf("created workflows = %d, want 2", len(list.Items))
-	}
-	for _, wf := range list.Items {
-		if wf.Spec.FromTemplate == nil || wf.Spec.FromTemplate.Name != "soc-triage" {
-			t.Errorf("fromTemplate = %+v", wf.Spec.FromTemplate)
-		}
-		if wf.Labels["agentorca.io/dataset"] != idStr || !strings.Contains(wf.Spec.FromTemplate.Parameters["alert_json"], "alert") {
-			t.Errorf("labels=%v params=%v", wf.Labels, wf.Spec.FromTemplate.Parameters)
-		}
+	if len(resp.Experiment.Arms) != 1 || resp.Experiment.Arms[0].Kind != postgresql.EvalArmKindWorkflow || resp.Experiment.Arms[0].InputParam != "alert_json" {
+		t.Fatalf("experiment arms = %+v", resp.Experiment.Arms)
 	}
 
-	// Limit over max -> 400.
-	if rec := f.do(runner, http.MethodPost, path, `{"workflowTemplate":"soc-triage","limit":999}`); rec.Code != http.StatusBadRequest {
-		t.Errorf("over limit = %d, want 400", rec.Code)
+	// Verify it appears in GET /api/evals/experiments?datasetId=...
+	listRec := f.do(idFor(tenancy.RoleViewer, isoA), http.MethodGet, "/api/evals/experiments?datasetId="+idStr, "")
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("list experiments = %d %s", listRec.Code, listRec.Body)
+	}
+	list := evalDecode[struct {
+		Experiments []experimentView `json:"experiments"`
+	}](t, listRec)
+	if len(list.Experiments) != 1 || list.Experiments[0].ID != resp.ExperimentID {
+		t.Fatalf("listed experiments = %+v", list.Experiments)
+	}
+
+	// Batch size over max -> 400.
+	if rec := f.do(runner, http.MethodPost, path, `{"workflowTemplate":"soc-triage","batchSize":999}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("over batchSize = %d, want 400", rec.Code)
 	}
 }
