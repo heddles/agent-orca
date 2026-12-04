@@ -1,6 +1,6 @@
 /** Evaluate, experiments: the list, and the wizard that queues a new one. */
 import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { ApiError, type MissingRef } from '../api/builder'
 import { getCatalog, type CatalogEntry } from '../api/catalog'
 import {
@@ -17,27 +17,58 @@ import { ICON } from '../lib/icons'
 import { EmptyState, Page } from '../lib/layout'
 import { useNamespace } from '../lib/namespace'
 import { DSButton, DSChip } from '../lib/primitives'
-import { experimentPath } from '../lib/routes'
+import { experimentPath, experimentsListPath, type ExperimentFilter } from '../lib/routes'
 import { Field, field } from './BuilderParts'
 import { actionsRow, table, td, th } from './EvalDatasets'
 
 const POLL_MS = 5000
 
+const KIND_WORDS: { kind?: ExperimentFilter['kind']; label: string }[] = [
+  { label: 'All' },
+  { kind: 'agent', label: 'Agents' },
+  { kind: 'workflow', label: 'Workflows' },
+  { kind: 'decisionModel', label: 'Decision models' },
+]
+
+/** The filter in the URL (?kind=, ?template=, ?dataset=), so other pages can link to a narrowed list. */
+export function filterFromParams(p: URLSearchParams): ExperimentFilter {
+  const kind = p.get('kind')
+  const dataset = Number(p.get('dataset'))
+  return {
+    kind: kind === 'agent' || kind === 'workflow' || kind === 'decisionModel' ? kind : undefined,
+    template: p.get('template') || undefined,
+    datasetId: Number.isInteger(dataset) && dataset > 0 ? dataset : undefined,
+  }
+}
+
+/** Whether an experiment matches the filter. An arm with no kind is an agent arm. */
+export function matchesFilter(e: Experiment, f: ExperimentFilter): boolean {
+  if (f.kind && !e.arms.some((a) => (a.kind ?? 'agent') === f.kind)) return false
+  if (f.template && !e.arms.some((a) => a.kind === 'workflow' && a.workflowTemplate === f.template)) return false
+  if (f.datasetId && e.datasetId !== f.datasetId) return false
+  return true
+}
+
 export function EvalExperiments() {
   const { namespace } = useNamespace()
   const roles = useRoles()
   const writable = canWriteEvals(roles)
+  const [params, setParams] = useSearchParams()
+  const filter = filterFromParams(params)
   const [experiments, setExperiments] = useState<Experiment[] | null>(null)
   const [error, setError] = useState('')
   const [creating, setCreating] = useState(false)
 
   const load = useCallback(() => {
     let live = true
-    listExperiments({ namespace: namespace || undefined, limit: 100 })
+    listExperiments({ namespace: namespace || undefined, datasetId: filter.datasetId, limit: 100 })
       .then((r) => { if (live) { setExperiments(r.experiments); setError('') } })
       .catch((e: unknown) => { if (live) { setError(describeEvalError(e)); setExperiments((old) => old ?? []) } })
     return () => { live = false }
-  }, [namespace])
+  }, [namespace, filter.datasetId])
+  const shown = experiments?.filter((e) => matchesFilter(e, filter)) ?? null
+  const narrowed = Boolean(filter.kind || filter.template || filter.datasetId)
+  const setFilter = (next: ExperimentFilter) => setParams(new URL(experimentsListPath(next), 'http://x').searchParams, { replace: true })
   useEffect(() => load(), [load])
 
   const anyActive = !!experiments?.some(isActive)
@@ -55,14 +86,40 @@ export function EvalExperiments() {
         </p>
         {writable && <DSButton variant="primary" onClick={() => setCreating(true)}>New experiment</DSButton>}
       </div>
+      <div style={filterRow}>
+        <div role="group" aria-label="Experiment type" style={{ display: 'flex', gap: 4 }}>
+          {KIND_WORDS.map((k) => (
+            <DSButton key={k.label} size="sm" variant={filter.kind === k.kind ? 'secondary' : 'ghost'} aria-pressed={filter.kind === k.kind}
+              onClick={() => setFilter({ ...filter, kind: k.kind })}>
+              {k.label}
+            </DSButton>
+          ))}
+        </div>
+        {filter.template && (
+          <DSButton size="sm" variant="ghost" aria-label={`Stop filtering by workflow ${filter.template}`} onClick={() => setFilter({ ...filter, template: undefined })}>
+            Workflow: {filter.template} ×
+          </DSButton>
+        )}
+        {filter.datasetId && (
+          <DSButton size="sm" variant="ghost" aria-label={`Stop filtering by dataset ${filter.datasetId}`} onClick={() => setFilter({ ...filter, datasetId: undefined })}>
+            Dataset #{filter.datasetId} ×
+          </DSButton>
+        )}
+      </div>
       {error && <div role="alert" style={{ color: ds.error, fontSize: 13, marginBottom: 12 }}>Could not load experiments: {error}</div>}
-      {!experiments ? (
+      {!shown ? (
         <div role="status" style={{ color: ds.textMuted, fontSize: 13 }}>Loading experiments…</div>
-      ) : experiments.length === 0 ? (
+      ) : shown.length === 0 && narrowed ? (
+        !error && (
+          <p style={{ fontSize: 13, color: ds.textSecondary }}>
+            No experiments match. <Link to={experimentsListPath()} style={{ color: ds.accent }}>Show all experiments</Link>
+          </p>
+        )
+      ) : shown.length === 0 ? (
         !error && (
           <EmptyState icon={ICON.chart} title="No experiments yet">
             {writable
-              ? 'Start one to compare a new version of an agent, or a different model, with the current one on your dataset.'
+              ? 'Start one to compare a new version of an agent, or a different model, with the current one on your dataset. To run a whole dataset through a workflow, use Replay into workflow on the dataset page.'
               : 'No experiments have been run in this workspace. A builder can start one.'}
           </EmptyState>
         )
@@ -75,7 +132,7 @@ export function EvalExperiments() {
             </tr>
           </thead>
           <tbody>
-            {experiments.map((e) => (
+            {shown.map((e) => (
               <tr key={e.id}>
                 <td style={td}>
                   <Link to={experimentPath(e.id)} style={{ color: ds.accent, fontWeight: 600, textDecoration: 'none' }}>{e.name || `Experiment ${e.id}`}</Link>
@@ -95,6 +152,8 @@ export function EvalExperiments() {
     </div>
   )
 }
+
+const filterRow = { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 } as const
 
 type ArmKind = 'live' | 'revision' | 'model' | 'workflow' | 'decisionModel'
 interface ArmDraft {

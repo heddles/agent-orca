@@ -37,6 +37,24 @@ export const datasetPath = (id: number) => `/evaluate/${id}`
 /** The experiments list, one experiment, and its blind review queue. */
 export const experimentsPath = '/evaluate/experiments'
 export const experimentPath = (id: number) => `/evaluate/experiments/${id}`
+/** What the experiments list can be narrowed to. Every page that shows experiments links here. */
+export interface ExperimentFilter {
+  /** Experiments with at least one arm of this kind. */
+  kind?: 'agent' | 'workflow' | 'decisionModel'
+  /** Experiments that run this workflow template. */
+  template?: string
+  /** Experiments on this dataset. */
+  datasetId?: number
+}
+/** The experiments list, narrowed by filter. */
+export function experimentsListPath(f: ExperimentFilter = {}): string {
+  const q = new URLSearchParams()
+  if (f.kind) q.set('kind', f.kind)
+  if (f.template) q.set('template', f.template)
+  if (f.datasetId) q.set('dataset', String(f.datasetId))
+  const qs = q.toString()
+  return qs ? `${experimentsPath}?${qs}` : experimentsPath
+}
 export const reviewPath = (id: number) => `/evaluate/experiments/${id}/review`
 export const buildNewPath = '/build/new'
 /** An agent in the builder. */

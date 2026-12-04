@@ -132,6 +132,39 @@ type EvalArm struct {
 	Question *agentorcav1alpha1.DecisionQuestion `json:"question,omitempty"`
 	// Route optionally maps the decision answer to a route label (Kind == "decisionModel").
 	Route []agentorcav1alpha1.DecisionRouteRule `json:"route,omitempty"`
+	// DecisionOutcomes maps a decision route label to the case reference it
+	// stands for, e.g. {"close": "benign"}. When set, a case that a decision step
+	// ends (a decisionModel arm, or a workflow arm whose graded step is a decision)
+	// passes when its route maps to the case's reference, and the dataset's output
+	// graders are not applied to the route label. Unset keeps grading the label.
+	DecisionOutcomes map[string]string `json:"decisionOutcomes,omitempty"`
+}
+
+// Limits of EvalArm.DecisionOutcomes.
+const (
+	MaxDecisionOutcomes     = 32
+	maxDecisionOutcomeBytes = 200
+)
+
+// validateDecisionOutcomes checks an arm's route-to-reference map.
+func (a EvalArm) validateDecisionOutcomes() error {
+	if len(a.DecisionOutcomes) == 0 {
+		return nil
+	}
+	if k := a.EffectiveKind(); k != EvalArmKindWorkflow && k != EvalArmKindDecisionModel {
+		return fmt.Errorf("%w: arm %q: decisionOutcomes applies to workflow and decisionModel arms", ErrInvalidEval, a.Label)
+	}
+	if len(a.DecisionOutcomes) > MaxDecisionOutcomes {
+		return fmt.Errorf("%w: arm %q: at most %d decisionOutcomes", ErrInvalidEval, a.Label, MaxDecisionOutcomes)
+	}
+	for route, ref := range a.DecisionOutcomes {
+		if strings.TrimSpace(route) == "" || strings.TrimSpace(ref) == "" ||
+			len(route) > maxDecisionOutcomeBytes || len(ref) > maxDecisionOutcomeBytes {
+			return fmt.Errorf("%w: arm %q: each decisionOutcomes route and reference must be 1 to %d bytes",
+				ErrInvalidEval, a.Label, maxDecisionOutcomeBytes)
+		}
+	}
+	return nil
 }
 
 // EffectiveKind returns the arm's normalized kind ("agent" when omitted).
@@ -258,7 +291,10 @@ func (e EvalExperiment) Validate(l EvalExperimentLimits) error {
 	case e.CreatedBy == "":
 		return fmt.Errorf("%w: created by is required", ErrInvalidEval)
 	}
-	return e.validateArms()
+	if err := e.validateArms(); err != nil {
+		return err
+	}
+	return e.validateOutcomes()
 }
 
 // validateArms checks each arm and that no two are alike.
@@ -354,6 +390,16 @@ func validateDecisionArm(a EvalArm) (string, error) {
 	qBytes, _ := json.Marshal(a.Question)
 	rBytes, _ := json.Marshal(a.Route)
 	return fmt.Sprintf("decision|%s|%s|%s", a.ModelProvider, string(qBytes), string(rBytes)), nil
+}
+
+// validateOutcomes checks every arm's decisionOutcomes.
+func (e EvalExperiment) validateOutcomes() error {
+	for _, a := range e.Arms {
+		if err := a.validateDecisionOutcomes(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 var hashRe = regexp.MustCompile(`^[0-9a-f]{64}$`)

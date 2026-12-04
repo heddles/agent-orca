@@ -334,34 +334,37 @@ func readableBy(e postgresql.EvalExperiment, tenantName string) func(client.Obje
 // prepare gets an experiment ready to run: it checks the tenant's daily budget,
 // resolves and checks the arms, and makes their objects. It returns the arms with
 // their hashes. A problem the experiment cannot get past is an experimentError.
-func (r *Runner) prepare(ctx context.Context, e postgresql.EvalExperiment, lim tenantLimits) ([]postgresql.EvalArm, error) {
+// prepare resolves and checks the arms before the first run. It also returns
+// what the judges' canary checks cost, already added to the stored spend, so the
+// first tick shares out only what is left of the budget.
+func (r *Runner) prepare(ctx context.Context, e postgresql.EvalExperiment, lim tenantLimits) ([]postgresql.EvalArm, float64, error) {
 	if lim.DailyUSD > 0 {
 		used, err := r.todaySpend(ctx, e.TenantID)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if left := lim.DailyUSD - used; left < e.BudgetUSD {
-			return nil, failf("the tenant's daily budget has $%.4f left, less than the experiment's budget of $%.4f", max(left, 0), e.BudgetUSD)
+			return nil, 0, failf("the tenant's daily budget has $%.4f left, less than the experiment's budget of $%.4f", max(left, 0), e.BudgetUSD)
 		}
 	}
 	resolved, err := ResolveArms(ctx, r.kube, r.store, e.TenantID, e.Namespace, e.Arms)
 	if err != nil {
 		var ae *ArmError
 		if errors.As(err, &ae) {
-			return nil, failf("%s", ae.Msg)
+			return nil, 0, failf("%s", ae.Msg)
 		}
-		return nil, err
+		return nil, 0, err
 	}
 	gaps, err := MissingArmRefs(ctx, r.kube, e, resolved, readableBy(e, lim.Name))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if len(gaps) > 0 {
 		msgs := make([]string, 0, len(gaps))
 		for _, g := range gaps {
 			msgs = append(msgs, g.Describe(e.Namespace))
 		}
-		return nil, failf("%s", strings.Join(msgs, "; "))
+		return nil, 0, failf("%s", strings.Join(msgs, "; "))
 	}
 	arms := make([]postgresql.EvalArm, len(resolved))
 	for i, a := range resolved {
@@ -369,13 +372,14 @@ func (r *Runner) prepare(ctx context.Context, e postgresql.EvalExperiment, lim t
 	}
 	checked := e
 	checked.Arms = arms
-	if err := r.checkJudges(ctx, checked, lim); err != nil {
-		return nil, err
+	canaryUSD, err := r.checkJudges(ctx, checked, lim)
+	if err != nil {
+		return nil, 0, err
 	}
 	if err := r.materialise(ctx, e, lim.Name, resolved); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return arms, nil
+	return arms, canaryUSD, nil
 }
 
 // materialise creates, or brings up to date, the Agent and ModelSelector of each arm.

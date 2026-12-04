@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/heddles/agent-orca/internal/evals/graders"
 	"github.com/heddles/agent-orca/internal/evals/judge"
@@ -53,7 +54,7 @@ func callerOf(e postgresql.EvalExperiment, tenantName string) tenancy.Caller {
 // tenant's daily budget must both have room for the spend the call may add.
 func (st *state) guard() func(pending float64) bool {
 	return func(pending float64) bool {
-		if st.spent+st.unrecorded+pending > st.e.BudgetUSD {
+		if st.spent+st.unrecorded+max(st.finished, 0)+pending > st.e.BudgetUSD {
 			return false
 		}
 		return !st.dailyLimited || pending <= st.dailyLeft
@@ -151,6 +152,43 @@ func (r *Runner) gradeRun(ctx context.Context, st *state, c postgresql.EvalCase,
 	return grades, len(graded) > 0 && graders.CasePass(graded)
 }
 
+// gradeDecisionRoute grades a case that a decision step ended: its output is a
+// route label such as "close", not an answer, so the dataset's graders do not
+// apply to it and are recorded not graded with the reason. The case passes when
+// the route maps (decisionOutcomes) to the case's reference, compared without
+// case or surrounding space; a route with no mapping does not pass.
+func gradeDecisionRoute(gs []postgresql.EvalGrader, c postgresql.EvalCase, route string, outcomes map[string]string) ([]postgresql.EvalGrade, bool) {
+	route = strings.TrimSpace(route)
+	label, mapped := outcomes[route]
+	pass := mapped && strings.EqualFold(strings.TrimSpace(label), strings.TrimSpace(c.Reference))
+	var detail string
+	switch {
+	case !mapped:
+		detail = fmt.Sprintf("a decision step ended the case on route %q, which decisionOutcomes does not map", route)
+	case pass:
+		detail = fmt.Sprintf("a decision step ended the case on route %q (%s), which matches the reference", route, label)
+	default:
+		detail = fmt.Sprintf("a decision step ended the case on route %q (%s), but the reference is %q", route, label, c.Reference)
+	}
+	grades := make([]postgresql.EvalGrade, 0, len(gs))
+	for _, g := range gs {
+		if g.Kind == graders.KindLLM {
+			if cfg, err := graders.ParseLLM(g.Config); err == nil && cfg.Mode == graders.ModePairwise {
+				continue
+			}
+		}
+		// The route's outcome is the grade: the case's verdict, its score and
+		// the summary's pass rate all read these rows, so "not graded" would
+		// count a right route as a failure wherever a grader is required.
+		score := 0.0
+		if pass {
+			score = 1
+		}
+		grades = append(grades, postgresql.EvalGrade{GraderID: g.ID, Score: score, Pass: pass, Detail: detail, Status: postgresql.GradeOK})
+	}
+	return grades, pass
+}
+
 func statusOf(g postgresql.EvalGrade) string {
 	if g.Status == "" {
 		return postgresql.GradeOK
@@ -173,12 +211,14 @@ func judgeCostOf(grades []postgresql.EvalGrade) float64 {
 // refuses a pairwise grader in an experiment that has not exactly two arms. A
 // judge that cannot be used or that misgrades a known answer fails the experiment
 // before a single run is made. What the canary cost is added to the experiment's
-// spend. A failure is an experimentError; any other error is worth a retry.
-func (r *Runner) checkJudges(ctx context.Context, e postgresql.EvalExperiment, lim tenantLimits) error {
+// spend, and returned. A failure is an experimentError; any other error is worth
+// a retry.
+func (r *Runner) checkJudges(ctx context.Context, e postgresql.EvalExperiment, lim tenantLimits) (float64, error) {
 	gs, err := r.store.ListEvalGraders(ctx, e.DatasetID)
 	if err != nil {
-		return err
+		return 0, err
 	}
+	var total float64
 	for _, g := range gs {
 		if g.Kind != graders.KindLLM {
 			continue
@@ -189,10 +229,10 @@ func (r *Runner) checkJudges(ctx context.Context, e postgresql.EvalExperiment, l
 		}
 		cfg, err := graders.ParseLLM(g.Config)
 		if err != nil {
-			return failf("grader %q: %v", g.Name, err)
+			return total, failf("grader %q: %v", g.Name, err)
 		}
 		if cfg.Mode == graders.ModePairwise && len(e.Arms) != 2 {
-			return failf("grader %q compares two arms, and the experiment has %d", g.Name, len(e.Arms))
+			return total, failf("grader %q compares two arms, and the experiment has %d", g.Name, len(e.Arms))
 		}
 		var spent float64
 		guard := func(pending float64) bool {
@@ -203,24 +243,25 @@ func (r *Runner) checkJudges(ctx context.Context, e postgresql.EvalExperiment, l
 		}
 		je := r.newJudge(ctx, e, lim.Name, g, guard)
 		if je.err != nil {
-			return failf("grader %q: the judge cannot be used: %v", g.Name, je.err)
+			return total, failf("grader %q: the judge cannot be used: %v", g.Name, je.err)
 		}
 		cost, cerr := je.j.Canary(ctx)
 		spent += cost
 		if cost > 0 {
 			if err := r.store.AddEvalSpend(ctx, e.ID, cost); err != nil {
-				return err
+				return total, err
 			}
+			total += cost
 		}
 		if cerr != nil {
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return total, ctx.Err()
 			}
-			return failf("grader %q: %v", g.Name, cerr)
+			return total, failf("grader %q: %v", g.Name, cerr)
 		}
 		r.canaryOK.Store(key, true)
 	}
-	return nil
+	return total, nil
 }
 
 // ── pairwise grading, when the runs are in ──────────────────────────────────

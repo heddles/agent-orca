@@ -68,6 +68,10 @@ type state struct {
 	spent float64
 	// unrecorded is the cost of the run being graded, not in spent until it is recorded.
 	unrecorded float64
+	// finished is the spend of the other runs that are over but not recorded yet
+	// this tick. Runs in parallel finish together: a judge call for the first
+	// must leave room for what the rest already spent.
+	finished float64
 	// lim is the tenant's limits. With dailyLimited, dailyLeft is what is left of
 	// its daily budget for the judge this tick (it can go below zero: the last
 	// call may overshoot, the next is refused).
@@ -263,6 +267,8 @@ func (r *Runner) failOrRetry(ctx context.Context, e postgresql.EvalExperiment, e
 // flight and the caps they hold. With cancelling, a run that is not over is
 // recorded Cancelled and deleted.
 func (r *Runner) ingest(ctx context.Context, st *state, cancelling bool) (inflight int, committed float64, err error) {
+	st.finished = st.finishedSpend()
+	defer func() { st.finished = 0 }()
 	for _, s := range st.slots() {
 		if _, ok := st.done[s]; ok {
 			continue
@@ -286,6 +292,7 @@ func (r *Runner) ingest(ctx context.Context, st *state, cancelling bool) (inflig
 				committed += workflowCapOf(wf)
 			default:
 				phase, reason := workflowPhaseOf(wf)
+				st.finished -= parseUSD(wf.Status.TotalSpendUSD)
 				if err := r.recordWorkflow(ctx, st, arm, s, wf, phase, reason); err != nil {
 					return 0, 0, err
 				}
@@ -332,12 +339,45 @@ func (r *Runner) ingest(ctx context.Context, st *state, cancelling bool) (inflig
 					continue
 				}
 			}
+			st.finished -= parseUSD(run.Status.SpendUSD)
 			if err := r.record(ctx, st, s, run, phase, reason); err != nil {
 				return 0, 0, err
 			}
 		}
 	}
 	return inflight, committed, nil
+}
+
+// openSlots counts the slots of all that have no result yet.
+func (st *state) openSlots(all []slot) int {
+	n := 0
+	for _, s := range all {
+		if _, ok := st.done[s]; !ok {
+			n++
+		}
+	}
+	return n
+}
+
+// finishedSpend sums what the runs and workflows that are over, and not recorded
+// yet, spent.
+func (st *state) finishedSpend() float64 {
+	var sum float64
+	for _, s := range st.slots() {
+		if _, ok := st.done[s]; ok {
+			continue
+		}
+		if st.armBy[s.arm].EffectiveKind() == postgresql.EvalArmKindWorkflow {
+			if wf := st.latestWorkflow(s); wf != nil && isWorkflowTerminal(wf) {
+				sum += parseUSD(wf.Status.TotalSpendUSD)
+			}
+			continue
+		}
+		if run := st.latest(s); run != nil && isTerminal(run) {
+			sum += parseUSD(run.Status.SpendUSD)
+		}
+	}
+	return sum
 }
 
 func runCapOf(run *agentorcav1alpha1.AgentRun) float64 {
@@ -515,6 +555,8 @@ func (r *Runner) start(ctx context.Context, st *state, lim tenantLimits, all []s
 		}
 		dailyLeft = lim.DailyUSD - used
 	}
+	// The budget is shared among as many runs as may be in flight at once.
+	shares := min(perExp, st.openSlots(all))
 	for _, s := range all {
 		if _, ok := st.done[s]; ok {
 			continue
@@ -538,7 +580,7 @@ func (r *Runner) start(ctx context.Context, st *state, lim tenantLimits, all []s
 		if dailyLeft >= 0 && dailyLeft < remaining {
 			return StoppedByDailyBudget, nil
 		}
-		c := runCap(e.RunBudgetUSD, e.BudgetUSD, st.spent, committed, inflight)
+		c := runCap(e.RunBudgetUSD, e.BudgetUSD, st.spent, committed, inflight, shares)
 		if c < minRunBudgetUSD {
 			if remaining < minRunBudgetUSD {
 				return StoppedByBudget, nil

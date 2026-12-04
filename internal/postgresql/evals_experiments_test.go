@@ -2,6 +2,7 @@ package postgresql
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -79,5 +80,38 @@ func TestEvalCheckExperimentValidate(t *testing.T) {
 	if (EvalExperimentLimits{}).cases() != 0 || (EvalExperimentLimits{MaxCasesPerExperiment: 10}).cases() != 10 {
 		t.Errorf("cases limit defaults should be uncapped (0), got default=%d explicit=%d",
 			(EvalExperimentLimits{}).cases(), (EvalExperimentLimits{MaxCasesPerExperiment: 10}).cases())
+	}
+}
+
+func TestEvalArmDecisionOutcomesValidate(t *testing.T) {
+	wf := func(outcomes map[string]string) EvalExperiment {
+		e := EvalExperiment{
+			Arms:      []EvalArm{{Label: "workflow", Kind: EvalArmKindWorkflow, WorkflowTemplate: "soc-triage", DecisionOutcomes: outcomes}},
+			BudgetUSD: 1, CreatedBy: "ada",
+		}
+		e.Normalize()
+		return e
+	}
+	if err := wf(map[string]string{"close": "benign"}).Validate(EvalExperimentLimits{}); err != nil {
+		t.Fatalf("a workflow arm with outcomes was refused: %v", err)
+	}
+	many := map[string]string{}
+	for i := range MaxDecisionOutcomes + 1 {
+		many[string(rune('a'+i%26))+strings.Repeat("x", i)] = "benign"
+	}
+	for name, e := range map[string]EvalExperiment{
+		"empty route":     wf(map[string]string{" ": "benign"}),
+		"empty reference": wf(map[string]string{"close": ""}),
+		"long reference":  wf(map[string]string{"close": strings.Repeat("b", 201)}),
+		"too many":        wf(many),
+		"agent arm": func() EvalExperiment {
+			e := EvalExperiment{Arms: []EvalArm{{Label: "a", Agent: "x", DecisionOutcomes: map[string]string{"close": "benign"}}}, BudgetUSD: 1, CreatedBy: "ada"}
+			e.Normalize()
+			return e
+		}(),
+	} {
+		if err := e.Validate(EvalExperimentLimits{}); !errors.Is(err, ErrInvalidEval) {
+			t.Errorf("%s: err = %v", name, err)
+		}
 	}
 }

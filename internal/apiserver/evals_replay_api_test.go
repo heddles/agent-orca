@@ -50,7 +50,7 @@ func TestEvalDatasetReplayIntoWorkflow(t *testing.T) {
 	}
 
 	// Queue a durable replay experiment with batchSize=50 on an ungraded dataset.
-	rec := f.do(runner, http.MethodPost, path, `{"workflowTemplate":"soc-triage","batchSize":50,"budgetUsd":10}`)
+	rec := f.do(runner, http.MethodPost, path, `{"workflowTemplate":"soc-triage","batchSize":50,"budgetUsd":10,"decisionOutcomes":{"close":"benign"}}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("replay = %d %s", rec.Code, rec.Body)
 	}
@@ -58,8 +58,13 @@ func TestEvalDatasetReplayIntoWorkflow(t *testing.T) {
 	if resp.ExperimentID == 0 || resp.BatchSize != 50 || resp.TotalCases != 3 || resp.WorkflowTemplate != "soc-triage" {
 		t.Fatalf("unexpected replay response: %+v", resp)
 	}
-	if len(resp.Experiment.Arms) != 1 || resp.Experiment.Arms[0].Kind != postgresql.EvalArmKindWorkflow || resp.Experiment.Arms[0].InputParam != "alert_json" {
+	if len(resp.Experiment.Arms) != 1 || resp.Experiment.Arms[0].Kind != postgresql.EvalArmKindWorkflow || resp.Experiment.Arms[0].InputParam != "alert_json" ||
+		resp.Experiment.Arms[0].DecisionOutcomes["close"] != "benign" {
 		t.Fatalf("experiment arms = %+v", resp.Experiment.Arms)
+	}
+	// A bad mapping is refused before anything is queued.
+	if rec := f.do(runner, http.MethodPost, path, `{"workflowTemplate":"soc-triage","decisionOutcomes":{"close":""}}`); rec.Code != http.StatusBadRequest && rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("empty outcome = %d %s, want a refusal", rec.Code, rec.Body)
 	}
 
 	// Verify it appears in GET /api/evals/experiments?datasetId=...

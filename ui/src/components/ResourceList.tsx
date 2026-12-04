@@ -3,6 +3,7 @@
  * Items are grouped into phase-based accordions (Running, Pending, Failed, Succeeded).
  */
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router'
 import {
   listRuns,
   listDeployments,
@@ -16,6 +17,7 @@ import { StatusBadge } from './StatusBadge'
 import { PHASE_COLOR } from '../lib/phaseColors'
 import { DESIGN, ds } from '../lib/designSystem'
 import { Icon, ICON } from '../lib/icons'
+import { experimentsListPath } from '../lib/routes'
 
 export type ResourceTab = 'runs' | 'deployments' | 'workflows' | 'agents' | 'tools' | 'mcpservers' | 'modelproviders' | 'knowledgebases' | 'modelselectors'
 
@@ -273,19 +275,25 @@ export function ResourceList({ tab, namespace = 'default', selection, onSelect }
 
   // workflows
   const wfToggle = (
-    <div role="group" aria-label="Workflow kind" style={s.segmented}>
-      {(['workflow', 'template'] as const).map((m) => (
-        <button
-          key={m}
-          type="button"
-          aria-pressed={wfMode === m}
-          style={{ ...s.segment, ...(wfMode === m ? s.segmentActive : {}) }}
-          onClick={() => { if (m !== wfMode) { setWorkflows([]); setWfMode(m) } }}
-        >
-          {m === 'workflow' ? 'Runs' : 'Templates'}
-        </button>
-      ))}
-    </div>
+    <>
+      <div role="group" aria-label="Workflow kind" style={s.segmented}>
+        {(['workflow', 'template'] as const).map((m) => (
+          <button
+            key={m}
+            type="button"
+            aria-pressed={wfMode === m}
+            style={{ ...s.segment, ...(wfMode === m ? s.segmentActive : {}) }}
+            onClick={() => { if (m !== wfMode) { setWorkflows([]); setWfMode(m) } }}
+          >
+            {m === 'workflow' ? 'Runs' : 'Templates'}
+          </button>
+        ))}
+      </div>
+      {/* Dataset runs on workflows are experiments: they live in one list, under Evaluate. */}
+      <Link to={experimentsListPath({ kind: 'workflow' })} style={s.experimentsLink}>
+        Dataset runs and experiments →
+      </Link>
+    </>
   )
   const filtered = q ? workflows.filter((w) => w.name.toLowerCase().includes(q)) : workflows
   if (wfMode === 'template') {
@@ -356,6 +364,13 @@ export function ResourceList({ tab, namespace = 'default', selection, onSelect }
 }
 
 const s: Record<string, React.CSSProperties> = {
+  experimentsLink: {
+    display: 'block',
+    margin: '0 2px 6px',
+    fontSize: 12,
+    color: 'var(--ds-accent)',
+    textDecoration: 'none',
+  },
   segmented: {
     display: 'flex',
     gap: 2,

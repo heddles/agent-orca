@@ -354,6 +354,9 @@ func TestBudgetStopsTheJudgeNotJustTheRuns(t *testing.T) {
 	e.store.graders = []postgresql.EvalGrader{llmGrader("rubric", false), containsGrader()}
 	x := oneArm(1)
 	x.BudgetUSD = 0.5
+	// One run at a time: each tick grades one run, so the budget runs out part
+	// way. TestParallelRunsLeaveTheJudgeNoRoomOverBudget covers runs in parallel.
+	x.Concurrency = 1
 	e.store.add(x)
 	p.setCost(0.04)
 	e.tick() // canary: 3 x 0.04 = 0.12
@@ -386,6 +389,43 @@ func TestBudgetStopsTheJudgeNotJustTheRuns(t *testing.T) {
 	}
 }
 
+// Runs in parallel finish in the same tick. A judge call for the first must
+// leave room for what the others already spent, or the experiment goes over.
+func TestParallelRunsLeaveTheJudgeNoRoomOverBudget(t *testing.T) {
+	p := honestJudge(0.04)
+	p.setCost(0.04)
+	e, _ := newJudgeEnv(t, p)
+	e.store.graders = []postgresql.EvalGrader{llmGrader("rubric", false), containsGrader()}
+	x := oneArm(1)
+	x.BudgetUSD = 0.5
+	x.Concurrency = 4
+	e.store.add(x)
+	e.tick() // canary 0.12; four runs share the 0.38 left
+	if n := len(e.runs()); n != 4 {
+		t.Fatalf("runs started together = %d, want 4", n)
+	}
+	e.runToEnd("all ok GOOD", "0.07") // 4 x 0.07 = 0.28 of runs: room for two judge calls
+	exp := e.store.exp(1)
+	if exp.SpentUSD > 0.5+1e-9 {
+		t.Errorf("spent %v is over the budget of 0.5", exp.SpentUSD)
+	}
+	var calls, refused int
+	for _, grades := range e.store.grades[1] {
+		for _, g := range grades {
+			switch {
+			case g.GraderID != 31:
+			case g.Status == postgresql.GradeError && strings.Contains(g.Detail, "budget"):
+				refused++
+			default:
+				calls++
+			}
+		}
+	}
+	if calls != 2 || refused != 2 {
+		t.Errorf("judged %d, refused %d; want 2 and 2", calls, refused)
+	}
+}
+
 func TestTenantDailyBudgetBoundsTheJudge(t *testing.T) {
 	p := honestJudge(0)
 	e, _ := newJudgeEnv(t, p)
@@ -397,6 +437,7 @@ func TestTenantDailyBudgetBoundsTheJudge(t *testing.T) {
 	e.store.graders = []postgresql.EvalGrader{llmGrader("rubric", false), containsGrader()}
 	x := oneArm(1)
 	x.BudgetUSD = 3
+	x.Concurrency = 3 // three runs start, as the comment below counts
 	e.store.add(x)
 	e.tick() // starts: the canary costs nothing here
 	// Today's other spend leaves little of the 5: 4 of production and the runs' 0.4.
