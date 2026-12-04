@@ -236,14 +236,38 @@ export type ExperimentStatus = 'queued' | 'running' | 'grading' | 'awaiting_revi
 /** Statuses in which the experiment still changes, so a screen should keep polling. */
 export const ACTIVE_STATUSES: ExperimentStatus[] = ['queued', 'running', 'grading', 'awaiting_review']
 
+export interface DecisionQuestionSpec {
+  type: 'noul' | 'choice' | 'score'
+  instructions?: string
+  criteria?: Record<string, string>
+  scale?: string[]
+}
+
+export interface DecisionRouteRuleSpec {
+  min?: string
+  max?: string
+  choice?: string
+  minProbability?: string
+  output: string
+}
+
 export interface ExperimentArm {
   label?: string
-  agent: string
+  /** "agent" (default when omitted), "workflow", or "decisionModel". */
+  kind?: 'agent' | 'workflow' | 'decisionModel'
+  agent?: string
   /** A saved revision number; absent runs the live agent. */
   revision?: number
   /** Filled in when the experiment starts. */
   hash?: string
   modelProvider?: string
+  /** For kind === "workflow". */
+  workflowTemplate?: string
+  inputParam?: string
+  outputStep?: string
+  /** For kind === "decisionModel". */
+  question?: DecisionQuestionSpec
+  route?: DecisionRouteRuleSpec[]
 }
 
 export interface Interval { lo: number; hi: number }

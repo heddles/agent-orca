@@ -206,12 +206,22 @@ function KindFields({ kind, form, patch }: { kind: GraderKind; form: GraderForm;
     case 'json_field_equals':
       return (
         <>
-          <Field label="Field path" help="For example status, or customer.name.">
+          <Field label="Field path" help="For example verdict, status, or customer.name.">
             {(p) => <input {...p} style={mono} value={form.path} onChange={(e) => patch({ path: e.target.value })} />}
           </Field>
-          <Field label="Expected value" help={'As JSON: "open" with quotes for text, or 42, true, null.'}>
-            {(p) => <input {...p} style={mono} value={form.jsonValue} onChange={(e) => patch({ jsonValue: e.target.value })} />}
-          </Field>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+            <input type="checkbox" checked={form.useReference} onChange={(e) => patch({ useReference: e.target.checked })} />
+            Compare against each case&rsquo;s expected answer (reference)
+          </label>
+          {!form.useReference && (
+            <Field label="Expected value" help={'As JSON: "open" with quotes for text, or 42, true, null.'}>
+              {(p) => <input {...p} style={mono} value={form.jsonValue} onChange={(e) => patch({ jsonValue: e.target.value })} />}
+            </Field>
+          )}
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+            <input type="checkbox" checked={form.fallbackPlain} onChange={(e) => patch({ fallbackPlain: e.target.checked })} />
+            Also accept plain-text output (for workflow decision routes)
+          </label>
         </>
       )
     case 'tool_called':

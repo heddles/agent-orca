@@ -58,7 +58,15 @@ export const GATE_VARIANT: Record<GateStatus, 'success' | 'error' | 'neutral' | 
 
 /** What an arm runs, in words: "helper (live)", "helper at revision 3", "helper on gpt-4o". */
 export function armWords(a: ExperimentArm): string {
-  const parts = [a.agent]
+  if (a.kind === 'workflow') {
+    const param = a.inputParam ? ` (${a.inputParam})` : ''
+    return `workflow ${a.workflowTemplate ?? ''}${param}`
+  }
+  if (a.kind === 'decisionModel') {
+    const qt = a.question?.type ? ` (${a.question.type})` : ''
+    return `decision model ${a.modelProvider ?? ''}${qt}`
+  }
+  const parts = [a.agent ?? '']
   if (a.revision) parts.push(`at revision ${a.revision}`)
   else if (!a.modelProvider) parts.push('(live)')
   if (a.modelProvider) parts.push(`on ${a.modelProvider}`)

@@ -30,13 +30,15 @@ export interface GraderForm {
   schema: string
   path: string
   jsonValue: string
+  useReference: boolean
+  fallbackPlain: boolean
   tool: string
   usd: string
   ms: string
 }
 
 export const emptyGraderForm = (): GraderForm => ({
-  normalize: [], value: '', caseInsensitive: false, pattern: '', mustMatch: true, schema: '', path: '', jsonValue: '', tool: '', usd: '', ms: '',
+  normalize: [], value: '', caseInsensitive: false, pattern: '', mustMatch: true, schema: '', path: '', jsonValue: '', useReference: false, fallbackPlain: false, tool: '', usd: '', ms: '',
 })
 
 /** The form state for an existing config. */
@@ -60,6 +62,8 @@ export function formFromConfig(kind: GraderKind, config: Record<string, unknown>
     case 'json_schema': f.schema = config.schema === undefined ? '' : JSON.stringify(config.schema, null, 2); break
     case 'json_field_equals':
       f.path = str(config.path)
+      f.useReference = config.useReference === true
+      f.fallbackPlain = config.fallbackPlain === true
       f.jsonValue = config.value === undefined ? '' : JSON.stringify(config.value)
       break
     case 'tool_called':
@@ -104,9 +108,16 @@ export function configFromForm(kind: GraderKind, f: GraderForm): ConfigResult {
     }
     case 'json_field_equals': {
       if (f.path.trim() === '') return fail('Enter the path of the field, for example status.')
+      if (f.useReference) {
+        const config: Record<string, unknown> = { path: f.path.trim(), useReference: true }
+        if (f.fallbackPlain) config.fallbackPlain = true
+        return { ok: true, config }
+      }
       const p = parseJSON(f.jsonValue)
       if (!p.ok) return fail('The value must be JSON: text in double quotes, a number, true, false or null.')
-      return { ok: true, config: { path: f.path.trim(), value: p.value } }
+      const config: Record<string, unknown> = { path: f.path.trim(), value: p.value }
+      if (f.fallbackPlain) config.fallbackPlain = true
+      return { ok: true, config }
     }
     case 'tool_called':
     case 'tool_not_called':
@@ -134,7 +145,10 @@ export function summarizeGrader(kind: GraderKind, config: Record<string, unknown
     case 'not_contains': return `Does not contain ${q(config.value)}`
     case 'regex': return `${config.mustMatch === false ? 'Does not match' : 'Matches'} ${String(config.pattern ?? '')}`
     case 'json_schema': return 'Fits a JSON schema'
-    case 'json_field_equals': return `${String(config.path ?? '')} = ${JSON.stringify(config.value)}`
+    case 'json_field_equals':
+      return config.useReference === true
+        ? `${String(config.path ?? '')} = case reference`
+        : `${String(config.path ?? '')} = ${JSON.stringify(config.value)}`
     case 'tool_called': return `Called ${String(config.tool ?? '')}`
     case 'tool_not_called': return `Did not call ${String(config.tool ?? '')}`
     case 'max_cost': return `Cost at most $${String(config.usd ?? '')}`
