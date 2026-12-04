@@ -466,26 +466,267 @@ func (e *ExecutionStore) GetSession(ctx context.Context, sessionID string) (*exe
 	return &out, nil
 }
 
-// --- Phase 2 stubs ---
+// --- Phase 2: Durable Checkpoints & Spend (migrated from Redis) ---
 
-func (e *ExecutionStore) SaveCheckpoint(context.Context, execution.Checkpoint) (*execution.Checkpoint, error) {
-	return nil, execution.ErrNotImplemented
+func (e *ExecutionStore) SaveCheckpoint(ctx context.Context, cp execution.Checkpoint) (*execution.Checkpoint, error) {
+	if cp.RunID == "" && cp.SessionID == "" {
+		return nil, fmt.Errorf("execution: runID or sessionID is required for SaveCheckpoint")
+	}
+
+	var out execution.Checkpoint
+	err := e.store.scoped(ctx, func(tx dbtx, scope string) error {
+		tenantID, err := rowTenant(scope, cp.TenantID)
+		if err != nil {
+			return err
+		}
+		id := cp.ID
+		if id == "" {
+			id = "cp-" + uuid.NewString()
+		}
+		version := cp.Version
+		if version <= 0 {
+			var maxVer int64
+			if cp.SessionID != "" {
+				_ = tx.QueryRowContext(ctx,
+					`SELECT COALESCE(MAX(version), 0) FROM run_checkpoints WHERE session_id = $1`,
+					cp.SessionID,
+				).Scan(&maxVer)
+			} else {
+				_ = tx.QueryRowContext(ctx,
+					`SELECT COALESCE(MAX(version), 0) FROM run_checkpoints WHERE run_id = $1`,
+					cp.RunID,
+				).Scan(&maxVer)
+			}
+			version = maxVer + 1
+		}
+		msgs := cp.MessagesZstd
+		if msgs == nil {
+			msgs = []byte{}
+		}
+
+		row := tx.QueryRowContext(ctx, `
+			INSERT INTO run_checkpoints (
+				id, tenant_id, run_id, session_id, parent_checkpoint_id,
+				version, messages_zstd, summary_text, context_tokens
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			RETURNING id, tenant_id, run_id, session_id, parent_checkpoint_id,
+			          version, messages_zstd, summary_text, context_tokens, created_at`,
+			id, tenantID, cp.RunID, cp.SessionID, cp.ParentCheckpointID,
+			version, msgs, cp.SummaryText, cp.ContextTokens,
+		)
+		saved, err := scanExecutionCheckpoint(row)
+		if err != nil {
+			return fmt.Errorf("inserting checkpoint: %w", err)
+		}
+
+		if cp.SessionID != "" {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE sessions
+				SET latest_checkpoint_id = $1, updated_at = now()
+				WHERE id = $2`,
+				saved.ID, cp.SessionID,
+			); err != nil {
+				return fmt.Errorf("updating session latest_checkpoint_id: %w", err)
+			}
+		}
+
+		out = saved
+		return nil
+	})
+	if err != nil {
+		return nil, mapScopeErr(err)
+	}
+	return &out, nil
 }
 
-func (e *ExecutionStore) LoadLatestCheckpoint(context.Context, string) (*execution.Checkpoint, error) {
-	return nil, execution.ErrNotImplemented
+func (e *ExecutionStore) LoadLatestCheckpoint(ctx context.Context, sessionID string) (*execution.Checkpoint, error) {
+	var out execution.Checkpoint
+	err := e.store.scoped(ctx, func(tx dbtx, scope string) error {
+		row := tx.QueryRowContext(ctx, `
+			SELECT id, tenant_id, run_id, session_id, parent_checkpoint_id,
+			       version, messages_zstd, summary_text, context_tokens, created_at
+			FROM run_checkpoints
+			WHERE session_id = $1 OR run_id = $1
+			ORDER BY version DESC, created_at DESC
+			LIMIT 1`,
+			sessionID,
+		)
+		cp, err := scanExecutionCheckpoint(row)
+		if errors.Is(err, sql.ErrNoRows) {
+			return execution.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		out = cp
+		return nil
+	})
+	if err != nil {
+		return nil, mapScopeErr(err)
+	}
+	return &out, nil
 }
 
-func (e *ExecutionStore) LoadCheckpointByID(context.Context, string) (*execution.Checkpoint, error) {
-	return nil, execution.ErrNotImplemented
+func (e *ExecutionStore) LoadCheckpointByID(ctx context.Context, checkpointID string) (*execution.Checkpoint, error) {
+	var out execution.Checkpoint
+	err := e.store.scoped(ctx, func(tx dbtx, scope string) error {
+		row := tx.QueryRowContext(ctx, `
+			SELECT id, tenant_id, run_id, session_id, parent_checkpoint_id,
+			       version, messages_zstd, summary_text, context_tokens, created_at
+			FROM run_checkpoints
+			WHERE id = $1`,
+			checkpointID,
+		)
+		cp, err := scanExecutionCheckpoint(row)
+		if errors.Is(err, sql.ErrNoRows) {
+			return execution.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		out = cp
+		return nil
+	})
+	if err != nil {
+		return nil, mapScopeErr(err)
+	}
+	return &out, nil
 }
 
-func (e *ExecutionStore) RecordSpend(context.Context, execution.SpendDelta, float64) (*execution.SpendTotals, error) {
-	return nil, execution.ErrNotImplemented
+func (e *ExecutionStore) RecordSpend(ctx context.Context, delta execution.SpendDelta, maxBudgetUSD float64) (*execution.SpendTotals, error) {
+	if delta.RunID == "" {
+		return nil, fmt.Errorf("execution: runID is required for RecordSpend")
+	}
+
+	var out execution.SpendTotals
+	err := e.store.scoped(ctx, func(tx dbtx, scope string) error {
+		tenantID, err := rowTenant(scope, "")
+		if err != nil {
+			return err
+		}
+
+		// Retry-safe idempotency check.
+		if delta.IdempotencyKey != "" {
+			var existingID string
+			err := tx.QueryRowContext(ctx, `
+				SELECT id FROM run_spend_events
+				WHERE tenant_id = $1 AND idempotency_key = $2`,
+				tenantID, delta.IdempotencyKey,
+			).Scan(&existingID)
+			if err == nil {
+				row := tx.QueryRowContext(ctx, `
+					SELECT run_id, total_cost_usd, prompt_tokens, completion_tokens, updated_at
+					FROM run_spend
+					WHERE run_id = $1`,
+					delta.RunID,
+				)
+				tot, scanErr := scanSpendTotals(row)
+				if scanErr != nil {
+					return scanErr
+				}
+				out = tot
+				return nil
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+
+		// Ensure the spend row exists and lock it for atomic budget enforcement.
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO run_spend (run_id, tenant_id, session_id)
+			VALUES ($1, $2, $3)
+			ON CONFLICT (run_id) DO NOTHING`,
+			delta.RunID, tenantID, delta.SessionID,
+		); err != nil {
+			return fmt.Errorf("ensuring run_spend row: %w", err)
+		}
+
+		var curTotal float64
+		if err := tx.QueryRowContext(ctx, `
+			SELECT total_cost_usd FROM run_spend
+			WHERE run_id = $1
+			FOR UPDATE`,
+			delta.RunID,
+		).Scan(&curTotal); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return execution.ErrNotFound
+			}
+			return err
+		}
+
+		if maxBudgetUSD > 0 && curTotal+delta.CostUSD > maxBudgetUSD {
+			return execution.ErrBudgetExceeded
+		}
+
+		eventID := "sp-" + uuid.NewString()
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO run_spend_events (
+				id, tenant_id, run_id, session_id,
+				cost_usd, prompt_tokens, completion_tokens,
+				provider, model, idempotency_key
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			eventID, tenantID, delta.RunID, delta.SessionID,
+			delta.CostUSD, delta.PromptTokens, delta.CompletionTokens,
+			delta.Provider, delta.Model, delta.IdempotencyKey,
+		); err != nil {
+			return fmt.Errorf("inserting run_spend_events: %w", err)
+		}
+
+		row := tx.QueryRowContext(ctx, `
+			UPDATE run_spend
+			SET total_cost_usd = total_cost_usd + $1,
+			    prompt_tokens = prompt_tokens + $2,
+			    completion_tokens = completion_tokens + $3,
+			    updated_at = now()
+			WHERE run_id = $4
+			RETURNING run_id, total_cost_usd, prompt_tokens, completion_tokens, updated_at`,
+			delta.CostUSD, delta.PromptTokens, delta.CompletionTokens, delta.RunID,
+		)
+		tot, err := scanSpendTotals(row)
+		if err != nil {
+			return fmt.Errorf("updating run_spend: %w", err)
+		}
+
+		// Keep runs.cost_usd in sync if the run row exists.
+		_, _ = tx.ExecContext(ctx, `
+			UPDATE runs SET cost_usd = $1, updated_at = now()
+			WHERE id = $2`,
+			tot.TotalCostUSD, delta.RunID,
+		)
+
+		out = tot
+		return nil
+	})
+	if err != nil {
+		return nil, mapScopeErr(err)
+	}
+	return &out, nil
 }
 
-func (e *ExecutionStore) GetSpend(context.Context, string) (*execution.SpendTotals, error) {
-	return nil, execution.ErrNotImplemented
+func (e *ExecutionStore) GetSpend(ctx context.Context, runID string) (*execution.SpendTotals, error) {
+	var out execution.SpendTotals
+	err := e.store.scoped(ctx, func(tx dbtx, scope string) error {
+		row := tx.QueryRowContext(ctx, `
+			SELECT run_id, total_cost_usd, prompt_tokens, completion_tokens, updated_at
+			FROM run_spend
+			WHERE run_id = $1`,
+			runID,
+		)
+		tot, err := scanSpendTotals(row)
+		if errors.Is(err, sql.ErrNoRows) {
+			return execution.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		out = tot
+		return nil
+	})
+	if err != nil {
+		return nil, mapScopeErr(err)
+	}
+	return &out, nil
 }
 
 type rowScanner interface {
@@ -521,4 +762,21 @@ func scanExecutionSession(row rowScanner) (execution.Session, error) {
 		&s.ActiveRunID, &s.LatestCheckpointID, &s.CreatedAt, &s.UpdatedAt,
 	)
 	return s, err
+}
+
+func scanExecutionCheckpoint(row rowScanner) (execution.Checkpoint, error) {
+	var cp execution.Checkpoint
+	err := row.Scan(
+		&cp.ID, &cp.TenantID, &cp.RunID, &cp.SessionID, &cp.ParentCheckpointID,
+		&cp.Version, &cp.MessagesZstd, &cp.SummaryText, &cp.ContextTokens, &cp.CreatedAt,
+	)
+	return cp, err
+}
+
+func scanSpendTotals(row rowScanner) (execution.SpendTotals, error) {
+	var t execution.SpendTotals
+	err := row.Scan(
+		&t.RunID, &t.TotalCostUSD, &t.PromptTokens, &t.CompletionTokens, &t.UpdatedAt,
+	)
+	return t, err
 }

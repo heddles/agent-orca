@@ -83,23 +83,47 @@ func TestExecutionStore_UnscopedFailsClosedWithoutDB(t *testing.T) {
 	}
 }
 
-func TestExecutionStore_Phase2StubsReturnNotImplemented(t *testing.T) {
-	es := (&Store{}).ExecutionStore()
-	ctx := WithPlatform(context.Background())
+func TestExecutionStoreMigration0034_ContainsCheckpointsSpendAndForceRLS(t *testing.T) {
+	data, err := migrationFiles.ReadFile("migrations/0034_execution_checkpoints_spend.sql")
+	if err != nil {
+		t.Fatalf("reading 0034 migration: %v", err)
+	}
+	sqlText := string(data)
+	for _, want := range []string{
+		"CREATE TABLE IF NOT EXISTS run_checkpoints",
+		"CREATE TABLE IF NOT EXISTS run_spend",
+		"CREATE TABLE IF NOT EXISTS run_spend_events",
+		"ALTER TABLE run_checkpoints ENABLE ROW LEVEL SECURITY",
+		"ALTER TABLE run_checkpoints FORCE ROW LEVEL SECURITY",
+		"ALTER TABLE run_spend ENABLE ROW LEVEL SECURITY",
+		"ALTER TABLE run_spend FORCE ROW LEVEL SECURITY",
+		"ALTER TABLE run_spend_events ENABLE ROW LEVEL SECURITY",
+		"ALTER TABLE run_spend_events FORCE ROW LEVEL SECURITY",
+		"agentorca_tenant_visible(tenant_id)",
+	} {
+		if !strings.Contains(sqlText, want) {
+			t.Errorf("migration 0034 missing %q", want)
+		}
+	}
+}
 
-	if _, err := es.SaveCheckpoint(ctx, execution.Checkpoint{}); !errors.Is(err, execution.ErrNotImplemented) {
-		t.Errorf("SaveCheckpoint err = %v, want ErrNotImplemented", err)
+func TestExecutionStore_Phase2UnscopedFailsClosedWithoutDB(t *testing.T) {
+	es := (&Store{}).ExecutionStore()
+	ctx := context.Background()
+
+	checks := []struct {
+		name string
+		err  error
+	}{
+		{"SaveCheckpoint", func() error { _, err := es.SaveCheckpoint(ctx, execution.Checkpoint{RunID: "r1"}); return err }()},
+		{"LoadLatestCheckpoint", func() error { _, err := es.LoadLatestCheckpoint(ctx, "s1"); return err }()},
+		{"LoadCheckpointByID", func() error { _, err := es.LoadCheckpointByID(ctx, "c1"); return err }()},
+		{"RecordSpend", func() error { _, err := es.RecordSpend(ctx, execution.SpendDelta{RunID: "r1"}, 1); return err }()},
+		{"GetSpend", func() error { _, err := es.GetSpend(ctx, "r1"); return err }()},
 	}
-	if _, err := es.LoadLatestCheckpoint(ctx, "s1"); !errors.Is(err, execution.ErrNotImplemented) {
-		t.Errorf("LoadLatestCheckpoint err = %v, want ErrNotImplemented", err)
-	}
-	if _, err := es.LoadCheckpointByID(ctx, "c1"); !errors.Is(err, execution.ErrNotImplemented) {
-		t.Errorf("LoadCheckpointByID err = %v, want ErrNotImplemented", err)
-	}
-	if _, err := es.RecordSpend(ctx, execution.SpendDelta{}, 0); !errors.Is(err, execution.ErrNotImplemented) {
-		t.Errorf("RecordSpend err = %v, want ErrNotImplemented", err)
-	}
-	if _, err := es.GetSpend(ctx, "r1"); !errors.Is(err, execution.ErrNotImplemented) {
-		t.Errorf("GetSpend err = %v, want ErrNotImplemented", err)
+	for _, tc := range checks {
+		if !errors.Is(tc.err, execution.ErrNoTenantScope) || !errors.Is(tc.err, ErrNoTenantScope) {
+			t.Errorf("%s unscoped err = %v, want execution.ErrNoTenantScope & postgresql.ErrNoTenantScope", tc.name, tc.err)
+		}
 	}
 }

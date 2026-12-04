@@ -255,11 +255,17 @@ agentState:
   resumeWindow: 3600
   archiveOnCompletion: false
 
-# Bundled Redis instance (Bitnami subchart).
-# Set redis.enabled=true to deploy Redis alongside the operator.
-# Auth is enabled by default; a random password is generated if redis.auth.password is empty.
+# Bundled Redis instance (ephemeral token streaming + cancel pub/sub).
+# Set redis.bundled=false (or redis.enabled=false) to omit the bundled Redis
+# StatefulSet/PVC and point at an external Redis via redis.url + redis.existingSecret.
 redis:
   enabled: true
+  bundled: true
+  # External Redis URL when bundled=false (e.g. "rediss://:$(REDIS_PASSWORD)@redis.example.com:6379").
+  url: ""
+  # Existing Secret containing the external Redis password (injected as REDIS_PASSWORD).
+  existingSecret: ""
+  existingSecretKey: "redis-password"
   image:
     repository: redis
     tag: "7-alpine"

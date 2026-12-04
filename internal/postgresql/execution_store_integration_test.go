@@ -138,4 +138,42 @@ func TestExecutionStore_RLSIsolationAndLifecycle_Integration(t *testing.T) {
 	if err != nil || len(list.Items) != 2 {
 		t.Fatalf("ListRuns = (%+v, %v), want 2 items", list, err)
 	}
+
+	// 7. Phase 2: Checkpoints & atomic idempotent spend with FORCE RLS.
+	cp, err := execStore.SaveCheckpoint(ctxA, execution.Checkpoint{
+		RunID:         run.ID,
+		SessionID:     "sess-rls-1",
+		MessagesZstd:  []byte("compressed-bytes"),
+		ContextTokens: 42,
+	})
+	if err != nil || cp.Version != 1 {
+		t.Fatalf("SaveCheckpoint = (%+v, %v)", cp, err)
+	}
+	if _, err := execStore.LoadLatestCheckpoint(ctxB, "sess-rls-1"); !errors.Is(err, execution.ErrNotFound) {
+		t.Fatalf("Tenant B LoadLatestCheckpoint err = %v, want ErrNotFound", err)
+	}
+	if err := appDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM run_checkpoints`).Scan(&rawCount); err != nil || rawCount != 0 {
+		t.Fatalf("unscoped raw SELECT run_checkpoints = (%d, %v), want 0", rawCount, err)
+	}
+
+	tot, err := execStore.RecordSpend(ctxA, execution.SpendDelta{
+		RunID:          run.ID,
+		SessionID:      "sess-rls-1",
+		CostUSD:        0.50,
+		PromptTokens:   100,
+		IdempotencyKey: "sp-idem-1",
+	}, 1.00)
+	if err != nil || tot.TotalCostUSD < 0.49 || tot.TotalCostUSD > 0.51 {
+		t.Fatalf("RecordSpend = (%+v, %v)", tot, err)
+	}
+	if _, err := execStore.RecordSpend(ctxA, execution.SpendDelta{
+		RunID:          run.ID,
+		CostUSD:        0.75,
+		IdempotencyKey: "sp-idem-2",
+	}, 1.00); !errors.Is(err, execution.ErrBudgetExceeded) {
+		t.Fatalf("budget breach err = %v, want ErrBudgetExceeded", err)
+	}
+	if _, err := execStore.GetSpend(ctxB, run.ID); !errors.Is(err, execution.ErrNotFound) {
+		t.Fatalf("Tenant B GetSpend err = %v, want ErrNotFound", err)
+	}
 }
