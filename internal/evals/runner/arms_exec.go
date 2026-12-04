@@ -126,6 +126,17 @@ func workflowGradedStep(wf *agentorcav1alpha1.AgentWorkflow, outputStep string) 
 	return output, decided
 }
 
+// workflowStepFailure names the first step that failed without failing its
+// workflow (a skipped step with a failure reason), or returns "".
+func workflowStepFailure(wf *agentorcav1alpha1.AgentWorkflow) string {
+	for _, st := range wf.Status.Steps {
+		if st.FailureReason != "" && st.Phase != agentorcav1alpha1.WorkflowStepPhaseSucceeded {
+			return fmt.Sprintf("step %s: %s", st.Name, st.FailureReason)
+		}
+	}
+	return ""
+}
+
 func (r *Runner) createWorkflowRun(ctx context.Context, st *state, lim tenantLimits, arm postgresql.EvalArm, armIdx int, s slot, attempt int, capUSD float64) error {
 	e := st.e
 	timeout := metav1.Duration{Duration: time.Duration(e.TimeoutSeconds) * time.Second}
@@ -173,6 +184,13 @@ func (r *Runner) recordWorkflow(ctx context.Context, st *state, arm postgresql.E
 	}
 	out, decided := workflowGradedStep(wf, arm.OutputStep)
 	res.Output = trimOutput(out)
+	if phase == phaseSucceeded && decided {
+		// A decision routed the case on, and the step it routed to failed and
+		// was skipped: the workflow succeeded, but the case got no answer.
+		if failed := workflowStepFailure(wf); failed != "" {
+			phase, res.Phase, res.Error = phaseFailed, phaseFailed, failed
+		}
+	}
 	if wf.Status.StartTime != nil && wf.Status.CompletionTime != nil {
 		res.LatencyMs = max(wf.Status.CompletionTime.Sub(wf.Status.StartTime.Time).Milliseconds(), 0)
 	}

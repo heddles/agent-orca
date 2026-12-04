@@ -177,7 +177,14 @@ func gradeDecisionRoute(gs []postgresql.EvalGrader, c postgresql.EvalCase, route
 				continue
 			}
 		}
-		grades = append(grades, postgresql.EvalGrade{GraderID: g.ID, NotGraded: true, Detail: detail, Status: postgresql.GradeOK})
+		// The route's outcome is the grade: the case's verdict, its score and
+		// the summary's pass rate all read these rows, so "not graded" would
+		// count a right route as a failure wherever a grader is required.
+		score := 0.0
+		if pass {
+			score = 1
+		}
+		grades = append(grades, postgresql.EvalGrade{GraderID: g.ID, Score: score, Pass: pass, Detail: detail, Status: postgresql.GradeOK})
 	}
 	return grades, pass
 }

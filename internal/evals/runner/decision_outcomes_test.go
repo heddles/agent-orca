@@ -12,6 +12,7 @@ import (
 
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/dispatch/decision"
+	"github.com/heddles/agent-orca/internal/evals/compare"
 	"github.com/heddles/agent-orca/internal/evals/graders"
 	"github.com/heddles/agent-orca/internal/postgresql"
 	"github.com/heddles/agent-orca/internal/tenancy"
@@ -121,8 +122,8 @@ func TestWorkflowClosedByADecisionIsGradedByItsOutcome(t *testing.T) {
 		t.Errorf("closed benign case: %+v, want a pass with output close", res)
 	}
 	for _, g := range grades {
-		if !g.NotGraded || !strings.Contains(g.Detail, `route "close"`) {
-			t.Errorf("closed case grade %+v: the JSON graders must not grade a route label", g)
+		if g.NotGraded || !g.Pass || g.Score != 1 || !strings.Contains(g.Detail, `route "close"`) {
+			t.Errorf("closed case grade %+v: want the route's outcome (a pass), not a JSON grade of the label", g)
 		}
 	}
 	if res, grades := resultFor(t, store, 30, 2); res.CasePass || !strings.Contains(grades[0].Detail, `the reference is "malicious"`) {
@@ -182,8 +183,9 @@ func TestDecisionModelArmUsesOutcomes(t *testing.T) {
 	if err := r.Tick(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if res, grades := resultFor(t, store, 33, 1); !res.CasePass || !grades[0].NotGraded {
-		t.Errorf("decision arm: %+v %+v, want a pass by outcome with the JSON graders not graded", res, grades)
+	if res, grades := resultFor(t, store, 33, 1); !res.CasePass || grades[0].NotGraded || !grades[0].Pass ||
+		!strings.Contains(grades[0].Detail, `route "close"`) {
+		t.Errorf("decision arm: %+v %+v, want a pass graded by the route's outcome", res, grades)
 	}
 }
 
@@ -233,5 +235,105 @@ func TestTenantLimitCountsEvalWorkflows(t *testing.T) {
 	}
 	if n != 4 {
 		t.Fatalf("active tenant eval slots = %d, want the 4 workflows in flight", n)
+	}
+}
+
+// summaryRows reads a fake store's results the way the experiment summary reads
+// eval_results and eval_grades (postgresql.evalSummaryRows).
+func summaryRows(store *fakeStore, expID int64, gs []postgresql.EvalGrader) []compare.Row {
+	required := map[int64]bool{}
+	for _, g := range gs {
+		required[g.ID] = g.Required
+	}
+	rows := make([]compare.Row, 0, len(store.results[expID]))
+	for s, res := range store.results[expID] {
+		row := compare.Row{CaseID: s.caseID, Arm: s.arm, Repeat: s.repeat, Phase: res.Phase, CostComplete: true}
+		for _, g := range store.grades[expID][s] {
+			if g.NotGraded && !required[g.GraderID] {
+				continue
+			}
+			cg := compare.Grade{GraderID: g.GraderID, Score: g.Score, Pass: g.Pass, Status: statusOf(g), Required: required[g.GraderID]}
+			if g.NotGraded {
+				cg.Score, cg.Pass = 0, false
+			}
+			row.Grades = append(row.Grades, cg)
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// Experiment 10 graded every case tier1 closed as a pass, and its summary
+// counted every one as a failure: the closed cases' grades were "not graded",
+// and a required grader that did not grade fails the case.
+func TestDecisionOutcomesAgreeWithTheSummary(t *testing.T) {
+	kube := fake.NewClientBuilder().WithScheme(newMultiTargetScheme(t)).WithObjects(socTemplate()).Build()
+	store := newFakeStore(t)
+	store.cases = []postgresql.EvalCase{
+		{ID: 1, Input: `{"alert":"mistyped password"}`, Reference: "benign"},     // closed: right
+		{ID: 2, Input: `{"alert":"encoded powershell"}`, Reference: "malicious"}, // closed: wrong
+		{ID: 3, Input: `{"alert":"vssadmin create"}`, Reference: "benign"},       // escalated: right
+	}
+	gs := jsonGraders()
+	gs[0].Required = true
+	store.graders = gs
+	store.add(workflowExperiment(35, map[string]string{"close": "benign"}))
+	r := New(store, kube, Config{})
+	if err := r.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	finishWorkflows(t, kube, map[string]bool{"1": true, "2": true}, "benign")
+	if err := r.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	sum, err := compare.Summarize(summaryRows(store, 35, gs), "workflow", compare.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := sum.Arms[0]; a.Cases != 3 || a.Passed != 2 {
+		t.Errorf("summary: %d of %d cases pass, want 2 of 3 (the closed benign and the escalated case)", a.Passed, a.Cases)
+	}
+}
+
+// When the step a decision escalated to fails and the workflow skips it, the
+// workflow still succeeds and the decision's route is the last output. The case
+// did not get an answer: that is a failed run, with the step's reason.
+func TestEscalatedStepThatFailedIsAFailedRun(t *testing.T) {
+	kube := fake.NewClientBuilder().WithScheme(newMultiTargetScheme(t)).WithObjects(socTemplate()).Build()
+	store := newFakeStore(t)
+	store.cases = []postgresql.EvalCase{{ID: 1, Input: `{"alert":"x"}`, Reference: "benign"}}
+	store.graders = jsonGraders()
+	store.add(workflowExperiment(36, map[string]string{"close": "benign"}))
+	r := New(store, kube, Config{})
+	if err := r.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var wfs agentorcav1alpha1.AgentWorkflowList
+	if err := kube.List(context.Background(), &wfs, client.InNamespace(ns)); err != nil {
+		t.Fatal(err)
+	}
+	for i := range wfs.Items {
+		wf := &wfs.Items[i]
+		if wf.Spec.Mode == agentorcav1alpha1.WorkflowModeTemplate {
+			continue
+		}
+		wf.Status.Phase = agentorcav1alpha1.AgentWorkflowPhaseSucceeded
+		wf.Status.Steps = []agentorcav1alpha1.WorkflowStepStatus{
+			{Name: "tier1", Phase: agentorcav1alpha1.WorkflowStepPhaseSucceeded, Output: "escalate",
+				Decision: &agentorcav1alpha1.DecisionStepStatus{Score: "0.9"}},
+			{Name: "tier2", Phase: agentorcav1alpha1.WorkflowStepPhaseSkipped,
+				FailureReason: "agent call failed: the model returned no answer"},
+		}
+		if err := kube.Update(context.Background(), wf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	res, grades := resultFor(t, store, 36, 1)
+	if res.Phase != phaseFailed || res.CasePass || len(grades) != 0 ||
+		!strings.Contains(res.Error, "tier2") || !strings.Contains(res.Error, "returned no answer") {
+		t.Errorf("result %+v grades %+v, want a failed run that names tier2 and its reason", res, grades)
 	}
 }
