@@ -37,11 +37,11 @@ const (
 )
 
 type datasetReplayRequest struct {
-	Namespace        string  `json:"namespace,omitempty"`
-	WorkflowTemplate string  `json:"workflowTemplate"`
-	TargetParam      string  `json:"targetParam,omitempty"`
-	OutputStep       string  `json:"outputStep,omitempty"`
-	Name             string  `json:"name,omitempty"`
+	Namespace        string `json:"namespace,omitempty"`
+	WorkflowTemplate string `json:"workflowTemplate"`
+	TargetParam      string `json:"targetParam,omitempty"`
+	OutputStep       string `json:"outputStep,omitempty"`
+	Name             string `json:"name,omitempty"`
 	// BatchSize is how many workflow runs stay in flight concurrently as the runner
 	// works through every case in the dataset (1..MaxExperimentConcurrency).
 	BatchSize      int     `json:"batchSize,omitempty"`
