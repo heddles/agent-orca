@@ -43,7 +43,7 @@ func (f *hookFixture) withSocTemplate(maxLength int) {
 	f.t.Helper()
 	ctx := context.Background()
 	tpl := &agentorcav1alpha1.AgentWorkflow{
-		ObjectMeta: metav1.ObjectMeta{Name: "soc-triage", Namespace: "shared", Labels: map[string]string{tenancy.LabelTenantID: isoA}},
+		ObjectMeta: metav1.ObjectMeta{Name: socTriage, Namespace: "shared", Labels: map[string]string{tenancy.LabelTenantID: isoA}},
 		Spec: agentorcav1alpha1.AgentWorkflowSpec{
 			Mode:       agentorcav1alpha1.WorkflowModeTemplate,
 			Parameters: []agentorcav1alpha1.WorkflowParameter{{Name: "alert_json", Type: "string", Required: true, MaxLength: maxLength}},
@@ -134,7 +134,7 @@ func TestEventSource_BearerStartsAWorkflowFromTheTemplate(t *testing.T) {
 
 	// A single-parameter template needs no targetParam: it is picked for the caller.
 	tr := f.store.rows[c.Trigger.ID]
-	if !strings.HasPrefix(c.Secret, "orca_wh_") || tr.TargetKind != "workflow" || tr.WorkflowTemplate != "soc-triage" ||
+	if !strings.HasPrefix(c.Secret, "orca_wh_") || tr.TargetKind != "workflow" || tr.WorkflowTemplate != socTriage ||
 		tr.TargetParam != "alert_json" || tr.AuthMode != "bearer" || tr.Preset != "elastic" || tr.Agent != "" {
 		t.Fatalf("created = %+v secret %q", tr, c.Secret)
 	}
@@ -152,7 +152,7 @@ func TestEventSource_BearerStartsAWorkflowFromTheTemplate(t *testing.T) {
 		t.Fatalf("answer %v, workflows %d", got, len(wfs))
 	}
 	w := wfs[0]
-	if w.Spec.FromTemplate == nil || w.Spec.FromTemplate.Name != "soc-triage" || w.Spec.FromTemplate.Parameters["alert_json"] != socAlert {
+	if w.Spec.FromTemplate == nil || w.Spec.FromTemplate.Name != socTriage || w.Spec.FromTemplate.Parameters["alert_json"] != socAlert {
 		t.Errorf("fromTemplate = %+v", w.Spec.FromTemplate)
 	}
 	if w.Labels[LabelTriggerID] != c.Trigger.ID || w.Labels[tenancy.LabelTenantID] != isoA || w.Annotations[AnnotationCreatedBy] != "trigger:"+c.Trigger.ID {
@@ -377,7 +377,7 @@ func TestEventSource_ADeliveryThatFailsCanBeRetried(t *testing.T) {
 	h["Idempotency-Key"] = "once"
 	// The template disappears: the delivery is refused, and its id must not be burnt.
 	var tpl agentorcav1alpha1.AgentWorkflow
-	if err := f.c.Get(context.Background(), client.ObjectKey{Namespace: "shared", Name: "soc-triage"}, &tpl); err != nil {
+	if err := f.c.Get(context.Background(), client.ObjectKey{Namespace: "shared", Name: socTriage}, &tpl); err != nil {
 		t.Fatal(err)
 	}
 	saved := tpl.DeepCopy()
@@ -479,7 +479,7 @@ func TestEventSource_ListFiltersAndPublicURL(t *testing.T) {
 	if len(only) != 1 || only[0].ID != wf.Trigger.ID || only[0].HookURL != "https://hooks.example.com/hooks/"+wf.Trigger.ID {
 		t.Fatalf("by template = %+v", only)
 	}
-	if got := list("&targetKind=agent"); len(got) != 1 || got[0].TargetKind != "agent" || got[0].AuthMode != "hmac" {
+	if got := list("&targetKind=agent"); len(got) != 1 || got[0].TargetKind != postgresql.TriggerTargetAgent || got[0].AuthMode != "hmac" {
 		t.Errorf("by kind = %+v", got)
 	}
 	if wf.HookURL != only[0].HookURL {
@@ -536,7 +536,7 @@ func TestEventSource_EveryPresetHasASample(t *testing.T) {
 func TestEventSource_ExistingHMACTriggersAreUnchanged(t *testing.T) {
 	var tr postgresql.Trigger
 	tr.Normalize()
-	if tr.TargetKind != "agent" || tr.AuthMode != "hmac" || tr.Protocol != "raw" || tr.Preset != "generic" {
+	if tr.TargetKind != postgresql.TriggerTargetAgent || tr.AuthMode != "hmac" || tr.Protocol != "raw" || tr.Preset != "generic" {
 		t.Errorf("defaults = %+v", tr)
 	}
 }
@@ -563,7 +563,7 @@ func TestExternalAPI_WorkflowRuns(t *testing.T) {
 	if err := f.c.Get(context.Background(), client.ObjectKey{Namespace: "shared", Name: created.ID}, &wf); err != nil {
 		t.Fatal(err)
 	}
-	if wf.Spec.FromTemplate.Name != "soc-triage" || wf.Spec.FromTemplate.Parameters["alert_json"] != `{"id":7}` ||
+	if wf.Spec.FromTemplate.Name != socTriage || wf.Spec.FromTemplate.Parameters["alert_json"] != `{"id":7}` ||
 		wf.Labels[tenancy.LabelTenantID] != isoA || wf.Labels["agentorca.io/correlation-id"] != "INC-42" ||
 		created.Links == nil || created.Links.Self != "/v1/workflows/soc-triage/runs/"+created.ID {
 		t.Errorf("run = %+v labels %v links %+v", wf.Spec.FromTemplate, wf.Labels, created.Links)

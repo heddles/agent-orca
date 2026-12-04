@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"mime"
 	"net/http"
 	"strconv"
@@ -40,6 +41,10 @@ import (
 	"github.com/heddles/agent-orca/internal/security"
 	"github.com/heddles/agent-orca/internal/tenancy"
 )
+
+// msgTriggerNotFound answers a hook that names no trigger (or one the caller may
+// not fire): the same words either way, so the answer says nothing about which.
+const msgTriggerNotFound = "not found"
 
 // Event sources: what POST /hooks/{id} accepts besides AgentOrca's own HMAC.
 //
@@ -164,7 +169,7 @@ func authStandardWebhooks(r *http.Request, t postgresql.Trigger, body []byte, no
 	}
 	wantRaw, _ := base64.StdEncoding.DecodeString(strings.TrimPrefix(want, "v1,"))
 	// The header lists one or more space separated "version,signature" pairs.
-	for _, part := range strings.Fields(sigs) {
+	for part := range strings.FieldsSeq(sigs) {
 		v, sig, ok := strings.Cut(part, ",")
 		if !ok || v != "v1" {
 			continue
@@ -282,13 +287,13 @@ func (s *UIServer) fireAgentTrigger(ctx context.Context, t postgresql.Trigger, i
 	var agent agentorcav1alpha1.Agent
 	if err := s.crdClient.Get(ctx, client.ObjectKey{Namespace: t.Namespace, Name: t.Agent}, &agent); err != nil {
 		if apierrors.IsNotFound(err) {
-			return fireResult{}, http.StatusNotFound, "not found"
+			return fireResult{}, http.StatusNotFound, msgTriggerNotFound
 		}
 		return fireResult{}, http.StatusInternalServerError, "reading the agent failed"
 	}
 	if !canRead(ctx, &agent, kindAgent) || !namespaceAllowed(ctx, agent.Namespace) || !tenantCanAccessAgent(identity, agent.Name) ||
 		agent.Labels[LabelTemplate] == templateMarker {
-		return fireResult{}, http.StatusNotFound, "not found"
+		return fireResult{}, http.StatusNotFound, msgTriggerNotFound
 	}
 	if qerr, ok := enforceQuotas(ctx, s.crdClient, s.externalAuth.RateLimiter(), identity).(*QuotaError); ok && qerr != nil {
 		return fireResult{}, qerr.Code, qerr.Message
@@ -316,9 +321,7 @@ func (s *UIServer) fireAgentTrigger(ctx context.Context, t postgresql.Trigger, i
 		},
 		Spec: agentorcav1alpha1.AgentRunSpec{AgentRef: agent.Name, Input: input},
 	}
-	for k, v := range ev.Annotations {
-		run.Annotations[k] = v
-	}
+	maps.Copy(run.Annotations, ev.Annotations)
 	// The tenant ID comes from the trigger row, never from the request.
 	tenancy.Stamp(run, t.TenantID)
 	if err := s.crdClient.Create(ctx, run); err != nil {
@@ -336,12 +339,12 @@ func (s *UIServer) fireWorkflowTrigger(ctx context.Context, store triggerStore, 
 	var tpl agentorcav1alpha1.AgentWorkflow
 	if err := s.crdClient.Get(ctx, client.ObjectKey{Namespace: t.Namespace, Name: t.WorkflowTemplate}, &tpl); err != nil {
 		if apierrors.IsNotFound(err) {
-			return fireResult{}, http.StatusNotFound, "not found"
+			return fireResult{}, http.StatusNotFound, msgTriggerNotFound
 		}
 		return fireResult{}, http.StatusInternalServerError, "reading the workflow failed"
 	}
 	if !canRead(ctx, &tpl, kindAgentWorkflow) || !namespaceAllowed(ctx, tpl.Namespace) || tpl.Spec.Mode != agentorcav1alpha1.WorkflowModeTemplate {
-		return fireResult{}, http.StatusNotFound, "not found"
+		return fireResult{}, http.StatusNotFound, msgTriggerNotFound
 	}
 	declared := false
 	for _, p := range tpl.Spec.Parameters {
@@ -388,9 +391,7 @@ func (s *UIServer) fireWorkflowTrigger(ctx context.Context, store triggerStore, 
 			FromTemplate: &agentorcav1alpha1.WorkflowFromTemplate{Name: tpl.Name, Parameters: params},
 		},
 	}
-	for k, v := range ev.Annotations {
-		wf.Annotations[k] = v
-	}
+	maps.Copy(wf.Annotations, ev.Annotations)
 	tenancy.Stamp(wf, t.TenantID)
 	if err := s.crdClient.Create(ctx, wf); err != nil {
 		if ev.DeliveryID != "" {

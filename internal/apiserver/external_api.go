@@ -118,7 +118,7 @@ func (s *ExternalAPIServer) defaultIsAdminSA(ctx context.Context, namespace, nam
 	if err != nil {
 		return false, err
 	}
-	return sa.Labels["agentorca.io/admin"] == "true", nil
+	return sa.Labels["agentorca.io/admin"] == claimTrue, nil
 }
 
 // Handler returns an http.Handler for the external API.
@@ -397,7 +397,7 @@ func (s *ExternalAPIServer) createTask(w http.ResponseWriter, r *http.Request) {
 			Namespace:    agent.Namespace,
 			Labels: map[string]string{
 				security.LabelManagedBy:      security.ManagedByValue,
-				"agentorca.io/external-task": "true",
+				"agentorca.io/external-task": claimTrue,
 				"agentorca.io/tenant":        tenant.TenantName,
 				tenancy.LabelTenantID:        tenant.TenantID,
 			},
@@ -511,7 +511,7 @@ func (s *ExternalAPIServer) listTasks(w http.ResponseWriter, r *http.Request) {
 	}
 
 	labels := client.MatchingLabels{
-		"agentorca.io/external-task": "true",
+		"agentorca.io/external-task": claimTrue,
 	}
 
 	runList, err := listRunsInNamespaces(r.Context(), s.crdClient, tenant, labels)

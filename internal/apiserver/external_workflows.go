@@ -61,11 +61,11 @@ type WorkflowRunResponse struct {
 func (s *ExternalAPIServer) handleWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1/workflows/"), "/"), "/")
 	switch {
-	case len(parts) == 2 && parts[1] == "runs" && r.Method == http.MethodPost:
+	case len(parts) == 2 && parts[1] == schedActionRuns && r.Method == http.MethodPost:
 		s.createWorkflowRun(w, r, parts[0])
-	case len(parts) == 3 && parts[1] == "runs" && r.Method == http.MethodGet:
+	case len(parts) == 3 && parts[1] == schedActionRuns && r.Method == http.MethodGet:
 		s.getWorkflowRun(w, r, parts[0], parts[2])
-	case len(parts) == 2 && parts[1] == "runs", len(parts) == 3 && parts[1] == "runs":
+	case len(parts) == 2 && parts[1] == schedActionRuns, len(parts) == 3 && parts[1] == schedActionRuns:
 		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
 	default:
 		http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
