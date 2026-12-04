@@ -31,6 +31,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	gooidc "github.com/coreos/go-oidc/v3/oidc"
@@ -138,6 +139,9 @@ type ExternalAuth struct {
 	tenantCache   map[string]*agentorcav1alpha1.TenantConfig // clientID -> TenantConfig
 	tenantByName  map[string]*agentorcav1alpha1.TenantConfig // TenantConfig.name -> TenantConfig
 	oidcVerifiers map[string]*gooidc.IDTokenVerifier         // issuerURL -> verifier
+	// tenantsLoaded is set by the first successful RefreshTenants; the
+	// readiness check (TenantsLoaded) waits for it.
+	tenantsLoaded atomic.Bool
 
 	// rateLimiter enforces per-tenant request rate limits on token submission.
 	rateLimiter *RateLimiter
@@ -292,7 +296,7 @@ func loadOrCreateSigningKey(ctx context.Context, k8s kubernetes.Interface, names
 }
 
 // RefreshTenants reloads all TenantConfig CRs into the cache.
-// Called by the TenantConfig controller on reconcile.
+// Called on every replica by controller.TenantCacheReconciler.
 func (a *ExternalAuth) RefreshTenants(ctx context.Context) error {
 	var list agentorcav1alpha1.TenantConfigList
 	if err := a.crdClient.List(ctx, &list); err != nil {
@@ -323,8 +327,22 @@ func (a *ExternalAuth) RefreshTenants(ctx context.Context) error {
 	a.oidcVerifiers = make(map[string]*gooidc.IDTokenVerifier)
 	a.mu.Unlock()
 	a.resetTenantCache()
+	a.tenantsLoaded.Store(true)
 
 	slog.Info("Refreshed tenant cache", "count", len(cache))
+	return nil
+}
+
+// errTenantsNotLoaded is the readiness failure until the first tenant load.
+var errTenantsNotLoaded = errors.New("tenant cache not loaded yet")
+
+// TenantsLoaded is a readiness check (healthz.Checker): it fails until the
+// tenant cache has been loaded once, so no request is routed to a replica that
+// would answer every tenant with 401.
+func (a *ExternalAuth) TenantsLoaded(_ *http.Request) error {
+	if !a.tenantsLoaded.Load() {
+		return errTenantsNotLoaded
+	}
 	return nil
 }
 

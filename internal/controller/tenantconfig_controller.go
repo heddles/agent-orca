@@ -33,17 +33,13 @@ import (
 	"github.com/heddles/agent-orca/internal/tenancy"
 )
 
-// TenantRefresher is implemented by ExternalAuth to refresh the tenant cache.
-type TenantRefresher interface {
-	RefreshTenants(ctx context.Context) error
-}
-
-// TenantConfigReconciler reconciles TenantConfig objects and keeps the
-// external auth middleware's tenant cache up to date.
+// TenantConfigReconciler reconciles TenantConfig objects: tenant IDs, status,
+// the deletion finalizer and workload policies. It runs on the leader only. The
+// API servers' tenant cache is refreshed on every replica by
+// TenantCacheReconciler, which sees the status and finalizer changes made here.
 type TenantConfigReconciler struct {
 	client.Client
-	Scheme    *runtime.Scheme
-	Refresher TenantRefresher
+	Scheme *runtime.Scheme
 	// Registry is the tenant registry, the source of truth for tenant IDs. Nil
 	// when Postgres is not configured: IDs are then still assigned and mirrored
 	// to status, but nothing records their lifecycle.
@@ -69,10 +65,6 @@ func (r *TenantConfigReconciler) now() time.Time {
 func (r *TenantConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var tc agentorcav1alpha1.TenantConfig
 	if err := r.Get(ctx, req.NamespacedName, &tc); err != nil {
-		// Deleted — refresh the cache to remove stale entries.
-		if r.Refresher != nil {
-			_ = r.Refresher.RefreshTenants(ctx)
-		}
 		if apierrors.IsNotFound(err) {
 			// A deleted tenant's policies go with it (idempotent).
 			return ctrl.Result{}, r.syncTenantWorkloadPolicies(ctx)
@@ -118,13 +110,6 @@ func (r *TenantConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	}
 	if idErr != nil && !errors.Is(idErr, tenancy.ErrIDInUse) {
 		return ctrl.Result{}, idErr // a registry outage is retried; a conflict needs a human
-	}
-
-	// Refresh the auth middleware's tenant cache.
-	if r.Refresher != nil {
-		if err := r.Refresher.RefreshTenants(ctx); err != nil {
-			return ctrl.Result{}, fmt.Errorf("refreshing tenant cache: %w", err)
-		}
 	}
 
 	// Keep the tenant's workload ingress policies in step with the namespaces
@@ -182,9 +167,6 @@ func (r *TenantConfigReconciler) finalize(ctx context.Context, tc *agentorcav1al
 	controllerutil.RemoveFinalizer(tc, tenancy.RegistryFinalizer)
 	if err := r.Update(ctx, tc); err != nil {
 		return client.IgnoreNotFound(err)
-	}
-	if r.Refresher != nil {
-		_ = r.Refresher.RefreshTenants(ctx)
 	}
 	return nil
 }

@@ -868,15 +868,20 @@ func main() {
 	if v, perr := strconv.ParseBool(os.Getenv("ALLOW_LEGACY_TENANT_TOKENS")); perr == nil {
 		externalAuth.SetAllowLegacyTokens(v)
 	}
-	// Initial tenant cache load.
-	if refreshErr := externalAuth.RefreshTenants(ctx); refreshErr != nil {
-		setupLog.Info("No TenantConfigs found (will refresh on reconcile)", "err", refreshErr)
+	// The tenant cache is filled on every replica, not only the leader: every
+	// replica serves the API servers. Readiness waits for its first load.
+	if err := (&controller.TenantCacheReconciler{Refresher: externalAuth}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "Failed to create controller", "controller", "TenantCache")
+		os.Exit(1)
+	}
+	if err := mgr.AddReadyzCheck("tenant-cache", externalAuth.TenantsLoaded); err != nil {
+		setupLog.Error(err, "Failed to set up the tenant cache ready check")
+		os.Exit(1)
 	}
 
 	if err := (&controller.TenantConfigReconciler{
 		Client:            mgr.GetClient(),
 		Scheme:            mgr.GetScheme(),
-		Refresher:         externalAuth,
 		Registry:          tenantRegistry,
 		OperatorNamespace: os.Getenv("POD_NAMESPACE"),
 	}).SetupWithManager(mgr); err != nil {

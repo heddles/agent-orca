@@ -11,6 +11,12 @@ operator:
     repository: ghcr.io/heddles/agent-orca/operator
     tag: "latest"
     pullPolicy: IfNotPresent
+  # More than one replica needs leaderElection: true. Controllers and background
+  # jobs run on the leader; the API servers (UI, external, internal, ACP) and the
+  # admission webhooks answer on every replica, each with its own tenant cache,
+  # and a replica is ready only once that cache has loaded. Per replica, not
+  # shared: request rate limits (so the effective limit is N times the setting),
+  # the webhook replay caches, and the status page's metric history.
   replicas: 1
   resources:
     requests:
