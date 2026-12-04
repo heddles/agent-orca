@@ -3,6 +3,8 @@ package dispatch
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
@@ -19,6 +21,7 @@ import (
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/dispatch/catalogue"
 	"github.com/heddles/agent-orca/internal/dispatch/decision"
+	"github.com/heddles/agent-orca/internal/dispatch/providerdecider"
 	"github.com/heddles/agent-orca/internal/evals/judge"
 	"github.com/heddles/agent-orca/internal/postgresql"
 	"github.com/heddles/agent-orca/internal/redact"
@@ -316,7 +319,7 @@ func TestSecretsAreMaskedBeforeAnyDecider(t *testing.T) {
 	}
 	asked := local.asked[0]
 	q := asked.Questions[questionID]
-	all := asked.State + q.Criteria["a/ops"] + strings.Join(q.Texts["a/ops"].Descriptions, "") + strings.Join(q.Texts["a/ops"].Examples, "")
+	all := asked.State.Text + q.Criteria["a/ops"] + strings.Join(q.Texts["a/ops"].Descriptions, "") + strings.Join(q.Texts["a/ops"].Examples, "")
 	if strings.Contains(all, secret) {
 		t.Errorf("a secret reached the decider: %q", all)
 	}
@@ -343,7 +346,7 @@ func TestExamplesAreTrimmedEvenlyToFitARequest(t *testing.T) {
 	if kept == 0 || kept == decision.MaxExamples {
 		t.Errorf("kept %d", kept)
 	}
-	if err := (decision.Request{State: "x", Questions: map[string]decision.Question{"q": q}}).Validate(); err != nil {
+	if err := (decision.Request{State: decision.TextState("x"), Questions: map[string]decision.Question{"q": q}}).Validate(); err != nil {
 		t.Error(err)
 	}
 }
@@ -445,7 +448,7 @@ func TestWarmAsksOnlyTheLocalDeciderAndRecordsNothing(t *testing.T) {
 	d := &Dispatcher{Client: kube(t, tenantConfig(judged(true, "local"), ""), selector(), agent("a", "ops"), agent("a", "writer")),
 		Local: local, Records: store, Providers: priced{new(int)}}
 	d.Warm(context.Background())
-	if len(local.asked) != 1 || local.asked[0].State != warmState || len(store.rows) != 0 {
+	if len(local.asked) != 1 || local.asked[0].State.Text != warmState || len(store.rows) != 0 {
 		t.Fatalf("asked %d times, %d rows", len(local.asked), len(store.rows))
 	}
 	// What was warmed is what a real request asks about, so it is already prepared.
@@ -461,5 +464,60 @@ func TestWarmAsksOnlyTheLocalDeciderAndRecordsNothing(t *testing.T) {
 	d.Warm(context.Background())
 	if len(local.asked) != 0 {
 		t.Error("a tenant that does not use the local decider was warmed")
+	}
+}
+
+type staticDecisionResolver struct {
+	p providerdecider.ResolvedProvider
+}
+
+func (r staticDecisionResolver) Resolve(context.Context, tenancy.Caller, string, string) (providerdecider.ResolvedProvider, error) {
+	return r.p, nil
+}
+
+func TestProviderDeciderDispatchesViaSystemOne(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"model": "jev-1.14",
+			"answers": {
+				"agent": {
+					"type": "choice",
+					"choice": "a/ops",
+					"confidence": 0.94,
+					"probabilities": {"a/ops": 0.94, "a/writer": 0.06}
+				}
+			},
+			"usage": {"input_tokens": 200, "output_tokens": 0}
+		}`))
+	}))
+	defer srv.Close()
+
+	tc := tenantConfig(&agentorcav1alpha1.TenantDispatch{
+		Decider:     agentorcav1alpha1.DispatchDeciderProvider,
+		ProviderRef: &agentorcav1alpha1.DispatchProviderRef{Name: "jev"},
+	}, "")
+	store := &records{}
+	d := &Dispatcher{
+		Client: kube(t, tc, agent("a", "ops"), agent("a", "writer")),
+		DecisionProviders: staticDecisionResolver{p: providerdecider.ResolvedProvider{
+			Name:              "jev",
+			Model:             "jev-latest",
+			BaseURL:           srv.URL,
+			APIKey:            "tok",
+			CostPerInputToken: 0.042 / 1e6,
+		}},
+		Records: store,
+	}
+
+	got, err := d.Dispatch(context.Background(), Request{Tenant: tenant(), Text: "the database is paged", Source: "api"})
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if got.Method != MethodDecided || got.Agent != (Ref{"a", "ops"}) || got.Provider != "jev" || got.Model != "jev-1.14" {
+		t.Fatalf("unexpected result: %+v", got)
+	}
+	if len(store.rows) != 1 || store.rows[0].InputTokens != 200 {
+		t.Fatalf("unexpected dispatch record: %+v", store.rows)
 	}
 }

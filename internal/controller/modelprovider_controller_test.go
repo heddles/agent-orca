@@ -19,13 +19,18 @@ package controller
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
@@ -79,6 +84,46 @@ func TestModelProviderValidate(t *testing.T) {
 			},
 			wantMessage: "spec.credentialsRef.key is required",
 		},
+		{
+			name: "valid decisions provider",
+			spec: agentorcav1alpha1.ModelProviderSpec{
+				Protocol:       agentorcav1alpha1.ModelProviderProtocolDecisions,
+				Model:          "jev-latest",
+				BaseURL:        "https://api.typesafe.ai/v1/systemone",
+				CredentialsRef: agentorcav1alpha1.SecretKeyRef{Name: "jev-creds", Key: "api-key"},
+				Capabilities:   []string{agentorcav1alpha1.CapabilityDecision, agentorcav1alpha1.CapabilityText},
+			},
+			wantReady:   true,
+			wantMessage: "decision provider jev-latest validated",
+		},
+		{
+			name: "decisions provider missing baseURL",
+			spec: agentorcav1alpha1.ModelProviderSpec{
+				Protocol:       agentorcav1alpha1.ModelProviderProtocolDecisions,
+				Model:          "jev-latest",
+				CredentialsRef: agentorcav1alpha1.SecretKeyRef{Name: "jev-creds", Key: "api-key"},
+			},
+			wantMessage: "spec.baseURL is required for protocol: decisions",
+		},
+		{
+			name: "decisions provider missing model",
+			spec: agentorcav1alpha1.ModelProviderSpec{
+				Protocol:       agentorcav1alpha1.ModelProviderProtocolDecisions,
+				BaseURL:        "https://api.typesafe.ai/v1/systemone",
+				CredentialsRef: agentorcav1alpha1.SecretKeyRef{Name: "jev-creds", Key: "api-key"},
+			},
+			wantMessage: "spec.model (or spec.litellmModel) is required for protocol: decisions",
+		},
+		{
+			name: "decisions provider invalid baseURL scheme",
+			spec: agentorcav1alpha1.ModelProviderSpec{
+				Protocol:       agentorcav1alpha1.ModelProviderProtocolDecisions,
+				Model:          "jev-latest",
+				BaseURL:        "ftp://example.com",
+				CredentialsRef: agentorcav1alpha1.SecretKeyRef{Name: "jev-creds", Key: "api-key"},
+			},
+			wantMessage: `spec.baseURL "ftp://example.com" must be a valid http or https URL`,
+		},
 	}
 
 	r := &ModelProviderReconciler{}
@@ -92,6 +137,85 @@ func TestModelProviderValidate(t *testing.T) {
 				t.Errorf("message: got %q, want %q", message, tt.wantMessage)
 			}
 		})
+	}
+}
+
+func TestDecisionsModelProviderReadinessProbe(t *testing.T) {
+	statusCode := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-key" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if statusCode != http.StatusOK {
+			http.Error(w, "down", statusCode)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"answers":{"probe":{"type":"noul","noul":0.95}}}`))
+	}))
+	defer srv.Close()
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = agentorcav1alpha1.AddToScheme(scheme)
+
+	mp := &agentorcav1alpha1.ModelProvider{
+		ObjectMeta: metav1.ObjectMeta{Name: "sys1", Namespace: "default"},
+		Spec: agentorcav1alpha1.ModelProviderSpec{
+			Protocol:       agentorcav1alpha1.ModelProviderProtocolDecisions,
+			Model:          "jev-latest",
+			BaseURL:        srv.URL,
+			CredentialsRef: agentorcav1alpha1.SecretKeyRef{Name: "sys1-creds", Key: "api-key"},
+			Capabilities:   []string{agentorcav1alpha1.CapabilityDecision, agentorcav1alpha1.CapabilityText},
+		},
+	}
+	sec := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "sys1-creds", Namespace: "default"},
+		Data:       map[string][]byte{"api-key": []byte("test-key")},
+	}
+
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(mp).WithObjects(mp, sec).Build()
+	r := &ModelProviderReconciler{Client: c, Scheme: scheme}
+
+	// 1. Endpoint healthy -> Ready=true
+	_, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Name: "sys1", Namespace: "default"}})
+	if err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	var got agentorcav1alpha1.ModelProvider
+	if err := c.Get(context.Background(), types.NamespacedName{Name: "sys1", Namespace: "default"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.Status.Ready {
+		t.Fatalf("expected Ready=true, got Ready=false (%s)", got.Status.Message)
+	}
+
+	// 2. Endpoint returns 503 -> Ready=false
+	statusCode = http.StatusServiceUnavailable
+	_, err = r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Name: "sys1", Namespace: "default"}})
+	if err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if err := c.Get(context.Background(), types.NamespacedName{Name: "sys1", Namespace: "default"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Ready {
+		t.Fatalf("expected Ready=false when endpoint returns 503")
+	}
+
+	// 3. Missing Secret -> Ready=false with CredentialsMissing
+	_ = c.Delete(context.Background(), sec)
+	statusCode = http.StatusOK
+	_, err = r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Name: "sys1", Namespace: "default"}})
+	if err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if err := c.Get(context.Background(), types.NamespacedName{Name: "sys1", Namespace: "default"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Ready || len(got.Status.Conditions) == 0 || got.Status.Conditions[0].Reason != "CredentialsMissing" {
+		t.Fatalf("expected CredentialsMissing, got ready=%v conds=%+v", got.Status.Ready, got.Status.Conditions)
 	}
 }
 

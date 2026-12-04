@@ -95,22 +95,27 @@ func validateStepShape(s *agentorcav1alpha1.WorkflowStep) []string {
 		if s.AgentRef == "" {
 			add("step %q is an agent step and needs agentRef", s.Name)
 		}
-		if s.Container != nil || s.Approval != nil {
-			add("step %q is an agent step but has a container or approval block", s.Name)
+		if s.Container != nil || s.Approval != nil || s.Decision != nil {
+			add("step %q is an agent step but has a container, approval, or decision block", s.Name)
 		}
 	case agentorcav1alpha1.WorkflowStepTypeContainer:
 		if s.Container == nil || s.Container.Image == "" {
 			add("step %q is a container step and needs container.image", s.Name)
 		}
-		if s.AgentRef != "" || s.Input != "" || s.Approval != nil {
-			add("step %q is a container step but has agentRef, input or an approval block", s.Name)
+		if s.AgentRef != "" || s.Input != "" || s.Approval != nil || s.Decision != nil {
+			add("step %q is a container step but has agentRef, input, approval, or decision block", s.Name)
 		}
 	case agentorcav1alpha1.WorkflowStepTypeApproval:
 		if s.Approval == nil || s.Approval.Message == "" {
 			add("step %q is an approval step and needs approval.message", s.Name)
 		}
-		if s.AgentRef != "" || s.Input != "" || s.Container != nil {
-			add("step %q is an approval step but has agentRef, input or a container block", s.Name)
+		if s.AgentRef != "" || s.Input != "" || s.Container != nil || s.Decision != nil {
+			add("step %q is an approval step but has agentRef, input, container, or decision block", s.Name)
+		}
+	case agentorcav1alpha1.WorkflowStepTypeDecision:
+		problems = append(problems, validateDecisionStep(s)...)
+		if s.AgentRef != "" || s.Input != "" || s.Container != nil || s.Approval != nil {
+			add("step %q is a decision step but has agentRef, input, container, or approval block", s.Name)
 		}
 	default:
 		add("step %q has an unknown type %q", s.Name, s.Type)
@@ -120,7 +125,7 @@ func validateStepShape(s *agentorcav1alpha1.WorkflowStep) []string {
 
 // stepTexts lists the text fields of a step that may use {{params.x}} and
 // {{steps.x.output}}: the agent input, the environment of a container, the
-// message of an approval.
+// message of an approval, or the input of a decision step.
 func stepTexts(s *agentorcav1alpha1.WorkflowStep) []struct{ where, text string } {
 	var out []struct{ where, text string }
 	add := func(where, text string) {
@@ -136,6 +141,16 @@ func stepTexts(s *agentorcav1alpha1.WorkflowStep) []struct{ where, text string }
 	}
 	if s.Approval != nil {
 		add("approval message", s.Approval.Message)
+	}
+	if s.Decision != nil {
+		if s.Decision.Input != "" {
+			add("decision input", s.Decision.Input)
+		}
+		for i, p := range s.Decision.Parts {
+			if p.Type == agentorcav1alpha1.CapabilityText {
+				add(fmt.Sprintf("decision parts[%d]", i), p.Text)
+			}
+		}
 	}
 	return out
 }
@@ -271,6 +286,22 @@ func validateTemplate(spec *agentorcav1alpha1.AgentWorkflowSpec) []string {
 		if a := s.Approval; a != nil {
 			for _, g := range a.ApproverGroups {
 				noParams(fmt.Sprintf("step %q approverGroups", s.Name), g)
+			}
+		}
+		if d := s.Decision; d != nil {
+			noParams(fmt.Sprintf("step %q decision.providerRef", s.Name), d.ProviderRef)
+			noParams(fmt.Sprintf("step %q decision.question.type", s.Name), d.Question.Type)
+			noParams(fmt.Sprintf("step %q decision.question.instructions", s.Name), d.Question.Instructions)
+			for k, v := range d.Question.Criteria {
+				noParams(fmt.Sprintf("step %q decision.question.criteria[%q]", s.Name, k), k)
+				noParams(fmt.Sprintf("step %q decision.question.criteria[%q]", s.Name, k), v)
+			}
+			for i, sc := range d.Question.Scale {
+				noParams(fmt.Sprintf("step %q decision.question.scale[%d]", s.Name, i), sc)
+			}
+			for i, r := range d.Route {
+				noParams(fmt.Sprintf("step %q decision.route[%d].output", s.Name, i), r.Output)
+				noParams(fmt.Sprintf("step %q decision.route[%d].choice", s.Name, i), r.Choice)
 			}
 		}
 		for _, t := range stepTexts(&s) {
@@ -461,6 +492,14 @@ func instantiateTemplate(tmpl, inst *agentorcav1alpha1.AgentWorkflow) (agentorca
 		}
 		if s.Approval != nil {
 			s.Approval.Message = substituteParameters(s.Approval.Message, values)
+		}
+		if s.Decision != nil {
+			s.Decision.Input = substituteParameters(s.Decision.Input, values)
+			for j := range s.Decision.Parts {
+				if s.Decision.Parts[j].Type == agentorcav1alpha1.CapabilityText {
+					s.Decision.Parts[j].Text = substituteParameters(s.Decision.Parts[j].Text, values)
+				}
+			}
 		}
 		out.Steps[i] = s
 	}

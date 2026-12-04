@@ -37,6 +37,7 @@ import (
 
 	"github.com/heddles/agent-orca/internal/dispatch/decision"
 	"github.com/heddles/agent-orca/internal/dispatch/llmdecider"
+	"github.com/heddles/agent-orca/internal/dispatch/providerdecider"
 	"github.com/heddles/agent-orca/internal/postgresql"
 	"github.com/heddles/agent-orca/internal/redact"
 )
@@ -181,6 +182,9 @@ type Dispatcher struct {
 	Local decision.Decider
 	// Providers resolves the providers of a tenant's ModelSelector.
 	Providers llmdecider.ProviderResolver
+	// DecisionProviders resolves a protocol: decisions ModelProvider when a tenant
+	// uses decider: provider or escalates to a decision provider.
+	DecisionProviders providerdecider.Resolver
 	// Records may be nil: nothing is stored, and the cost of earlier decision
 	// calls is then not counted against a budget.
 	Records Records
@@ -264,7 +268,7 @@ func (d *Dispatcher) decide(ctx context.Context, req Request, set settings, pool
 		return out
 	}
 	res, err := d.decider(req.Tenant, set).Decide(ctx, decision.Request{
-		Tenant: req.Tenant.ID, State: text, Questions: map[string]decision.Question{questionID: question},
+		Tenant: req.Tenant.ID, State: decision.TextState(text), Questions: map[string]decision.Question{questionID: question},
 	})
 	// A call that failed may still have been charged.
 	out.usage = res.Usage

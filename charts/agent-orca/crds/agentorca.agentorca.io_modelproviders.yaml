@@ -15,6 +15,9 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
+    - jsonPath: .spec.protocol
+      name: Protocol
+      type: string
     - jsonPath: .spec.litellmModel
       name: Model
       type: string
@@ -50,19 +53,21 @@ spec:
           metadata:
             type: object
           spec:
-            description: ModelProviderSpec defines a connection to an LLM endpoint
-              via a LiteLLM model string.
+            description: ModelProviderSpec defines a connection to an LLM or decision
+              model endpoint.
             properties:
               baseURL:
                 description: |-
                   BaseURL overrides the default API endpoint derived from the LiteLLM model prefix.
-                  Use this for self-hosted models (e.g. "http://ollama.default.svc:11434")
-                  or when the provider endpoint differs from the default.
+                  Required when protocol is "decisions". Use this for self-hosted models
+                  (e.g. "http://ollama.default.svc:11434") or decision endpoints
+                  (e.g. "https://api.typesafe.ai/v1/systemone" or "https://openrouter.ai/api/alpha/decisions").
                 type: string
               capabilities:
                 description: |-
-                  Capabilities tags this model's strengths, used by the rule-based router.
-                  Known values: reasoning, code, vision, fast, long-context, cheap
+                  Capabilities tags this model's strengths and accepted input modalities.
+                  Known values for chat: reasoning, code, vision, fast, long-context, cheap.
+                  Known values for decisions: decision, text, image, audio.
                 items:
                   type: string
                 type: array
@@ -114,7 +119,8 @@ spec:
               credentialsRef:
                 description: |-
                   CredentialsRef points to the Secret containing the provider API key.
-                  The model-router sidecar mounts this secret directly; the operator never reads it.
+                  For chat providers, the model-router sidecar mounts this secret directly.
+                  For decisions providers, the operator reads this secret from the provider's own namespace.
                 properties:
                   key:
                     description: Key within the Secret.
@@ -138,6 +144,11 @@ spec:
                   vectors. When set, this prefix is applied to _rag_ingest document embeddings.
                   Example: "search_document: "
                 type: string
+              healthPath:
+                description: |-
+                  HealthPath is an optional HTTP path (e.g. "/healthz") probed with GET to check
+                  readiness of a decisions provider instead of sending a minimal decision request.
+                type: string
               latencyProfile:
                 default: medium
                 description: LatencyProfile is a coarse latency classification used
@@ -149,14 +160,30 @@ spec:
                 type: string
               litellmModel:
                 description: |-
-                  LiteLLMModel is the LiteLLM model identifier used to dispatch requests.
+                  LiteLLMModel is the LiteLLM model identifier used to dispatch chat requests.
+                  Required when protocol is "chat" (default).
                   Examples:
                     "anthropic/claude-sonnet-4-6"
                     "gemini/gemini-2.0-flash"
                     "ollama/llama3.2"
                     "bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0"
                     "openai/gpt-4o"
-                minLength: 1
+                type: string
+              model:
+                description: |-
+                  Model is the provider-native model identifier sent on the wire for non-chat
+                  protocols (such as "jev-latest" or "typesafe/jev-1.14" for protocol: decisions).
+                  When omitted on a decisions provider, LiteLLMModel is used as fallback.
+                type: string
+              protocol:
+                default: chat
+                description: |-
+                  Protocol selects the API contract this provider speaks: "chat" (default) for
+                  chat-completions endpoints routed through LiteLLM, or "decisions" for typed
+                  probabilistic decision models (System One-style endpoints).
+                enum:
+                - chat
+                - decisions
                 type: string
               queryPrompt:
                 description: |-
@@ -165,6 +192,13 @@ spec:
                   Ollama) that need task-specific instructions to produce retrieval-quality
                   vectors. When set, this prefix is applied to _rag_search query embeddings.
                   Example: "search_query: "
+                type: string
+              wireFormat:
+                description: |-
+                  WireFormat selects the wire adapter for a decisions provider. Defaults to
+                  "systemone" when protocol is "decisions".
+                enum:
+                - systemone
                 type: string
               workspaceID:
                 description: |-
@@ -176,8 +210,22 @@ spec:
                 type: string
             required:
             - credentialsRef
-            - litellmModel
             type: object
+            x-kubernetes-validations:
+            - message: spec.litellmModel is required when spec.protocol is chat
+              rule: (has(self.protocol) && self.protocol != 'chat') || (has(self.litellmModel)
+                && size(self.litellmModel) > 0)
+            - message: spec.baseURL is required when spec.protocol is decisions
+              rule: '!has(self.protocol) || self.protocol != ''decisions'' || (has(self.baseURL)
+                && size(self.baseURL) > 0)'
+            - message: spec.model (or spec.litellmModel) is required when spec.protocol
+                is decisions
+              rule: '!has(self.protocol) || self.protocol != ''decisions'' || ((has(self.model)
+                && size(self.model) > 0) || (has(self.litellmModel) && size(self.litellmModel)
+                > 0))'
+            - message: spec.wireFormat is only valid when spec.protocol is decisions
+              rule: '!has(self.wireFormat) || (has(self.protocol) && self.protocol
+                == ''decisions'')'
           status:
             description: ModelProviderStatus defines the observed state of a ModelProvider.
             properties:

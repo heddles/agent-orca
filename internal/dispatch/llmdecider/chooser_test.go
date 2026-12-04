@@ -34,7 +34,7 @@ var route = decision.Question{Type: decision.TypeChoice, Criteria: map[string]st
 
 func decide(t *testing.T, c Chooser, state string) (decision.Response, error) {
 	t.Helper()
-	return c.Decide(context.Background(), decision.Request{State: state, Questions: map[string]decision.Question{"agent": route}})
+	return c.Decide(context.Background(), decision.Request{State: decision.TextState(state), Questions: map[string]decision.Question{"agent": route}})
 }
 
 func TestChooserReadsAChoice(t *testing.T) {
@@ -122,7 +122,7 @@ func TestTheRequestStaysInsideItsDelimiters(t *testing.T) {
 func TestOtherQuestionTypesAreRefusedWithoutACall(t *testing.T) {
 	m := &model{}
 	res, err := Chooser{Models: []Model{{"m", m}}}.Decide(context.Background(),
-		decision.Request{State: "x", Questions: map[string]decision.Question{"safe": {Type: "noul"}}})
+		decision.Request{State: decision.TextState("x"), Questions: map[string]decision.Question{"safe": {Type: decision.TypeNoul, Instructions: "Is this safe?"}}})
 	if err != nil || res.Answers["safe"].Type != decision.TypeRefusal || len(m.seen) != 0 {
 		t.Fatalf("got %+v, %v", res, err)
 	}

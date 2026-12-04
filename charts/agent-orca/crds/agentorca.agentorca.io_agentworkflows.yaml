@@ -411,6 +411,120 @@ spec:
                       required:
                       - image
                       type: object
+                    decision:
+                      description: Decision describes the decision model call and
+                        routing thresholds of a decision step.
+                      properties:
+                        input:
+                          description: |-
+                            Input is the text state evaluated by the model. Supports {{params.<name>}}
+                            and {{steps.<name>.output}}. Mutually exclusive with Parts.
+                          type: string
+                        parts:
+                          description: |-
+                            Parts is an optional structured multimodal input list (text in v1; image and
+                            audio reserved for future releases). Mutually exclusive with Input.
+                          items:
+                            description: DecisionInputPart is one typed input part
+                              of a multimodal DecisionStep.
+                            properties:
+                              text:
+                                description: Text payload when Type is "text". Supports
+                                  {{params.<name>}} and {{steps.<name>.output}}.
+                                type: string
+                              type:
+                                description: Type is text (implemented in v1), image,
+                                  or audio (reserved for future releases).
+                                enum:
+                                - text
+                                - image
+                                - audio
+                                type: string
+                            required:
+                            - type
+                            type: object
+                          type: array
+                        providerRef:
+                          description: |-
+                            ProviderRef names a ModelProvider (protocol: decisions) in this namespace or
+                            the platform catalog.
+                          minLength: 1
+                          type: string
+                        question:
+                          description: Question defines the typed decision question
+                            to ask the model.
+                          properties:
+                            criteria:
+                              additionalProperties:
+                                type: string
+                              description: 'Criteria maps option key to description
+                                for type: choice.'
+                              type: object
+                            instructions:
+                              description: Instructions describes what the model is
+                                deciding. Required for noul.
+                              type: string
+                            scale:
+                              description: 'Scale lists ordered rubric levels (0..N-1)
+                                for type: score.'
+                              items:
+                                type: string
+                              type: array
+                            type:
+                              description: |-
+                                Type is noul (yes/no probability in [0,1]), choice (closed-set categorization),
+                                or score (expected score over ordered Scale levels).
+                              enum:
+                              - noul
+                              - choice
+                              - score
+                              type: string
+                          required:
+                          - type
+                          type: object
+                        route:
+                          description: |-
+                            Route maps the model's answer to an output label, evaluated top-to-bottom
+                            (first match wins). Required for noul and score questions; optional for
+                            choice questions (defaults to the winning option key).
+                          items:
+                            description: |-
+                              DecisionRouteRule maps a decision answer to a deterministic output label.
+                              Bounds are decimal strings (e.g. "0.03", "0.95") for Kubernetes CRD portability.
+                            properties:
+                              choice:
+                                description: 'Choice matches a specific winning option
+                                  key for type: choice.'
+                                type: string
+                              max:
+                                description: Max is an inclusive upper bound on noul
+                                  P(yes) or score value.
+                                pattern: ^\d+(\.\d+)?$
+                                type: string
+                              min:
+                                description: Min is an inclusive lower bound on noul
+                                  P(yes) or score value.
+                                pattern: ^\d+(\.\d+)?$
+                                type: string
+                              minProbability:
+                                description: |-
+                                  MinProbability is an inclusive lower bound (0..1) on the matched choice's
+                                  probability (or confidence if probabilities are omitted).
+                                pattern: ^(0(\.\d+)?|1(\.0+)?)$
+                                type: string
+                              output:
+                                description: Output is the label written to the step's
+                                  status.output when this rule matches.
+                                minLength: 1
+                                type: string
+                            required:
+                            - output
+                            type: object
+                          type: array
+                      required:
+                      - providerRef
+                      - question
+                      type: object
                     dependsOn:
                       description: |-
                         DependsOn lists step names that must reach a terminal phase (Succeeded or Skipped)
@@ -481,7 +595,7 @@ spec:
                       description: |-
                         Sandbox selects shared (default) or fresh execution when the workflow has
                         spec.sandbox. A fresh sandbox is built from the workflow's checked-out commit.
-                        It has no effect on approval steps and is invalid without spec.sandbox.
+                        It has no effect on approval or decision steps and is invalid without spec.sandbox.
                       enum:
                       - shared
                       - fresh
@@ -494,11 +608,13 @@ spec:
                       default: agent
                       description: |-
                         Type is agent (default): run an Agent; container: run a deterministic job in a
-                        pod or workflow sandbox; approval: wait for a person to approve or reject.
+                        pod or workflow sandbox; approval: wait for a person to approve or reject;
+                        decision: call a decision-protocol ModelProvider and route on its score/choice.
                       enum:
                       - agent
                       - container
                       - approval
+                      - decision
                       type: string
                   required:
                   - name
@@ -520,8 +636,14 @@ spec:
                   - message: the approval block is only for approval steps
                     rule: '!has(self.approval) || (has(self.type) && self.type ==
                       ''approval'')'
+                  - message: a decision step needs a decision block
+                    rule: '!has(self.type) || self.type != ''decision'' || has(self.decision)'
+                  - message: the decision block is only for decision steps
+                    rule: '!has(self.decision) || (has(self.type) && self.type ==
+                      ''decision'')'
                   - message: sandbox is only for agent and container steps
-                    rule: '!has(self.sandbox) || !has(self.type) || self.type != ''approval'''
+                    rule: '!has(self.sandbox) || !has(self.type) || (self.type !=
+                      ''approval'' && self.type != ''decision'')'
                 type: array
               timeout:
                 description: |-
@@ -625,6 +747,50 @@ spec:
                         phase.
                       format: date-time
                       type: string
+                    decision:
+                      description: Decision records raw model score, probabilities,
+                        tokens and cost for decision steps.
+                      properties:
+                        choice:
+                          description: Choice is the winning option key for a choice
+                            question.
+                          type: string
+                        confidence:
+                          description: Confidence is the model's reported confidence
+                            (0..1), formatted as a decimal string.
+                          type: string
+                        costUSD:
+                          description: CostUSD is the USD cost of this decision call,
+                            formatted as a decimal string.
+                          type: string
+                        inputTokens:
+                          description: InputTokens is the number of input tokens charged.
+                          type: integer
+                        model:
+                          description: Model is the model identifier that answered.
+                          type: string
+                        outputTokens:
+                          description: OutputTokens is the number of output tokens
+                            charged.
+                          type: integer
+                        probabilities:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            Probabilities records per-option probabilities (for choice) or per-level
+                            probabilities keyed by "0".."N-1" (for score), formatted as decimal strings.
+                          type: object
+                        provider:
+                          description: Provider is the resolved ModelProvider name.
+                          type: string
+                        questionType:
+                          description: QuestionType is noul, choice, or score.
+                          type: string
+                        score:
+                          description: Score is the raw noul P(yes) or expected score
+                            value, formatted as a decimal string.
+                          type: string
+                      type: object
                     failureReason:
                       description: FailureReason is a human-readable explanation when
                         Phase is Failed.
@@ -713,7 +879,7 @@ spec:
                       type: string
                     spendUSD:
                       description: SpendUSD is the USD spend recorded on the step's
-                        current AgentRun.
+                        current AgentRun or decision call.
                       type: string
                     startTime:
                       description: StartTime is when the step's AgentRun was created.
@@ -890,6 +1056,120 @@ spec:
                       required:
                       - image
                       type: object
+                    decision:
+                      description: Decision describes the decision model call and
+                        routing thresholds of a decision step.
+                      properties:
+                        input:
+                          description: |-
+                            Input is the text state evaluated by the model. Supports {{params.<name>}}
+                            and {{steps.<name>.output}}. Mutually exclusive with Parts.
+                          type: string
+                        parts:
+                          description: |-
+                            Parts is an optional structured multimodal input list (text in v1; image and
+                            audio reserved for future releases). Mutually exclusive with Input.
+                          items:
+                            description: DecisionInputPart is one typed input part
+                              of a multimodal DecisionStep.
+                            properties:
+                              text:
+                                description: Text payload when Type is "text". Supports
+                                  {{params.<name>}} and {{steps.<name>.output}}.
+                                type: string
+                              type:
+                                description: Type is text (implemented in v1), image,
+                                  or audio (reserved for future releases).
+                                enum:
+                                - text
+                                - image
+                                - audio
+                                type: string
+                            required:
+                            - type
+                            type: object
+                          type: array
+                        providerRef:
+                          description: |-
+                            ProviderRef names a ModelProvider (protocol: decisions) in this namespace or
+                            the platform catalog.
+                          minLength: 1
+                          type: string
+                        question:
+                          description: Question defines the typed decision question
+                            to ask the model.
+                          properties:
+                            criteria:
+                              additionalProperties:
+                                type: string
+                              description: 'Criteria maps option key to description
+                                for type: choice.'
+                              type: object
+                            instructions:
+                              description: Instructions describes what the model is
+                                deciding. Required for noul.
+                              type: string
+                            scale:
+                              description: 'Scale lists ordered rubric levels (0..N-1)
+                                for type: score.'
+                              items:
+                                type: string
+                              type: array
+                            type:
+                              description: |-
+                                Type is noul (yes/no probability in [0,1]), choice (closed-set categorization),
+                                or score (expected score over ordered Scale levels).
+                              enum:
+                              - noul
+                              - choice
+                              - score
+                              type: string
+                          required:
+                          - type
+                          type: object
+                        route:
+                          description: |-
+                            Route maps the model's answer to an output label, evaluated top-to-bottom
+                            (first match wins). Required for noul and score questions; optional for
+                            choice questions (defaults to the winning option key).
+                          items:
+                            description: |-
+                              DecisionRouteRule maps a decision answer to a deterministic output label.
+                              Bounds are decimal strings (e.g. "0.03", "0.95") for Kubernetes CRD portability.
+                            properties:
+                              choice:
+                                description: 'Choice matches a specific winning option
+                                  key for type: choice.'
+                                type: string
+                              max:
+                                description: Max is an inclusive upper bound on noul
+                                  P(yes) or score value.
+                                pattern: ^\d+(\.\d+)?$
+                                type: string
+                              min:
+                                description: Min is an inclusive lower bound on noul
+                                  P(yes) or score value.
+                                pattern: ^\d+(\.\d+)?$
+                                type: string
+                              minProbability:
+                                description: |-
+                                  MinProbability is an inclusive lower bound (0..1) on the matched choice's
+                                  probability (or confidence if probabilities are omitted).
+                                pattern: ^(0(\.\d+)?|1(\.0+)?)$
+                                type: string
+                              output:
+                                description: Output is the label written to the step's
+                                  status.output when this rule matches.
+                                minLength: 1
+                                type: string
+                            required:
+                            - output
+                            type: object
+                          type: array
+                      required:
+                      - providerRef
+                      - question
+                      type: object
                     dependsOn:
                       description: |-
                         DependsOn lists step names that must reach a terminal phase (Succeeded or Skipped)
@@ -960,7 +1240,7 @@ spec:
                       description: |-
                         Sandbox selects shared (default) or fresh execution when the workflow has
                         spec.sandbox. A fresh sandbox is built from the workflow's checked-out commit.
-                        It has no effect on approval steps and is invalid without spec.sandbox.
+                        It has no effect on approval or decision steps and is invalid without spec.sandbox.
                       enum:
                       - shared
                       - fresh
@@ -973,11 +1253,13 @@ spec:
                       default: agent
                       description: |-
                         Type is agent (default): run an Agent; container: run a deterministic job in a
-                        pod or workflow sandbox; approval: wait for a person to approve or reject.
+                        pod or workflow sandbox; approval: wait for a person to approve or reject;
+                        decision: call a decision-protocol ModelProvider and route on its score/choice.
                       enum:
                       - agent
                       - container
                       - approval
+                      - decision
                       type: string
                   required:
                   - name
@@ -999,8 +1281,14 @@ spec:
                   - message: the approval block is only for approval steps
                     rule: '!has(self.approval) || (has(self.type) && self.type ==
                       ''approval'')'
+                  - message: a decision step needs a decision block
+                    rule: '!has(self.type) || self.type != ''decision'' || has(self.decision)'
+                  - message: the decision block is only for decision steps
+                    rule: '!has(self.decision) || (has(self.type) && self.type ==
+                      ''decision'')'
                   - message: sandbox is only for agent and container steps
-                    rule: '!has(self.sandbox) || !has(self.type) || self.type != ''approval'''
+                    rule: '!has(self.sandbox) || !has(self.type) || (self.type !=
+                      ''approval'' && self.type != ''decision'')'
                 type: array
               phase:
                 description: Phase is the overall workflow lifecycle state.
@@ -1189,6 +1477,120 @@ spec:
                           required:
                           - image
                           type: object
+                        decision:
+                          description: Decision describes the decision model call
+                            and routing thresholds of a decision step.
+                          properties:
+                            input:
+                              description: |-
+                                Input is the text state evaluated by the model. Supports {{params.<name>}}
+                                and {{steps.<name>.output}}. Mutually exclusive with Parts.
+                              type: string
+                            parts:
+                              description: |-
+                                Parts is an optional structured multimodal input list (text in v1; image and
+                                audio reserved for future releases). Mutually exclusive with Input.
+                              items:
+                                description: DecisionInputPart is one typed input
+                                  part of a multimodal DecisionStep.
+                                properties:
+                                  text:
+                                    description: Text payload when Type is "text".
+                                      Supports {{params.<name>}} and {{steps.<name>.output}}.
+                                    type: string
+                                  type:
+                                    description: Type is text (implemented in v1),
+                                      image, or audio (reserved for future releases).
+                                    enum:
+                                    - text
+                                    - image
+                                    - audio
+                                    type: string
+                                required:
+                                - type
+                                type: object
+                              type: array
+                            providerRef:
+                              description: |-
+                                ProviderRef names a ModelProvider (protocol: decisions) in this namespace or
+                                the platform catalog.
+                              minLength: 1
+                              type: string
+                            question:
+                              description: Question defines the typed decision question
+                                to ask the model.
+                              properties:
+                                criteria:
+                                  additionalProperties:
+                                    type: string
+                                  description: 'Criteria maps option key to description
+                                    for type: choice.'
+                                  type: object
+                                instructions:
+                                  description: Instructions describes what the model
+                                    is deciding. Required for noul.
+                                  type: string
+                                scale:
+                                  description: 'Scale lists ordered rubric levels
+                                    (0..N-1) for type: score.'
+                                  items:
+                                    type: string
+                                  type: array
+                                type:
+                                  description: |-
+                                    Type is noul (yes/no probability in [0,1]), choice (closed-set categorization),
+                                    or score (expected score over ordered Scale levels).
+                                  enum:
+                                  - noul
+                                  - choice
+                                  - score
+                                  type: string
+                              required:
+                              - type
+                              type: object
+                            route:
+                              description: |-
+                                Route maps the model's answer to an output label, evaluated top-to-bottom
+                                (first match wins). Required for noul and score questions; optional for
+                                choice questions (defaults to the winning option key).
+                              items:
+                                description: |-
+                                  DecisionRouteRule maps a decision answer to a deterministic output label.
+                                  Bounds are decimal strings (e.g. "0.03", "0.95") for Kubernetes CRD portability.
+                                properties:
+                                  choice:
+                                    description: 'Choice matches a specific winning
+                                      option key for type: choice.'
+                                    type: string
+                                  max:
+                                    description: Max is an inclusive upper bound on
+                                      noul P(yes) or score value.
+                                    pattern: ^\d+(\.\d+)?$
+                                    type: string
+                                  min:
+                                    description: Min is an inclusive lower bound on
+                                      noul P(yes) or score value.
+                                    pattern: ^\d+(\.\d+)?$
+                                    type: string
+                                  minProbability:
+                                    description: |-
+                                      MinProbability is an inclusive lower bound (0..1) on the matched choice's
+                                      probability (or confidence if probabilities are omitted).
+                                    pattern: ^(0(\.\d+)?|1(\.0+)?)$
+                                    type: string
+                                  output:
+                                    description: Output is the label written to the
+                                      step's status.output when this rule matches.
+                                    minLength: 1
+                                    type: string
+                                required:
+                                - output
+                                type: object
+                              type: array
+                          required:
+                          - providerRef
+                          - question
+                          type: object
                         dependsOn:
                           description: |-
                             DependsOn lists step names that must reach a terminal phase (Succeeded or Skipped)
@@ -1259,7 +1661,7 @@ spec:
                           description: |-
                             Sandbox selects shared (default) or fresh execution when the workflow has
                             spec.sandbox. A fresh sandbox is built from the workflow's checked-out commit.
-                            It has no effect on approval steps and is invalid without spec.sandbox.
+                            It has no effect on approval or decision steps and is invalid without spec.sandbox.
                           enum:
                           - shared
                           - fresh
@@ -1272,11 +1674,13 @@ spec:
                           default: agent
                           description: |-
                             Type is agent (default): run an Agent; container: run a deterministic job in a
-                            pod or workflow sandbox; approval: wait for a person to approve or reject.
+                            pod or workflow sandbox; approval: wait for a person to approve or reject;
+                            decision: call a decision-protocol ModelProvider and route on its score/choice.
                           enum:
                           - agent
                           - container
                           - approval
+                          - decision
                           type: string
                       required:
                       - name
@@ -1298,9 +1702,14 @@ spec:
                       - message: the approval block is only for approval steps
                         rule: '!has(self.approval) || (has(self.type) && self.type
                           == ''approval'')'
+                      - message: a decision step needs a decision block
+                        rule: '!has(self.type) || self.type != ''decision'' || has(self.decision)'
+                      - message: the decision block is only for decision steps
+                        rule: '!has(self.decision) || (has(self.type) && self.type
+                          == ''decision'')'
                       - message: sandbox is only for agent and container steps
-                        rule: '!has(self.sandbox) || !has(self.type) || self.type
-                          != ''approval'''
+                        rule: '!has(self.sandbox) || !has(self.type) || (self.type
+                          != ''approval'' && self.type != ''decision'')'
                     proposingStep:
                       description: ProposingStep is the name of the workflow step
                         whose agent made the proposal.
@@ -1373,6 +1782,50 @@ spec:
                         phase.
                       format: date-time
                       type: string
+                    decision:
+                      description: Decision records raw model score, probabilities,
+                        tokens and cost for decision steps.
+                      properties:
+                        choice:
+                          description: Choice is the winning option key for a choice
+                            question.
+                          type: string
+                        confidence:
+                          description: Confidence is the model's reported confidence
+                            (0..1), formatted as a decimal string.
+                          type: string
+                        costUSD:
+                          description: CostUSD is the USD cost of this decision call,
+                            formatted as a decimal string.
+                          type: string
+                        inputTokens:
+                          description: InputTokens is the number of input tokens charged.
+                          type: integer
+                        model:
+                          description: Model is the model identifier that answered.
+                          type: string
+                        outputTokens:
+                          description: OutputTokens is the number of output tokens
+                            charged.
+                          type: integer
+                        probabilities:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            Probabilities records per-option probabilities (for choice) or per-level
+                            probabilities keyed by "0".."N-1" (for score), formatted as decimal strings.
+                          type: object
+                        provider:
+                          description: Provider is the resolved ModelProvider name.
+                          type: string
+                        questionType:
+                          description: QuestionType is noul, choice, or score.
+                          type: string
+                        score:
+                          description: Score is the raw noul P(yes) or expected score
+                            value, formatted as a decimal string.
+                          type: string
+                      type: object
                     failureReason:
                       description: FailureReason is a human-readable explanation when
                         Phase is Failed.
@@ -1461,7 +1914,7 @@ spec:
                       type: string
                     spendUSD:
                       description: SpendUSD is the USD spend recorded on the step's
-                        current AgentRun.
+                        current AgentRun or decision call.
                       type: string
                     startTime:
                       description: StartTime is when the step's AgentRun was created.

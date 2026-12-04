@@ -81,6 +81,9 @@ func RefsOf(obj client.Object) []Ref {
 	case *agentorcav1alpha1.AgentWorkflow:
 		for _, st := range o.Spec.Steps {
 			add("Agent", "spec.steps["+st.Name+"].agentRef", st.AgentRef)
+			if st.Decision != nil {
+				add("ModelProvider", "spec.steps["+st.Name+"].decision.providerRef", st.Decision.ProviderRef)
+			}
 		}
 		if p := o.Spec.AdaptivePolicy; p != nil {
 			add("Agent", "spec.adaptivePolicy.allowedAgentRefs", p.AllowedAgentRefs...)

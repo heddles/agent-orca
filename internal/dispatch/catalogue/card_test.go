@@ -94,7 +94,7 @@ func TestTextsKeepEachPieceApart(t *testing.T) {
 	// The pieces are valid in a request, whatever the agent declares.
 	q := decision.Question{Type: decision.TypeChoice, Criteria: map[string]string{"a": Card(a, Related{})},
 		Texts: map[string]decision.OptionTexts{"a": got}}
-	if err := (decision.Request{State: "x", Questions: map[string]decision.Question{"q": q}}).Validate(); err != nil {
+	if err := (decision.Request{State: decision.TextState("x"), Questions: map[string]decision.Question{"q": q}}).Validate(); err != nil {
 		t.Error(err)
 	}
 }

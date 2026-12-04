@@ -199,6 +199,7 @@ func resetStepForPass(ss *agentorcav1alpha1.WorkflowStepStatus, iteration int32)
 	ss.Iteration = iteration
 	ss.AgentRunRef, ss.PodRef, ss.JobID, ss.ApprovalID = "", "", "", ""
 	ss.Sandbox = nil
+	ss.Decision = nil
 	ss.StartTime, ss.CompletionTime = nil, nil
 	ss.FailureReason = ""
 }

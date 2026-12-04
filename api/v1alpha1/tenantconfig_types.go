@@ -99,11 +99,15 @@ const (
 	DispatchDeciderLocal = "local"
 	// DispatchDeciderModelSelector is one of the tenant's ModelSelectors.
 	DispatchDeciderModelSelector = "modelSelector"
+	// DispatchDeciderProvider is a decision-protocol ModelProvider (e.g. System One).
+	DispatchDeciderProvider = "provider"
 )
 
 // TenantDispatch is how the tenant's requests that name no agent are routed. A
 // request only ever goes to an agent its caller may already run.
-// +kubebuilder:validation:XValidation:rule="!((has(self.decider) && self.decider == 'modelSelector') || (has(self.escalate) && self.escalate)) || has(self.modelSelectorRef)",message="modelSelectorRef is required when decider is modelSelector or escalate is true"
+// +kubebuilder:validation:XValidation:rule="!(has(self.decider) && self.decider == 'modelSelector') || has(self.modelSelectorRef)",message="modelSelectorRef is required when decider is modelSelector"
+// +kubebuilder:validation:XValidation:rule="!(has(self.decider) && self.decider == 'provider') || has(self.providerRef)",message="providerRef is required when decider is provider"
+// +kubebuilder:validation:XValidation:rule="!(has(self.escalate) && self.escalate) || has(self.modelSelectorRef) || has(self.providerRef)",message="modelSelectorRef or providerRef is required when escalate is true"
 type TenantDispatch struct {
 	// Enabled turns automatic routing on or off for the tenant. Default true.
 	// +optional
@@ -111,9 +115,9 @@ type TenantDispatch struct {
 
 	// Decider picks the agent. "local" is the cluster's decision service:
 	// nothing leaves the cluster. "modelSelector" asks a model of
-	// modelSelectorRef, with the tenant's own providers, credentials and budget;
-	// the request and the agents' descriptions are sent to that provider.
-	// +kubebuilder:validation:Enum=local;modelSelector
+	// modelSelectorRef, with the tenant's own providers, credentials and budget.
+	// "provider" asks a decision-protocol ModelProvider named by providerRef.
+	// +kubebuilder:validation:Enum=local;modelSelector;provider
 	// +kubebuilder:default=local
 	// +optional
 	Decider string `json:"decider,omitempty"`
@@ -123,9 +127,14 @@ type TenantDispatch struct {
 	// +optional
 	ModelSelectorRef *DispatchModelSelectorRef `json:"modelSelectorRef,omitempty"`
 
-	// Escalate, with the local decider, also asks modelSelectorRef when the
-	// local one is unsure, before falling back to the default agent. Those
-	// requests are sent to that provider and cost money. Default false.
+	// ProviderRef is the decision-protocol ModelProvider asked by the provider
+	// decider, or by escalate when modelSelectorRef is unset.
+	// +optional
+	ProviderRef *DispatchProviderRef `json:"providerRef,omitempty"`
+
+	// Escalate, with the local decider, also asks providerRef (or modelSelectorRef)
+	// when the local one is unsure, before falling back to the default agent.
+	// Those requests are sent to that provider and cost money. Default false.
 	// +optional
 	Escalate bool `json:"escalate,omitempty"`
 
@@ -151,6 +160,17 @@ type DispatchModelSelectorRef struct {
 	Name string `json:"name"`
 	// Namespace of the ModelSelector. Defaults to the tenant's first allowed
 	// namespace.
+	// +optional
+	Namespace string `json:"namespace,omitempty"`
+}
+
+// DispatchProviderRef names a decision-protocol ModelProvider.
+type DispatchProviderRef struct {
+	// Name of the ModelProvider.
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
+	// Namespace of the ModelProvider. Defaults to the tenant's first allowed
+	// namespace (falling back to platform catalog namespaces).
 	// +optional
 	Namespace string `json:"namespace,omitempty"`
 }

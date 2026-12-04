@@ -163,6 +163,10 @@ func (d *Decider) Decide(ctx context.Context, req decision.Request) (decision.Re
 	if err := req.Validate(); err != nil {
 		return res, err
 	}
+	stateText, ok := req.State.PlainText()
+	if !ok {
+		return res, fmt.Errorf("%w: local decider only supports text inputs", decision.ErrUnsupportedModality)
+	}
 	var input []float32
 	methods := map[string]bool{}
 	for id, q := range req.Questions {
@@ -182,7 +186,7 @@ func (d *Decider) Decide(ctx context.Context, req decision.Request) (decision.Re
 			return res, err
 		}
 		if input == nil {
-			v, tokens, err := d.embedder.Embed(ctx, req.State, d.requestTokens)
+			v, tokens, err := d.embedder.Embed(ctx, stateText, d.requestTokens)
 			if err != nil {
 				return res, err
 			}
