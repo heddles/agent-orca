@@ -66,6 +66,34 @@ The replay memory and the rate limiter are per operator process. With several op
 
 The UI proxy forwards `/hooks/*`, `/inbound/*` and `/widget/*` without a session. Everything else under it still needs one.
 
+## Event sources for workflows
+
+To trigger an `AgentWorkflow` template (`mode: template`) from a SIEM, SOAR, alerting tool, or event bus, connect an **Event source** in **Settings → Event sources** (or on the template's **Event sources** tab). Each event source is stored in `triggers` (migration `0030`) with `targetKind: "workflow"`, `workflowTemplate`, and `targetParam` (auto-selected when the template declares a single parameter).
+
+| Call | Role | Audited |
+|---|---|---|
+| `POST /api/triggers` `{"namespace","workflowTemplate","targetParam"?,"name","authMode"?,"protocol"?,"preset"?,"inputPath"?}` | builder | yes (kind `Trigger`) |
+| `GET /api/triggers?workflowTemplate=&targetKind=workflow` | viewer | no |
+| `POST /api/triggers/{id}/test` | runner | yes |
+
+### Supported standards on `POST /hooks/{id}`
+
+| `authMode` / `protocol` | Standard | Headers & behavior |
+|---|---|---|
+| `bearer` | RFC 6750 Bearer Token | `Authorization: Bearer <secret>` (constant-time SHA-256 comparison). Used by Elastic Security, Prometheus Alertmanager, Splunk, and Grafana presets. |
+| `standard_webhooks` | [Standard Webhooks](https://www.standardwebhooks.com/) | `webhook-id`, `webhook-timestamp` (±5m replay window), `webhook-signature: v1,<base64>` with a `whsec_<base64>` secret. |
+| `cloudevents` (`protocol`) | [CloudEvents 1.0 HTTP Binding](https://cloudevents.io/) | Accepts structured (`application/cloudevents+json`) and binary (`ce-specversion`, `ce-id`, `ce-source`, `ce-type`) requests, extracts `data`, and stamps `agentorca.io/ce-*` annotations on the workflow. |
+| `hmac` (default) | AgentOrca HMAC | `X-AgentOrca-Timestamp` + `X-AgentOrca-Signature` (existing behavior). |
+
+Deliveries carrying `webhook-id`, `ce-id`, or `Idempotency-Key` are deduplicated in `trigger_deliveries` for 24 hours: retries receive `200 OK` with the existing `workflowName` and `"duplicate": true` instead of starting a second triage run. Failed auth attempts increment `refusedCount` and record `lastAuthError` so **Settings → Event sources** highlights misconfigured senders as **Needs attention**.
+
+### External Workflow API (OAuth2)
+
+Enterprise SOAR callers using OAuth2 client credentials on the External Task API can also start and poll workflow template runs directly:
+
+- `POST /v1/workflows/{template}/runs` `{"parameters": {...}, "metadata": {...}}` → `201 Created`
+- `GET /v1/workflows/{template}/runs/{runID}` → status, spend, and final step output.
+
 ## Email
 
 A business user, or a system, writes to an address; an agent runs on the message; the answer is mailed back to the sender in the same conversation. It is the first adapter of the [inbound channel core](inbound-channels.md), which describes the shared behaviour (de-duplication, allow-list, limits, threading, delivery) and the security model. The run is a trigger actor's run, never a person's: invoker-mode MCP servers fail closed for it.

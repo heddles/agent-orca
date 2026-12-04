@@ -29,6 +29,7 @@ export const ROUTES = {
   myConnections: '/connections',
   knowledge: '/settings/knowledge',
   chatApps: '/settings/chat-apps',
+  eventSources: '/settings/event-sources',
 } as const
 
 /** An evaluation dataset. */

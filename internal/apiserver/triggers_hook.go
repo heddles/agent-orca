@@ -33,13 +33,7 @@ import (
 	"sync"
 	"time"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-
-	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/postgresql"
-	"github.com/heddles/agent-orca/internal/security"
 	"github.com/heddles/agent-orca/internal/tenancy"
 )
 
@@ -77,6 +71,9 @@ type hookState struct {
 	limiter *RateLimiter
 	replay  *replayCache
 
+	refusalMu   sync.Mutex
+	lastRefusal map[string]time.Time
+
 	// now and tenant are replaced in tests. A nil tenant resolves through the
 	// TenantConfig registry.
 	now    func() time.Time
@@ -87,10 +84,26 @@ func (h *hookState) init() {
 	h.once.Do(func() {
 		h.limiter = NewRateLimiter()
 		h.replay = &replayCache{seen: map[string]time.Time{}}
+		h.lastRefusal = map[string]time.Time{}
 		if h.now == nil {
 			h.now = time.Now
 		}
 	})
+}
+
+// refusalDue reports whether a refused request of trigger id should be written to the
+// store now: at most one write a second per trigger.
+func (h *hookState) refusalDue(id string, now time.Time) bool {
+	h.refusalMu.Lock()
+	defer h.refusalMu.Unlock()
+	if last, ok := h.lastRefusal[id]; ok && now.Sub(last) < time.Second {
+		return false
+	}
+	if len(h.lastRefusal) > 4096 {
+		clear(h.lastRefusal)
+	}
+	h.lastRefusal[id] = now
+	return true
 }
 
 // replayCache remembers the signatures accepted inside the replay window, so an
@@ -204,37 +217,38 @@ func (s *UIServer) handleHook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := s.hooks.now()
-	ts := r.Header.Get(HookTimestampHeader)
-	sec, err := strconv.ParseInt(ts, 10, 64)
-	if err != nil {
-		jsonError(w, "missing or malformed "+HookTimestampHeader, http.StatusUnauthorized)
+	auth := authenticateHook(r, t, body, now)
+	if !auth.ok {
+		s.refuseHook(r, store, t, auth.msg, now)
+		jsonError(w, auth.msg, auth.status)
 		return
 	}
-	if d := now.Sub(time.Unix(sec, 0)); d > HookReplayWindow || d < -HookReplayWindow {
-		jsonError(w, "timestamp outside the replay window", http.StatusUnauthorized)
-		return
-	}
-	sig := r.Header.Get(HookSignatureHeader)
-	if !verifyHookSignature(t.SigningKey, ts, body, sig) {
-		jsonError(w, "invalid signature", http.StatusUnauthorized)
-		return
-	}
-	replayKey := t.ID + "|" + sig
-	if !s.hooks.replay.add(replayKey, now, now.Add(2*HookReplayWindow)) {
+	// AgentOrca's own signature may be used once; the other schemes name their
+	// deliveries and are de-duplicated by that name instead (below).
+	replayKey := auth.replayKey
+	if replayKey != "" && !s.hooks.replay.add(replayKey, now, now.Add(2*HookReplayWindow)) {
 		jsonError(w, "this request was already received", http.StatusUnauthorized)
 		return
 	}
 	if wait, ok := s.hooks.limiter.Allow("trigger:"+t.ID, t.RateLimitPerMin); !ok {
-		s.hooks.replay.forget(replayKey)
+		if replayKey != "" {
+			s.hooks.replay.forget(replayKey)
+		}
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())))
 		jsonError(w, "rate limit of this trigger exceeded", http.StatusTooManyRequests)
 		return
 	}
 
-	input, status, msg := hookInput(body, t.InputPath)
-	if status != 0 {
-		jsonError(w, msg, status)
-		return
+	ev := hookEvent{Payload: body, DeliveryID: auth.deliveryID}
+	if wantsCloudEvent(r, t) {
+		data, ce, status, msg := parseCloudEvent(r, body)
+		if status != 0 {
+			jsonError(w, msg, status)
+			return
+		}
+		ev.Payload = data
+		ev.DeliveryID = truncateDeliveryID(ce.ID)
+		ev.Annotations = map[string]string{annotationCEID: ce.ID, annotationCEType: ce.Type, annotationCESource: ce.Source}
 	}
 
 	identity, ok := s.tenantForHook(t.TenantID)
@@ -243,57 +257,31 @@ func (s *UIServer) handleHook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := contextWithTenant(r.Context(), identity)
-
-	var agent agentorcav1alpha1.Agent
-	if err := s.crdClient.Get(ctx, client.ObjectKey{Namespace: t.Namespace, Name: t.Agent}, &agent); err != nil {
-		if apierrors.IsNotFound(err) {
-			jsonError(w, "not found", http.StatusNotFound)
-			return
+	res, status, msg := s.fireTrigger(ctx, store, t, identity, ev, now)
+	if status != 0 {
+		if replayKey != "" && (status >= http.StatusInternalServerError || status == http.StatusTooManyRequests) {
+			s.hooks.replay.forget(replayKey)
 		}
-		jsonError(w, "reading the agent failed", http.StatusInternalServerError)
+		jsonError(w, msg, status)
 		return
 	}
-	if !canRead(ctx, &agent, kindAgent) || !namespaceAllowed(ctx, agent.Namespace) || !tenantCanAccessAgent(identity, agent.Name) ||
-		agent.Labels[LabelTemplate] == templateMarker {
-		jsonError(w, "not found", http.StatusNotFound)
-		return
-	}
-
-	if qerr, ok := enforceQuotas(ctx, s.crdClient, s.externalAuth.RateLimiter(), identity).(*QuotaError); ok && qerr != nil {
-		if qerr.RetryAfter > 0 {
-			w.Header().Set("Retry-After", strconv.Itoa(int(qerr.RetryAfter.Seconds())))
+	if !res.Duplicate {
+		if err := store.RecordTriggerFire(postgresql.WithPlatform(r.Context()), t.ID, now); err != nil {
+			slog.Warn("recording a trigger fire", "trigger", t.ID, "err", err)
 		}
-		jsonError(w, qerr.Message, qerr.Code)
-		return
 	}
+	writeFireResult(w, t, res)
+}
 
-	run := &agentorcav1alpha1.AgentRun{
-		ObjectMeta: metav1.ObjectMeta{
-			GenerateName: fmt.Sprintf("hook-%s-", agent.Name),
-			Namespace:    agent.Namespace,
-			Labels: map[string]string{
-				security.LabelManagedBy: security.ManagedByValue,
-				"agentorca.io/tenant":   identity.TenantName,
-				LabelTriggerID:          t.ID,
-			},
-			Annotations: map[string]string{AnnotationCreatedBy: TriggerActorPrefix + t.ID},
-		},
-		Spec: agentorcav1alpha1.AgentRunSpec{AgentRef: agent.Name, Input: input},
-	}
-	// The tenant ID comes from the trigger row, never from the request.
-	tenancy.Stamp(run, t.TenantID)
-	if err := s.crdClient.Create(ctx, run); err != nil {
-		slog.Error("creating a hook run", "trigger", t.ID, "err", err)
-		jsonError(w, "creating the run failed", http.StatusInternalServerError)
+// refuseHook counts a request that failed authentication, at most once a second per
+// trigger so an unsigned flood cannot turn into a flood of writes.
+func (s *UIServer) refuseHook(r *http.Request, store triggerStore, t postgresql.Trigger, reason string, now time.Time) {
+	if !s.hooks.refusalDue(t.ID, now) {
 		return
 	}
-	if err := store.RecordTriggerFire(postgresql.WithPlatform(r.Context()), t.ID, now); err != nil {
-		slog.Warn("recording a trigger fire", "trigger", t.ID, "err", err)
+	if err := store.RecordTriggerRefusal(postgresql.WithPlatform(r.Context()), t.ID, reason, now); err != nil {
+		slog.Warn("recording a trigger refusal", "trigger", t.ID, "err", err)
 	}
-	slog.Info("hook run created", "trigger", t.ID, "run", run.Name, "agent", agent.Name, "tenant", identity.TenantName)
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(map[string]string{"runName": run.Name, "namespace": run.Namespace})
 }
 
 // hookInput picks the run's input from the body: all of it, or the value at

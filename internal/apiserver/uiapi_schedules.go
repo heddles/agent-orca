@@ -190,10 +190,16 @@ func scheduleState(sc *agentorcav1alpha1.AgentSchedule) (state, reason string) {
 
 func scheduleTarget(sc *agentorcav1alpha1.AgentSchedule) (name, kind string) {
 	if sc.Spec.WorkflowTemplateRef != "" {
-		return sc.Spec.WorkflowTemplateRef, "workflowTemplate"
+		return sc.Spec.WorkflowTemplateRef, scheduleTargetWorkflow
 	}
-	return sc.Spec.AgentRef, "agent"
+	return sc.Spec.AgentRef, scheduleTargetAgent
 }
+
+// What a schedule starts.
+const (
+	scheduleTargetAgent    = "agent"
+	scheduleTargetWorkflow = "workflowTemplate"
+)
 
 // childOutcome is the state of a run or workflow a schedule made.
 func childOutcome(obj client.Object) (status string, at time.Time) {

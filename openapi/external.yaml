@@ -25,6 +25,8 @@ tags:
     description: OAuth2 client_credentials token exchange
   - name: tasks
     description: Submit, poll, stream, answer, rate, and cancel agent tasks
+  - name: workflows
+    description: Start and read runs of AgentWorkflow templates
 components:
   securitySchemes:
     BearerAuth:
@@ -85,12 +87,13 @@ components:
       required: [agent, input]
       description: |
         Body for `POST /v1/tasks`. `agent` is the Agent name in the tenant namespace
-        (must be in the tenant's `allowedAgents` list). `metadata` is echoed back and
+        (must be in the tenant's `allowedAgents` list), or "auto" to have one
+        picked from `input` among the agents the tenant may run. `metadata` is echoed back and
         stored as annotations; `correlationId` is promoted to a label for tracing.
       properties:
         agent:
           type: string
-          description: Name of the Agent CRD to invoke.
+          description: Name of the Agent CRD to invoke, or "auto".
         input:
           type: string
           description: Task description passed to the agent.
@@ -148,6 +151,37 @@ components:
             type: string
         links:
           $ref: '#/components/schemas/TaskLinks'
+        routing:
+          $ref: '#/components/schemas/RoutingInfo'
+    RoutingInfo:
+      type: object
+      description: >-
+        How the agent was picked, for a request that asked for "auto".
+      required: [method]
+      properties:
+        method:
+          type: string
+          enum: [sticky, only, decided, fallback]
+          description: >-
+            sticky kept the conversation's agent; only had one agent to pick;
+            decided took the router's pick; fallback used a default agent.
+        reason:
+          type: string
+          enum: [low_confidence, no_answer, decider_error, too_many_agents, empty_request, no_default]
+        confidence:
+          type: number
+          description: >-
+            The router's confidence in its own first choice. After a fallback
+            that is not the agent that got the request.
+        considered:
+          type: array
+          items:
+            type: object
+            properties:
+              agent: { type: string }
+              probability: { type: number }
+        escalated: { type: boolean }
+        decisionId: { type: string }
     TaskListResponse:
       type: object
       properties:
@@ -192,6 +226,33 @@ components:
         status:
           type: string
           enum: [accepted]
+    WorkflowRunSubmission:
+      type: object
+      properties:
+        parameters:
+          type: object
+          additionalProperties: { type: string }
+          description: The template's parameters by name. Integers and booleans are sent as "42" and "true".
+        metadata:
+          type: object
+          additionalProperties: { type: string }
+          description: Kept as annotations; `correlationId` also becomes a label.
+    WorkflowRunResponse:
+      type: object
+      required: [id, workflow, status]
+      properties:
+        id: { type: string }
+        workflow: { type: string, description: The template this run was started from. }
+        status: { type: string, enum: [Pending, Running, Succeeded, Failed, Cancelled] }
+        output: { type: string }
+        spendUSD: { type: string }
+        createdAt: { type: string, format: date-time }
+        completedAt: { type: string, format: date-time }
+        metadata:
+          type: object
+          additionalProperties: { type: string }
+        links:
+          $ref: '#/components/schemas/TaskLinks'
     SSEEvent:
       description: |-
         Server-Sent Events are plain text. The `event:` field names one of:
@@ -229,6 +290,71 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '401':
           description: Invalid client id or secret.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  /v1/workflows/{template}/runs:
+    post:
+      tags: [workflows]
+      summary: Start a run of a workflow template
+      description: >-
+        Creates an AgentWorkflow from the named `mode: template` workflow. `parameters`
+        are the template's declared parameters, by name, as strings. For an alert source
+        that can sign a webhook, a Settings > Event sources connection is simpler.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: template
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkflowRunSubmission'
+      responses:
+        '201':
+          description: Workflow run created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkflowRunResponse'
+        '404':
+          description: No such template in an authorized namespace.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '422':
+          description: A parameter is missing, unknown, or does not meet the template's constraints.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429':
+          description: Rate limit or concurrent-run cap exceeded.
+          headers:
+            Retry-After:
+              schema: { type: integer }
+              description: Seconds to wait before retrying.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  /v1/workflows/{template}/runs/{runID}:
+    get:
+      tags: [workflows]
+      summary: Get a workflow run's status and result
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: template
+          required: true
+          schema: { type: string }
+        - in: path
+          name: runID
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The run. `output` is the output of the last step that finished.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkflowRunResponse'
+        '404':
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
   /v1/tasks:
     get:
@@ -273,6 +399,18 @@ paths:
               schema:
                 $ref: '#/components/schemas/TaskResponse'
         '400':
+          description: >-
+            Bad request, or "auto" is not available to the tenant
+            (code auto_unavailable).
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: >-
+            Agent not found, or "auto" had no agent to pick (code no_agents).
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '422':
+          description: >-
+            "auto" could not pick an agent (code agent_undecided). `agents`
+            lists the ones the caller may name.
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '402':
           description: Tenant daily budget exceeded.

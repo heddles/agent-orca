@@ -6,11 +6,31 @@
 import { failure } from './builder'
 import { apiFetch } from './sse'
 
+export type TriggerAuthMode = 'hmac' | 'bearer' | 'standard_webhooks'
+export type TriggerProtocol = 'raw' | 'cloudevents'
+
 export interface Trigger {
   id: string
   namespace: string
+  /** The agent a run is started for. Empty on a workflow trigger. */
   agent: string
   name: string
+  /** "agent" (default) or "workflow". */
+  targetKind?: 'agent' | 'workflow'
+  /** For a workflow trigger: the template it starts and the parameter that receives the alert. */
+  workflowTemplate?: string
+  targetParam?: string
+  authMode?: TriggerAuthMode
+  protocol?: TriggerProtocol
+  /** The vendor guide the setup screen showed: elastic, alertmanager, splunk, cloudevents, standard_webhooks, generic. */
+  preset?: string
+  /** The address to send to, when the installation knows its public URL. */
+  hookPath?: string
+  hookUrl?: string
+  /** Requests refused for failing authentication, and why the latest was. */
+  refusedCount?: number
+  lastAuthError?: string
+  lastAuthErrorAt?: string
   /** Dotted path of a JSON field used as the input; empty means the whole body. */
   inputPath: string
   rateLimitPerMin: number
@@ -26,14 +46,29 @@ export interface CreatedTrigger {
   trigger: Trigger
   secret: string
   hookPath: string
+  hookUrl?: string
 }
 
 export interface TriggerInput {
   namespace: string
-  agent: string
+  /** An agent trigger names the agent; a workflow trigger names workflowTemplate instead. */
+  agent?: string
+  workflowTemplate?: string
+  targetParam?: string
   name: string
   inputPath?: string
   rateLimitPerMin?: number
+  authMode?: TriggerAuthMode
+  protocol?: TriggerProtocol
+  preset?: string
+}
+
+/** What "Send test event" started. */
+export interface TestEventResult {
+  namespace: string
+  triggerId: string
+  workflowName?: string
+  runName?: string
 }
 
 const enc = encodeURIComponent
@@ -55,9 +90,24 @@ export const createTrigger = (input: TriggerInput) => send<CreatedTrigger>('/api
 export const setTriggerEnabled = (id: string, enabled: boolean) => send<Trigger>(`/api/triggers/${enc(id)}`, 'PATCH', { enabled })
 export const deleteTrigger = (id: string) => send<void>(`/api/triggers/${enc(id)}`, 'DELETE')
 
+/** Event sources: the triggers that start a workflow template. Without a template, all of them. */
+export async function listEventSources(workflowTemplate = ''): Promise<Trigger[]> {
+  const q = new URLSearchParams({ targetKind: 'workflow' })
+  if (workflowTemplate) q.set('workflowTemplate', workflowTemplate)
+  return (await send<Trigger[] | null>(`/api/triggers?${q.toString()}`, 'GET')) ?? []
+}
+/** Sends a sample alert, shaped like the source's vendor, through the whole path. */
+export const testTrigger = (id: string) => send<TestEventResult>(`/api/triggers/${enc(id)}/test`, 'POST')
+
 /** The full URL a sender posts to, on the host the UI is served from. */
 export function hookUrl(hookPath: string, origin: string = window.location.origin): string {
   return `${origin}${hookPath}`
+}
+
+/** Where a source receives alerts: the configured public address, or the one being browsed. */
+export function receiveUrl(t: { hookUrl?: string; hookPath?: string; id: string }): { url: string; isPublic: boolean } {
+  if (t.hookUrl) return { url: t.hookUrl, isPublic: true }
+  return { url: hookUrl(t.hookPath ?? `/hooks/${t.id}`), isPublic: false }
 }
 
 /** A readable sentence for a failed call, by status. */
@@ -68,6 +118,7 @@ export function describeTriggerError(e: unknown): string {
     case 403: return `You are not allowed to do this. Managing triggers and widget keys needs the builder role. ${e.message}`.trim()
     case 404: return 'That item or agent was not found. It may have been deleted, or it is in a workspace you cannot use.'
     case 409: return e.message || 'That conflicts with what is already saved.'
+    case 422: return e.message || 'The sample alert does not fit this workflow.'
     case 503: return 'This needs the platform PostgreSQL store, which is not set up.'
     default: return e.message
   }

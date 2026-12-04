@@ -21,10 +21,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/postgresql"
 	"github.com/heddles/agent-orca/internal/tenancy"
 )
@@ -32,7 +36,8 @@ import (
 // Webhook triggers (docs/integrations.md).
 //
 //	POST   /api/triggers           builder, audited: create; the secret is in this answer only
-//	GET    /api/triggers           viewer: ?namespace=&agent=
+//	GET    /api/triggers           viewer: ?namespace=&agent=&workflowTemplate=&targetKind=
+//	POST   /api/triggers/{id}/test runner, audited: send a sample alert through the trigger
 //	PATCH  /api/triggers/{id}      builder, audited: {"enabled": bool}
 //	DELETE /api/triggers/{id}      builder, audited
 //	POST   /hooks/{id}             signed, no session (triggers_hook.go)
@@ -51,6 +56,9 @@ type triggerStore interface {
 	SetTriggerEnabled(ctx context.Context, id string, enabled bool) (postgresql.Trigger, error)
 	DeleteTrigger(ctx context.Context, id string) (postgresql.Trigger, error)
 	RecordTriggerFire(ctx context.Context, id string, at time.Time) error
+	RecordTriggerRefusal(ctx context.Context, id, reason string, at time.Time) error
+	ClaimTriggerDelivery(ctx context.Context, triggerID, tenantID, deliveryID, workflowName string, now time.Time) (existing string, claimed bool, err error)
+	ReleaseTriggerDelivery(ctx context.Context, triggerID, deliveryID string) error
 }
 
 func (s *UIServer) triggerSource() triggerStore {
@@ -66,6 +74,7 @@ func (s *UIServer) triggerSource() triggerStore {
 func (s *UIServer) registerTriggerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/triggers", s.handleTriggers)
 	mux.HandleFunc("/api/triggers/{id}", s.handleTrigger)
+	mux.HandleFunc("/api/triggers/{id}/test", s.handleTestTrigger)
 	mux.HandleFunc("/hooks/{id}", s.handleHook)
 }
 
@@ -98,11 +107,37 @@ func (s *UIServer) triggerPreflight(w http.ResponseWriter, r *http.Request, role
 }
 
 type triggerRequest struct {
-	Namespace       string `json:"namespace"`
-	Agent           string `json:"agent"`
-	Name            string `json:"name"`
-	InputPath       string `json:"inputPath"`
-	RateLimitPerMin int    `json:"rateLimitPerMin"`
+	Namespace string `json:"namespace"`
+	// Agent starts a run of one agent. WorkflowTemplate and TargetParam start an
+	// AgentWorkflow from a template instead.
+	Agent            string `json:"agent"`
+	WorkflowTemplate string `json:"workflowTemplate"`
+	TargetParam      string `json:"targetParam"`
+	Name             string `json:"name"`
+	InputPath        string `json:"inputPath"`
+	RateLimitPerMin  int    `json:"rateLimitPerMin"`
+	// AuthMode is hmac (default), bearer or standard_webhooks; Protocol is raw
+	// (default) or cloudevents; Preset is the vendor guide the setup screen used.
+	AuthMode string `json:"authMode"`
+	Protocol string `json:"protocol"`
+	Preset   string `json:"preset"`
+}
+
+// triggerView is a trigger as the browser sees it, with the address to send to.
+type triggerView struct {
+	postgresql.Trigger
+	HookPath string `json:"hookPath"`
+	// HookURL is the full address when the installation knows its public URL.
+	HookURL string `json:"hookUrl,omitempty"`
+}
+
+func (s *UIServer) viewOf(t postgresql.Trigger) triggerView {
+	t.Normalize()
+	v := triggerView{Trigger: t, HookPath: "/hooks/" + t.ID}
+	if s.inboundPublicURL != "" {
+		v.HookURL = s.inboundPublicURL + v.HookPath
+	}
+	return v
 }
 
 // triggerCreated is the body of POST /api/triggers: the only time the secret is shown.
@@ -110,6 +145,7 @@ type triggerCreated struct {
 	Trigger  postgresql.Trigger `json:"trigger"`
 	Secret   string             `json:"secret"`
 	HookPath string             `json:"hookPath"`
+	HookURL  string             `json:"hookUrl,omitempty"`
 }
 
 func (s *UIServer) handleTriggers(w http.ResponseWriter, r *http.Request) {
@@ -148,45 +184,95 @@ func (s *UIServer) createTrigger(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "not found", http.StatusNotFound)
 		return
 	}
-	agent, ok := s.getAgentFor(w, r, req.Namespace, req.Agent)
-	if !ok {
+	t := postgresql.Trigger{
+		Name: req.Name, InputPath: strings.TrimSpace(req.InputPath), RateLimitPerMin: req.RateLimitPerMin,
+		AuthMode: req.AuthMode, Protocol: req.Protocol, Preset: req.Preset, CreatedBy: actorOf(r.Context()),
+	}
+	if req.WorkflowTemplate != "" {
+		tpl, param, ok := s.workflowTargetFor(w, r, req)
+		if !ok {
+			return
+		}
+		t.TargetKind, t.Namespace, t.WorkflowTemplate, t.TargetParam = postgresql.TriggerTargetWorkflow, tpl.Namespace, tpl.Name, param
+	} else {
+		agent, ok := s.getAgentFor(w, r, req.Namespace, req.Agent)
+		if !ok {
+			return
+		}
+		if agent.Labels[LabelTemplate] == templateMarker {
+			jsonError(w, "this agent is a template: make your own copy first", http.StatusConflict)
+			return
+		}
+		reason, err := s.notPublishedReason(r.Context(), agent)
+		if err != nil {
+			jsonError(w, "checking the agent failed", http.StatusInternalServerError)
+			return
+		}
+		if reason != "" {
+			jsonError(w, "the agent is not published, so a trigger cannot be added. "+reason, http.StatusConflict)
+			return
+		}
+		t.TargetKind, t.Namespace, t.Agent = postgresql.TriggerTargetAgent, agent.Namespace, agent.Name
+	}
+	if t.RateLimitPerMin == 0 {
+		t.RateLimitPerMin = postgresql.DefaultTriggerRatePerMin
+	}
+	id, secret, key, err := postgresql.NewTriggerCredentialsFor(req.AuthMode)
+	if errors.Is(err, postgresql.ErrInvalidTrigger) {
+		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if agent.Labels[LabelTemplate] == templateMarker {
-		jsonError(w, "this agent is a template: make your own copy first", http.StatusConflict)
-		return
-	}
-	reason, err := s.notPublishedReason(r.Context(), agent)
-	if err != nil {
-		jsonError(w, "checking the agent failed", http.StatusInternalServerError)
-		return
-	}
-	if reason != "" {
-		jsonError(w, "the agent is not published, so a trigger cannot be added. "+reason, http.StatusConflict)
-		return
-	}
-	if req.RateLimitPerMin == 0 {
-		req.RateLimitPerMin = postgresql.DefaultTriggerRatePerMin
-	}
-	id, secret, err := postgresql.NewTriggerCredentials()
 	if err != nil {
 		jsonError(w, "creating credentials failed", http.StatusInternalServerError)
 		return
 	}
-	t, err := store.CreateTrigger(pgScope(r.Context()), postgresql.Trigger{
-		ID: id, Namespace: agent.Namespace, Agent: agent.Name, Name: req.Name, SigningKey: postgresql.SigningKeyFor(secret),
-		InputPath: strings.TrimSpace(req.InputPath), RateLimitPerMin: req.RateLimitPerMin, CreatedBy: actorOf(r.Context()),
-	})
+	t.ID, t.SigningKey = id, key
+	created, err := store.CreateTrigger(pgScope(r.Context()), t)
 	if err != nil {
 		triggerFail(w, "creating the trigger", err)
 		return
 	}
-	s.recordAudit(w, r, auditEventFor(postgresql.AuditCreate, kindTrigger, t.Namespace, t.Agent, t.ID,
-		fmt.Sprintf("created webhook trigger %q (%d requests per minute)", t.Name, t.RateLimitPerMin)))
+	target := created.Agent
+	if created.TargetKind == postgresql.TriggerTargetWorkflow {
+		target = created.WorkflowTemplate
+	}
+	s.recordAudit(w, r, auditEventFor(postgresql.AuditCreate, kindTrigger, created.Namespace, target, created.ID,
+		fmt.Sprintf("created webhook trigger %q (%d requests per minute)", created.Name, created.RateLimitPerMin)))
+	v := s.viewOf(created)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(triggerCreated{Trigger: t, Secret: secret, HookPath: "/hooks/" + t.ID})
+	_ = json.NewEncoder(w).Encode(triggerCreated{Trigger: created, Secret: secret, HookPath: v.HookPath, HookURL: v.HookURL})
+}
+
+// workflowTargetFor checks that a workflow trigger names a template the caller may
+// use, and which of its parameters receives the alert.
+func (s *UIServer) workflowTargetFor(w http.ResponseWriter, r *http.Request, req triggerRequest) (agentorcav1alpha1.AgentWorkflow, string, bool) {
+	var tpl agentorcav1alpha1.AgentWorkflow
+	if err := s.crdClient.Get(r.Context(), client.ObjectKey{Namespace: req.Namespace, Name: req.WorkflowTemplate}, &tpl); err != nil ||
+		!canWrite(r.Context(), &tpl, kindAgentWorkflow) {
+		jsonError(w, "not found", http.StatusNotFound)
+		return tpl, "", false
+	}
+	if tpl.Spec.Mode != agentorcav1alpha1.WorkflowModeTemplate {
+		jsonError(w, "this workflow is not a template, so alerts cannot start it", http.StatusConflict)
+		return tpl, "", false
+	}
+	param := strings.TrimSpace(req.TargetParam)
+	switch {
+	case param == "" && len(tpl.Spec.Parameters) == 1:
+		param = tpl.Spec.Parameters[0].Name
+	case param == "":
+		jsonError(w, "targetParam is required: name the template parameter that receives the alert", http.StatusBadRequest)
+		return tpl, "", false
+	}
+	for _, p := range tpl.Spec.Parameters {
+		if p.Name == param {
+			return tpl, param, true
+		}
+	}
+	jsonError(w, fmt.Sprintf("the template has no parameter %q", param), http.StatusBadRequest)
+	return tpl, "", false
 }
 
 func (s *UIServer) listTriggers(w http.ResponseWriter, r *http.Request) {
@@ -203,16 +289,28 @@ func (s *UIServer) listTriggers(w http.ResponseWriter, r *http.Request) {
 		namespaces = []string{ns}
 	} else if t, ok := TenantFromContext(r.Context()); ok && t != nil {
 		if namespaces = tenantNamespaces(t); len(namespaces) == 0 {
-			jsonResponse(w, []postgresql.Trigger{})
+			jsonResponse(w, []triggerView{})
 			return
 		}
 	}
-	list, err := store.ListTriggers(pgScope(r.Context()), namespaces, r.URL.Query().Get("agent"))
+	q := r.URL.Query()
+	list, err := store.ListTriggers(pgScope(r.Context()), namespaces, q.Get("agent"))
 	if err != nil {
 		triggerFail(w, "listing triggers", err)
 		return
 	}
-	jsonResponse(w, list)
+	out := make([]triggerView, 0, len(list))
+	for _, t := range list {
+		t.Normalize()
+		if tpl := q.Get("workflowTemplate"); tpl != "" && t.WorkflowTemplate != tpl {
+			continue
+		}
+		if kind := q.Get("targetKind"); kind != "" && t.TargetKind != kind {
+			continue
+		}
+		out = append(out, s.viewOf(t))
+	}
+	jsonResponse(w, out)
 }
 
 // ownedTrigger loads a trigger of the caller's tenant in a namespace the caller may use.
@@ -261,8 +359,8 @@ func (s *UIServer) patchTrigger(w http.ResponseWriter, r *http.Request) {
 	if t.Enabled {
 		state = "enabled"
 	}
-	s.recordAudit(w, r, auditEventFor(postgresql.AuditUpdate, kindTrigger, t.Namespace, t.Agent, t.ID, state+" webhook trigger "+fmt.Sprintf("%q", t.Name)))
-	jsonResponse(w, t)
+	s.recordAudit(w, r, auditEventFor(postgresql.AuditUpdate, kindTrigger, t.Namespace, triggerTarget(t), t.ID, state+" webhook trigger "+fmt.Sprintf("%q", t.Name)))
+	jsonResponse(w, s.viewOf(t))
 }
 
 func (s *UIServer) deleteTrigger(w http.ResponseWriter, r *http.Request) {
@@ -279,6 +377,55 @@ func (s *UIServer) deleteTrigger(w http.ResponseWriter, r *http.Request) {
 		triggerFail(w, "deleting the trigger", err)
 		return
 	}
-	s.recordAudit(w, r, auditEventFor(postgresql.AuditDelete, kindTrigger, t.Namespace, t.Agent, t.ID, "deleted webhook trigger "+fmt.Sprintf("%q", t.Name)))
+	s.recordAudit(w, r, auditEventFor(postgresql.AuditDelete, kindTrigger, t.Namespace, triggerTarget(t), t.ID, "deleted webhook trigger "+fmt.Sprintf("%q", t.Name)))
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// triggerTarget names what a trigger starts, for the audit trail.
+func triggerTarget(t postgresql.Trigger) string {
+	if t.TargetKind == postgresql.TriggerTargetWorkflow {
+		return t.WorkflowTemplate
+	}
+	return t.Agent
+}
+
+// handleTestTrigger sends a sample alert, shaped like the trigger's vendor preset,
+// through the same path a real delivery takes after authentication. The setup screen's
+// "Send test event" button calls it so a person can see the whole wiring work.
+func (s *UIServer) handleTestTrigger(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	store, ok := s.triggerPreflight(w, r, tenancy.RoleRunner)
+	if !ok {
+		return
+	}
+	s.hooks.init()
+	t, ok := s.ownedTrigger(w, r, store)
+	if !ok {
+		return
+	}
+	t.Normalize()
+	identity, ok := s.tenantForHook(t.TenantID)
+	if !ok {
+		jsonError(w, "not found", http.StatusNotFound)
+		return
+	}
+	now := s.hooks.now()
+	ev := hookEvent{
+		Payload:     presetSample(t.Preset),
+		Annotations: map[string]string{AnnotationTriggerTest: "true"},
+	}
+	res, status, msg := s.fireTrigger(contextWithTenant(r.Context(), identity), store, t, identity, ev, now)
+	if status != 0 {
+		jsonError(w, msg, status)
+		return
+	}
+	if err := store.RecordTriggerFire(pgScope(r.Context()), t.ID, now); err != nil {
+		slog.Warn("recording a trigger fire", "trigger", t.ID, "err", err)
+	}
+	s.recordAudit(w, r, auditEventFor(postgresql.AuditUpdate, kindTrigger, t.Namespace, triggerTarget(t), t.ID,
+		fmt.Sprintf("sent a test event through webhook trigger %q", t.Name)))
+	writeFireResult(w, t, res)
 }
