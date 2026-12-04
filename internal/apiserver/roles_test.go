@@ -85,6 +85,7 @@ func TestUIRoleMatrix(t *testing.T) {
 		{"retry workflow step", http.MethodPost, "/api/workflows/ns/w/steps/s/retry", "", tenancy.RoleRunner},
 		{"run workflow template", http.MethodPost, "/api/workflows/ns/w/run", `{}`, tenancy.RoleRunner},
 		{"send test event", http.MethodPost, "/api/triggers/trg_00000000000000000000000000000000/test", "", tenancy.RoleRunner},
+		{"replay dataset into workflow", http.MethodPost, "/api/evals/datasets/1/replay", `{}`, tenancy.RoleRunner},
 		{"create agent", http.MethodPost, "/api/agents", `{}`, tenancy.RoleBuilder},
 		{"delete deployment", http.MethodDelete, "/api/deployments/ns/d", "", tenancy.RoleBuilder},
 		{"routing recommendation action", http.MethodPost, "/api/routing/recommendations/ns/r/action", `{}`, tenancy.RoleBuilder},

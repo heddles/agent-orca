@@ -73,11 +73,11 @@ const (
 	MinExperimentArms             = 1
 	MaxExperimentArms             = 4
 	MaxExperimentRepeats          = 5
-	MaxExperimentConcurrency      = 16
+	MaxExperimentConcurrency      = 50
 	DefaultExperimentConcurrency  = 4
 	DefaultExperimentTimeoutSecs  = 600
 	DefaultMaxActiveExperiments   = 2
-	DefaultMaxCasesPerExperiment  = 500
+	DefaultMaxCasesPerExperiment  = 0 // 0 means no cap
 	DefaultMaxExperimentBudgetUSD = 25.0
 	// DefaultRunBudgetUSD is the per-run cap when the request names none.
 	DefaultRunBudgetUSD = 1.0
@@ -448,8 +448,8 @@ func (s *Store) CreateEvalExperiment(ctx context.Context, e EvalExperiment, l Ev
 		if e.MaxCases > 0 && cases > e.MaxCases {
 			cases = e.MaxCases
 		}
-		if cases > l.cases() {
-			return fmt.Errorf("%w: the dataset has %d cases, an experiment takes at most %d", ErrInvalidEval, cases, l.cases())
+		if maxCases := l.cases(); maxCases > 0 && cases > maxCases {
+			return fmt.Errorf("%w: the dataset has %d cases, an experiment takes at most %d", ErrInvalidEval, cases, maxCases)
 		}
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM eval_experiments WHERE tenant_id = $1 AND status IN ('queued','running','grading')`,
 			tenant).Scan(&active); err != nil {

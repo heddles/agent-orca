@@ -157,6 +157,34 @@ export const patchDataset = (id: number, patch: { description?: string; agent?: 
 
 export const deleteDataset = (id: number) => send<void>(`${root}/datasets/${id}`, 'DELETE')
 
+export interface DatasetReplayRequest {
+  namespace?: string
+  workflowTemplate: string
+  targetParam?: string
+  outputStep?: string
+  name?: string
+  /** Concurrent workflow runs in flight as the runner works through every case (1..50). */
+  batchSize?: number
+  budgetUsd?: number
+  runBudgetUsd?: number
+  timeoutSeconds?: number
+}
+
+export interface DatasetReplayResponse {
+  experimentId: number
+  experiment: Experiment
+  datasetId: number
+  datasetName: string
+  workflowTemplate: string
+  namespace: string
+  batchSize: number
+  totalCases: number
+}
+
+/** Queues a durable 1-arm workflow experiment so every case in the dataset runs in rolling batches. */
+export const replayDatasetToWorkflow = (datasetId: number, req: DatasetReplayRequest) =>
+  send<DatasetReplayResponse>(`${root}/datasets/${datasetId}/replay`, 'POST', req)
+
 /** Downloads the dataset's live cases as JSON lines (builder role; the export is audited). */
 export async function exportDataset(id: number): Promise<{ blob: Blob; filename: string }> {
   const res = await apiFetch(`${root}/datasets/${id}/export`, { method: 'GET' })
@@ -423,6 +451,7 @@ export interface ExperimentResult extends EvalResult {
   phase?: string
   costIncomplete?: boolean
   runName?: string
+  runNamespace?: string
 }
 
 export interface SummaryResponse {

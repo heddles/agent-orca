@@ -14,7 +14,7 @@ import {
 import { ICON } from '../lib/icons'
 import { EmptyState, Page, PageHeader, Section } from '../lib/layout'
 import { DSButton, DSChip } from '../lib/primitives'
-import { datasetPath, experimentsPath, reviewPath } from '../lib/routes'
+import { datasetPath, experimentsPath, liveRunPath, reviewPath, workflowPath } from '../lib/routes'
 import { field } from './BuilderParts'
 import { actionsRow, table, td, th } from './EvalDatasets'
 
@@ -330,7 +330,7 @@ function ResultsTable({ exp }: { exp: Experiment }) {
             <tr><th style={th}>Case</th><th style={th}>Version</th><th style={th}>Repeat</th><th style={th}>Outcome</th><th style={th}>Cost</th><th style={th}>Time</th><th style={th}>Answer and checks</th></tr>
           </thead>
           <tbody>
-            {rows.map((r) => <ResultRow key={r.id} r={r} />)}
+            {rows.map((r) => <ResultRow key={r.id} r={r} exp={exp} />)}
           </tbody>
         </table>
       )}
@@ -339,13 +339,27 @@ function ResultsTable({ exp }: { exp: Experiment }) {
   )
 }
 
-function ResultRow({ r }: { r: ExperimentResult }) {
+function ResultRow({ r, exp }: { r: ExperimentResult; exp: Experiment }) {
   const pending = r.grades.some((g) => g.status === 'pending_review')
   const failedRun = r.phase && r.phase !== 'Succeeded'
+  const matchedArm = exp.arms.find((a, i) => armLabel(a, i) === r.arm)
+  const runNs = r.runNamespace || exp.namespace
+  const runLink = r.runName && runNs
+    ? matchedArm?.kind === 'workflow'
+      ? workflowPath(runNs, r.runName)
+      : liveRunPath(runNs, r.runName)
+    : null
   return (
     <tr>
       <td style={td}>{r.caseId ?? '-'}</td>
-      <td style={td}>{r.arm || '-'}</td>
+      <td style={td}>
+        <div>{r.arm || '-'}</div>
+        {runLink && (
+          <Link to={runLink} style={{ fontSize: 11, color: ds.accent, textDecoration: 'none' }}>
+            {r.runName}
+          </Link>
+        )}
+      </td>
       <td style={td}>{(r.repeat ?? 0) + 1}</td>
       <td style={td}>
         {failedRun ? <DSChip size="sm" variant="error">{r.phase}</DSChip>

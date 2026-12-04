@@ -8,6 +8,7 @@ import { answerClarification, getRun, getWorkflow, retryWorkflowStep, subscribeT
 import { StatusBadge } from './StatusBadge'
 import { TraceAccordion } from './TraceAccordion'
 import { DecisionCard } from './DecisionCard'
+import { DatasetReplayForm, DatasetRunsSection } from './DatasetReplay'
 import { EventSources } from './EventSources'
 import { WorkflowRunForm } from './WorkflowRunForm'
 import { DESIGN } from '../lib/designSystem'
@@ -436,7 +437,7 @@ export function WorkflowView({ name, namespace }: Props) {
 }
 
 function TemplatePanel({ namespace, name, parameters }: { namespace: string; name: string; parameters: WorkflowParameter[] }) {
-  const [tab, setTab] = useState<'run' | 'triggers'>('run')
+  const [tab, setTab] = useState<'run' | 'triggers' | 'replay'>('run')
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div role="tablist" aria-label="Template actions" style={{ display: 'flex', gap: 6 }}>
@@ -458,10 +459,26 @@ function TemplatePanel({ namespace, name, parameters }: { namespace: string; nam
         >
           Event sources
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'replay'}
+          style={{ ...s.passChip, ...(tab === 'replay' ? s.passChipActive : {}) }}
+          onClick={() => setTab('replay')}
+        >
+          Replay dataset
+        </button>
       </div>
       {tab === 'run'
         ? <WorkflowRunForm namespace={namespace} name={name} parameters={parameters} />
-        : <EventSources workflowTemplate={{ namespace, name }} />}
+        : tab === 'triggers'
+          ? <EventSources workflowTemplate={{ namespace, name }} />
+          : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+              <DatasetReplayForm workflowTemplate={{ namespace, name, parameters }} />
+              <DatasetRunsSection workflowTemplate={name} namespace={namespace} title="Recent dataset runs" />
+            </div>
+          )}
     </div>
   )
 }

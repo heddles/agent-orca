@@ -10,12 +10,14 @@ import { DSButton } from '../lib/primitives'
 import { ROUTES } from '../lib/routes'
 import { EvalCases } from './EvalCases'
 import { EvalGraders } from './EvalGraders'
+import { DatasetReplayDialog, DatasetRunsSection } from './DatasetReplay'
 
 export function EvalDatasetDetail({ id }: { id: number }) {
   const roles = useRoles()
   const [dataset, setDataset] = useState<EvalDataset | null>(null)
   const [error, setError] = useState<{ status?: number; message: string } | null>(null)
   const [exportError, setExportError] = useState('')
+  const [replaying, setReplaying] = useState(false)
 
   const load = useCallback(() => {
     let live = true
@@ -46,6 +48,7 @@ export function EvalDatasetDetail({ id }: { id: number }) {
     return <Page>{back}<div role="status" style={{ padding: '0 24px', color: ds.textMuted, fontSize: 13 }}>Loading the dataset…</div></Page>
   }
   const writable = canWriteEvals(roles)
+  const runnable = canGradeEvals(roles)
   const download = async () => {
     setExportError('')
     try {
@@ -62,16 +65,25 @@ export function EvalDatasetDetail({ id }: { id: number }) {
     <Page>
       {back}
       <PageHeader
-        actions={writable ? <DSButton size="sm" onClick={() => void download()}>Export JSONL</DSButton> : undefined}
+        actions={
+          <div style={{ display: 'flex', gap: 8 }}>
+            {runnable && dataset.caseCount > 0 && (
+              <DSButton size="sm" variant="primary" onClick={() => setReplaying(true)}>Replay into workflow</DSButton>
+            )}
+            {writable && <DSButton size="sm" onClick={() => void download()}>Export JSONL</DSButton>}
+          </div>
+        }
         title={dataset.name}
         description={[dataset.description, `Workspace ${dataset.namespace}`, dataset.agent ? `for agent ${dataset.agent}` : '', `version ${dataset.version}`].filter(Boolean).join(' · ')}
       />
       <div style={{ padding: '0 24px 24px', display: 'flex', flexDirection: 'column', gap: 24 }}>
         {exportError && <p role="alert" style={{ margin: 0, fontSize: 12, color: ds.error }}>Could not export the dataset: {exportError}</p>}
         {!writable && <p role="status" style={{ margin: 0, fontSize: 12, color: ds.textSecondary }}>You can read this dataset. Changing it needs the builder role.</p>}
+        <DatasetRunsSection datasetId={dataset.id} namespace={dataset.namespace} />
         <EvalCases datasetId={dataset.id} caseCount={dataset.caseCount} writable={writable} onChanged={load} />
-        <EvalGraders datasetId={dataset.id} writable={writable} canGrade={canGradeEvals(roles)} />
+        <EvalGraders datasetId={dataset.id} writable={writable} canGrade={runnable} />
       </div>
+      {replaying && <DatasetReplayDialog dataset={dataset} onClose={() => setReplaying(false)} />}
     </Page>
   )
 }

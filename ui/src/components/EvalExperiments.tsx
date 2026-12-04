@@ -255,7 +255,7 @@ function NewExperimentDialog({ defaultNamespace, onClose, onCreated }: { default
     !(budgetNum > 0) ? 'The budget must be more than zero.'
       : runBudget && !(Number(runBudget) > 0) ? 'The cap for one run must be more than zero.'
       : !(Number.isInteger(Number(repeats)) && Number(repeats) >= 1 && Number(repeats) <= 5) ? 'Repeats is a whole number from 1 to 5.'
-      : !(Number.isInteger(Number(concurrency)) && Number(concurrency) >= 1 && Number(concurrency) <= 16) ? 'Concurrency is a whole number from 1 to 16.'
+      : !(Number.isInteger(Number(concurrency)) && Number(concurrency) >= 1 && Number(concurrency) <= 50) ? 'Concurrency is a whole number from 1 to 50.'
       : ''
   const stepProblem = [
     datasetId ? '' : 'Choose a dataset.',
@@ -347,8 +347,8 @@ function NewExperimentDialog({ defaultNamespace, onClose, onCreated }: { default
             <Field label="Repeats" help="Runs of each case on each version, 1 to 5. More repeats show how steady an answer is.">
               {(p) => <input {...p} type="number" min="1" max="5" style={field.control} value={repeats} onChange={(e) => setRepeats(e.target.value)} />}
             </Field>
-            <Field label="Concurrency" help="Runs at the same time, 1 to 16.">
-              {(p) => <input {...p} type="number" min="1" max="16" style={field.control} value={concurrency} onChange={(e) => setConcurrency(e.target.value)} />}
+            <Field label="Concurrency" help="Runs at the same time, 1 to 50.">
+              {(p) => <input {...p} type="number" min="1" max="50" style={field.control} value={concurrency} onChange={(e) => setConcurrency(e.target.value)} />}
             </Field>
           </>
         )}

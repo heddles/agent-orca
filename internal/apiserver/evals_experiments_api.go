@@ -255,7 +255,7 @@ func (s *UIServer) queueExperiment(w http.ResponseWriter, r *http.Request, store
 		evalFail(w, "listing graders", err)
 		return e, nil, false
 	}
-	if len(graders) == 0 {
+	if len(graders) == 0 && len(e.Arms) > 1 {
 		jsonError(w, "the dataset has no graders: add one so the results can be compared", http.StatusConflict)
 		return e, nil, false
 	}

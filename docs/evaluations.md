@@ -349,7 +349,7 @@ Helm values under `operator.evals` (environment variables on the operator):
 | `allowUnredactedCases` | `EVALS_ALLOW_UNREDACTED_CASES` | true |
 | `enabled` | `EVALS_ENABLED` | true |
 | `maxBudgetPerExperimentUSD` | `EVALS_MAX_BUDGET_PER_EXPERIMENT_USD` | 25 |
-| `maxCasesPerExperiment` | `EVALS_MAX_CASES_PER_EXPERIMENT` | 500 |
+| `maxCasesPerExperiment` | `EVALS_MAX_CASES_PER_EXPERIMENT` | 0 (no cap) |
 | `maxActiveExperimentsPerTenant` | `EVALS_MAX_ACTIVE_EXPERIMENTS_PER_TENANT` | 2 |
 | `runnerIntervalSeconds` | `EVALS_RUNNER_INTERVAL_SECONDS` | 5 |
 | `requireIndependentReview` | `EVALS_REQUIRE_INDEPENDENT_REVIEW` | false |
