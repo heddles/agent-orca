@@ -319,6 +319,25 @@ describe('EvalExperimentDetail', () => {
     expect(within(table).getByText(/outcome/).closest('li')).toHaveTextContent('outcome: abstained (0.00)')
   })
 
+  it('downloads the results as JSON lines for a builder, and not for a viewer', async () => {
+    detailRoutes()
+    routes['GET /api/evals/experiments/9/export'] = { status: 200, body: { experimentId: 9 } }
+    const create = vi.fn(() => 'blob:x')
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: create, revokeObjectURL: vi.fn() }))
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const { unmount } = setup()
+    await userEvent.click(await screen.findByRole('button', { name: 'Download results (JSONL)' }))
+    await waitFor(() => expect(click).toHaveBeenCalled())
+    expect(calls.some((c) => c.method === 'GET' && c.url === '/api/evals/experiments/9/export')).toBe(true)
+    expect(create).toHaveBeenCalled()
+    click.mockRestore()
+    unmount()
+    mockGetMe.mockResolvedValue(VIEWER)
+    setup()
+    await screen.findByRole('heading', { name: 'v2 check' })
+    expect(screen.queryByRole('button', { name: 'Download results (JSONL)' })).not.toBeInTheDocument()
+  })
+
   it('cancels a running experiment after confirmation', async () => {
     const user = userEvent.setup()
     detailRoutes()

@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import {
-  cancelExperiment, describeEvalError, getExperiment, getExperimentSummary, graderTallies, listExperimentResults,
+  cancelExperiment, describeEvalError, exportExperimentResults, getExperiment, getExperimentSummary, graderTallies, listExperimentResults,
   type ArmSummary, type Comparison, type Experiment, type ExperimentResult, type SummaryResponse,
 } from '../api/evals'
 import { canGradeEvals, canWriteEvals, useRoles } from '../lib/access'
@@ -27,6 +27,7 @@ export function EvalExperimentDetail({ id }: { id: number }) {
   const [summary, setSummary] = useState<SummaryResponse | null>(null)
   const [summaryNote, setSummaryNote] = useState('')
   const [cancelling, setCancelling] = useState(false)
+  const [exportError, setExportError] = useState('')
 
   const load = useCallback(() => {
     let live = true
@@ -70,6 +71,19 @@ export function EvalExperimentDetail({ id }: { id: number }) {
   if (!exp) return <Page>{back}<div role="status" style={{ padding: '0 24px', color: ds.textMuted, fontSize: 13 }}>Loading the experiment…</div></Page>
 
   const canCancel = canWriteEvals(roles) && active && !exp.cancelRequested
+  const canExport = canWriteEvals(roles) && (exp.resultsDone ?? 0) > 0
+  const download = async () => {
+    setExportError('')
+    try {
+      const { blob, filename } = await exportExperimentResults(exp.id)
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = filename
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch (e) { setExportError(describeEvalError(e)) }
+  }
   const reviewing = exp.status === 'awaiting_review' || (summary?.summary.reviewPending ?? 0) > 0
   const sum = summary?.summary
   const comp = sum?.comparison
@@ -84,12 +98,18 @@ export function EvalExperimentDetail({ id }: { id: number }) {
           <div style={{ display: 'flex', gap: 8 }}>
             <Link to={datasetPath(exp.datasetId)} style={linkButton}>Dataset</Link>
             {reviewing && <Link to={reviewPath(exp.id)} style={linkButton}>{canGradeEvals(roles) ? 'Review answers' : 'View review'}</Link>}
+            {canExport && (
+              <DSButton onClick={() => void download()} title="Every result with its case, outcome and grades, one JSON object per line">
+                Download results (JSONL)
+              </DSButton>
+            )}
             {canCancel && <DSButton variant="danger" onClick={() => setCancelling(true)}>Cancel experiment</DSButton>}
           </div>
         }
       />
       <div style={{ padding: '0 24px 24px', display: 'flex', flexDirection: 'column', gap: 24 }}>
         {error && <div role="alert" style={{ color: ds.error, fontSize: 13 }}>Could not refresh: {error.message}</div>}
+        {exportError && <div role="alert" style={{ color: ds.error, fontSize: 13 }}>Could not download the results: {exportError}</div>}
         <Progress exp={exp} summary={summary} />
         {exp.warnings && exp.warnings.length > 0 && (
           <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: ds.warning }}>{exp.warnings.map((w) => <li key={w}>{w}</li>)}</ul>

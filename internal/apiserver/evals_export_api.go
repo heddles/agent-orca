@@ -61,7 +61,7 @@ func (s *UIServer) exportEvalDataset(w http.ResponseWriter, r *http.Request, dat
 	}
 	s.evalAudit(w, r, postgresql.AuditExport, d.Namespace, d.Name, d.Version,
 		fmt.Sprintf("exported %d %s as JSON lines; version %d", d.CaseCount, plural(d.CaseCount, "case", "cases"), d.Version))
-	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Content-Type", contentTypeJSONLines)
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-v%d.jsonl"`, d.Name, d.Version))
 	w.Header().Set("Cache-Control", "no-store")
 	enc := json.NewEncoder(w)

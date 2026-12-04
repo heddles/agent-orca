@@ -201,6 +201,14 @@ export async function exportDataset(id: number): Promise<{ blob: Blob; filename:
   return { blob: await res.blob(), filename: m?.[1] ?? `dataset-${id}.jsonl` }
 }
 
+/** Downloads an experiment's results as JSON lines, one result per line with its case (builder role; audited). */
+export async function exportExperimentResults(id: number): Promise<{ blob: Blob; filename: string }> {
+  const res = await apiFetch(`${root}/experiments/${id}/export`, { method: 'GET' })
+  if (!res.ok) throw await failure(res)
+  const m = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')
+  return { blob: await res.blob(), filename: m?.[1] ?? `experiment-${id}.jsonl` }
+}
+
 export interface CaptureRequest {
   datasetId: number
   /** The expected answer the person wrote. Leave out for a case with no reference. */
