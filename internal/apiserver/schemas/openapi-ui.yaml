@@ -722,7 +722,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [exact, contains, not_contains, regex, json_schema, json_field_equals, tool_called, tool_not_called, max_cost, max_latency, llm, human]
+          enum: [exact, contains, not_contains, regex, json_schema, json_field_equals, tool_called, tool_not_called, max_cost, max_latency, expression, llm, human]
         config:
           type: object
           description: >
@@ -730,7 +730,12 @@ components:
             contains and not_contains {value, caseInsensitive?}; regex {pattern, mustMatch?}
             (RE2, at most 1 KiB); json_schema {schema} (at most 64 KiB, no remote $ref);
             json_field_equals {path, value}; tool_called and tool_not_called {tool};
-            max_cost {usd}; max_latency {ms}. llm {providerRef, rubric (at most 4000
+            max_cost {usd}; max_latency {ms}. expression {expression}: a CEL expression of at
+            most 4 KiB over output, json (the output parsed, or null), reference, ref (the
+            reference parsed as JSON, else the string), steps (a workflow's steps by name:
+            output, route, phase), toolCalls, costUsd and latencyMs. It returns true or
+            false, or "pass", "fail" or "abstain"; it is compiled and type-checked on save.
+            llm {providerRef, rubric (at most 4000
             characters), mode?: rubric (default), reference or pairwise, passAt? (default 0.7),
             maxTokens? (16 to 2048, default 512), judgeRepeats? (1 to 3, median)}: a
             ModelProvider of the workspace or the platform catalog judges, in an experiment
@@ -764,6 +769,16 @@ components:
         toolCalls: { type: array, items: { type: string }, maxItems: 1000, description: Names of the tools the run called. }
         costUsd: { type: number, minimum: 0 }
         latencyMs: { type: integer, format: int64, minimum: 0 }
+        steps:
+          type: object
+          maxProperties: 64
+          description: A workflow run's steps by name, for expression graders. Graded, not stored.
+          additionalProperties:
+            type: object
+            properties:
+              output: { type: string }
+              route: { type: string, description: The route a decision step took. }
+              phase: { type: string }
     EvalGrade:
       type: object
       required: [graderId, grader, score, pass, detail]
@@ -774,6 +789,7 @@ components:
         score: { type: number, minimum: 0, maximum: 1 }
         pass: { type: boolean }
         notGraded: { type: boolean, description: The grader needed a reference the case lacks. It is not a pass. }
+        abstained: { type: boolean, description: 'The grader declined to call the case (an expression returned "abstain"). Neither a pass nor a fail.' }
         detail: { type: string, description: 'Why, in at most 1 KiB (4 KiB for a judge or a reviewer); never the output. Plain text: show it escaped, never as Markdown.' }
         status:
           type: string
@@ -798,6 +814,7 @@ components:
         costUSD: { type: number }
         latencyMs: { type: integer, format: int64 }
         casePass: { type: boolean }
+        abstained: { type: boolean, description: 'No required grader failed and one abstained: the case is neither a pass nor a fail, and is counted apart from the pass rate. casePass is false.' }
         createdBy: { type: string }
         createdAt: { type: string, format: date-time }
         grades: { type: array, items: { $ref: '#/components/schemas/EvalGrade' } }
@@ -2039,7 +2056,7 @@ paths:
                   status: { type: string }
                   live: { type: boolean }
                   partial: { type: boolean }
-                  summary: { type: object, description: 'stoppedBy, partial, results, skipped, spentUsd, comparison (arms, comparisons, excludedError, excludedPending), graders' }
+                  summary: { type: object, description: 'stoppedBy, partial, results, skipped, spentUsd, comparison (arms with abstained and abstainRate, comparisons, excludedError, excludedPending), graders' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: The experiment is queued, or failed before it had a summary }
         '503': { description: Experiments need the PostgreSQL store and operator.evals.enabled }

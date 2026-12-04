@@ -211,7 +211,13 @@ type gradeRequest struct {
 	ToolCalls []string `json:"toolCalls"`
 	CostUSD   float64  `json:"costUsd"`
 	LatencyMs int64    `json:"latencyMs"`
+	// Steps are a workflow run's steps by name, for expression graders that
+	// read them. They are graded, not stored.
+	Steps map[string]graders.StepTrace `json:"steps,omitempty"`
 }
+
+// maxGradeRequestSteps bounds the workflow steps a grade request may carry.
+const maxGradeRequestSteps = 64
 
 func (s *UIServer) gradeEvalResult(w http.ResponseWriter, r *http.Request, datasetID int64) {
 	store, d, ok := s.graderPreflight(w, r, tenancy.RoleRunner, datasetID)
@@ -224,6 +230,10 @@ func (s *UIServer) gradeEvalResult(w http.ResponseWriter, r *http.Request, datas
 	}
 	if len(req.Output) > postgresql.MaxEvalResultOutput {
 		jsonError(w, fmt.Sprintf("output is over %d bytes", postgresql.MaxEvalResultOutput), http.StatusRequestEntityTooLarge)
+		return
+	}
+	if len(req.Steps) > maxGradeRequestSteps {
+		jsonError(w, fmt.Sprintf("at most %d steps", maxGradeRequestSteps), http.StatusBadRequest)
 		return
 	}
 	scope := pgScope(r.Context())
@@ -253,18 +263,20 @@ func (s *UIServer) gradeEvalResult(w http.ResponseWriter, r *http.Request, datas
 		return
 	}
 	in := graders.Input{Output: req.Output, Reference: reference,
-		Trace: graders.Trace{ToolCalls: req.ToolCalls, CostUSD: req.CostUSD, LatencyMs: req.LatencyMs}}
+		Trace: graders.Trace{ToolCalls: req.ToolCalls, CostUSD: req.CostUSD, LatencyMs: req.LatencyMs, Steps: req.Steps}}
 	grades := make([]postgresql.EvalGrade, len(list))
 	graded := make([]graders.Graded, len(list))
 	for i, g := range list {
 		res := graders.Grade(g.Spec(), in)
 		grades[i] = postgresql.EvalGrade{GraderID: g.ID, Grader: g.Name, Kind: g.Kind,
-			Score: res.Score, Pass: res.Pass, NotGraded: res.NotGraded, Detail: res.Detail}
+			Score: res.Score, Pass: res.Pass, NotGraded: res.NotGraded, Abstained: res.Abstained, Detail: res.Detail}
 		graded[i] = graders.Graded{Result: res, Weight: g.Weight, Required: g.Required}
 	}
+	outcome := graders.CaseOutcome(graded)
 	saved, err := store.SaveEvalResult(scope, datasetID, postgresql.EvalResult{
 		CaseID: req.CaseID, Arm: req.Arm, Output: req.Output, ToolCalls: req.ToolCalls,
-		CostUSD: req.CostUSD, LatencyMs: req.LatencyMs, CasePass: graders.CasePass(graded), CreatedBy: actorOf(r.Context()),
+		CostUSD: req.CostUSD, LatencyMs: req.LatencyMs, CasePass: outcome == graders.OutcomePass,
+		Abstained: outcome == graders.OutcomeAbstain, CreatedBy: actorOf(r.Context()),
 	}, grades)
 	if err != nil {
 		evalFail(w, "saving the result", err)

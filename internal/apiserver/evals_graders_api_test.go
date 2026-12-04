@@ -474,3 +474,26 @@ func TestEvalGraders_503WithoutAStore(t *testing.T) {
 		}
 	}
 }
+
+// An expression grader reads the workflow steps sent with the output, and an
+// abstention is neither a pass nor a fail.
+func TestEvalGrade_ExpressionStepsAndAbstention(t *testing.T) {
+	f := newEvalFixture(t)
+	d := f.dataset("expression")
+	f.put(f.builder(), d.ID, "outcome", `{"kind":"expression","required":true,"config":{"expression":`+
+		`"steps.tier1.route == 'close' ? 'pass' : (json.verdict == 'needs_human' ? 'abstain' : 'fail')"}}`)
+	url := fmt.Sprintf("/api/evals/datasets/%d/grade", d.ID)
+	rec := f.do(f.builder(), http.MethodPost, url, `{"output":"close","steps":{"tier1":{"output":"close","route":"close"}}}`)
+	if res := evalDecode[postgresql.EvalResult](t, rec); rec.Code != http.StatusCreated || !res.CasePass || res.Abstained {
+		t.Errorf("closed by tier1 = %d %+v, want a pass", rec.Code, res)
+	}
+	rec = f.do(f.builder(), http.MethodPost, url, `{"output":"{\"verdict\":\"needs_human\"}","steps":{"tier1":{"route":"escalate"}}}`)
+	res := evalDecode[postgresql.EvalResult](t, rec)
+	if res.CasePass || !res.Abstained || len(res.Grades) != 1 || !res.Grades[0].Abstained {
+		t.Errorf("handoff = %+v, want an abstention", res)
+	}
+	if rec := f.do(f.builder(), http.MethodPut, fmt.Sprintf("/api/evals/datasets/%d/graders/broken", d.ID),
+		`{"kind":"expression","config":{"expression":"verdict =="}}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("an expression that does not compile = %d %s, want 400", rec.Code, rec.Body)
+	}
+}

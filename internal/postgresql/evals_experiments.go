@@ -899,12 +899,12 @@ func (s *Store) RecordEvalRunResult(ctx context.Context, experimentID int64, r E
 		}
 		err := tx.QueryRowContext(ctx, `
 		INSERT INTO eval_results (tenant_id, dataset_id, case_id, experiment_id, arm, repeat, run_namespace, run_name, phase,
-		       output, tool_calls, cost_usd, cost_complete, latency_ms, case_pass, error, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16, $17)
+		       output, tool_calls, cost_usd, cost_complete, latency_ms, case_pass, abstained, error, created_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $18, $16, $17)
 		ON CONFLICT (experiment_id, case_id, arm, repeat) WHERE experiment_id IS NOT NULL DO NOTHING
 		RETURNING id, created_at`,
 			tenant, datasetID, *r.CaseID, experimentID, r.Arm, r.Repeat, r.RunNamespace, r.RunName, r.Phase,
-			r.Output, string(calls), r.CostUSD, !r.CostIncomplete, r.LatencyMs, r.CasePass, r.Error, r.CreatedBy,
+			r.Output, string(calls), r.CostUSD, !r.CostIncomplete, r.LatencyMs, r.CasePass, r.Error, r.CreatedBy, r.Abstained,
 		).Scan(&r.ID, &r.CreatedAt)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil // already recorded
@@ -996,7 +996,7 @@ func evalSummaryRows(ctx context.Context, tx dbtx, scope string, id int64) ([]co
 	out := []compare.Row{}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT r.id, r.case_id, r.arm, r.repeat, r.phase, r.cost_usd::float8, r.cost_complete, r.latency_ms,
-		       g.grader_id, g.score, g.pass, g.not_graded, gr.weight, gr.required, g.status
+		       g.grader_id, g.score, g.pass, g.not_graded, g.abstained, gr.weight, gr.required, g.status
 		FROM eval_results r
 		LEFT JOIN eval_grades g ON g.result_id = r.id AND g.tenant_id = r.tenant_id
 		LEFT JOIN eval_graders gr ON gr.id = g.grader_id AND gr.tenant_id = g.tenant_id
@@ -1016,10 +1016,11 @@ func evalSummaryRows(ctx context.Context, tx dbtx, scope string, id int64) ([]co
 			graderID                 sql.NullInt64
 			score, weight            sql.NullFloat64
 			pass, notGraded, require sql.NullBool
+			abstained                sql.NullBool
 			status                   sql.NullString
 		)
 		if err := rows.Scan(&rid, &caseID, &row.Arm, &row.Repeat, &row.Phase, &row.CostUSD, &row.CostComplete, &latency,
-			&graderID, &score, &pass, &notGraded, &weight, &require, &status); err != nil {
+			&graderID, &score, &pass, &notGraded, &abstained, &weight, &require, &status); err != nil {
 			return nil, err
 		}
 		if rid != lastID {
@@ -1035,7 +1036,7 @@ func evalSummaryRows(ctx context.Context, tx dbtx, scope string, id int64) ([]co
 			continue
 		}
 		g := compare.Grade{GraderID: graderID.Int64, Score: score.Float64, Pass: pass.Bool, Status: status.String,
-			Weight: weight.Float64, Required: require.Bool}
+			Weight: weight.Float64, Required: require.Bool, Abstained: abstained.Bool}
 		if notGraded.Bool {
 			g.Score, g.Pass = 0, false
 		}

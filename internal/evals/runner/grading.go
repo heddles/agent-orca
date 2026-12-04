@@ -117,10 +117,10 @@ func gradeOf(g postgresql.EvalGrader, o judge.Outcome) postgresql.EvalGrade {
 // graded now, and works out the case verdict. A human grader gets a pending
 // grade; a pairwise llm grader gets none until gradePairs. The tool graders read
 // the run's trace: when it is not known their grade is an error, never a pass.
-func (r *Runner) gradeRun(ctx context.Context, st *state, c postgresql.EvalCase, res postgresql.EvalResult, tr runTrace) ([]postgresql.EvalGrade, bool) {
+func (r *Runner) gradeRun(ctx context.Context, st *state, c postgresql.EvalCase, res postgresql.EvalResult, tr runTrace) ([]postgresql.EvalGrade, graders.Outcome) {
 	in := graders.Input{
 		Output: res.Output, Reference: c.Reference,
-		Trace: graders.Trace{ToolCalls: tr.ToolCalls, CostUSD: res.CostUSD, LatencyMs: res.LatencyMs},
+		Trace: graders.Trace{ToolCalls: tr.ToolCalls, CostUSD: res.CostUSD, LatencyMs: res.LatencyMs, Steps: tr.Steps},
 	}
 	grades := make([]postgresql.EvalGrade, 0, len(st.graders))
 	graded := make([]graders.Graded, 0, len(st.graders))
@@ -142,14 +142,24 @@ func (r *Runner) gradeRun(ctx context.Context, st *state, c postgresql.EvalCase,
 			fallthrough
 		default:
 			out := graders.Grade(g.Spec(), in)
-			eg = postgresql.EvalGrade{GraderID: g.ID, Score: out.Score, Pass: out.Pass, NotGraded: out.NotGraded, Detail: out.Detail}
+			eg = postgresql.EvalGrade{GraderID: g.ID, Score: out.Score, Pass: out.Pass, NotGraded: out.NotGraded,
+				Abstained: out.Abstained, Detail: out.Detail}
 		}
 		eg.Status = statusOf(eg)
 		grades = append(grades, eg)
 		graded = append(graded, graders.GradedFor(eg.Status,
-			graders.Result{Pass: eg.Pass, Score: eg.Score, NotGraded: eg.NotGraded, Detail: eg.Detail}, g.Weight, g.Required))
+			graders.Result{Pass: eg.Pass, Score: eg.Score, NotGraded: eg.NotGraded, Abstained: eg.Abstained, Detail: eg.Detail},
+			g.Weight, g.Required))
 	}
-	return grades, len(graded) > 0 && graders.CasePass(graded)
+	if len(graded) == 0 {
+		return grades, graders.OutcomeFail
+	}
+	return grades, graders.CaseOutcome(graded)
+}
+
+// setOutcome records a case outcome on a result.
+func setOutcome(res *postgresql.EvalResult, o graders.Outcome) {
+	res.CasePass, res.Abstained = o == graders.OutcomePass, o == graders.OutcomeAbstain
 }
 
 // gradeDecisionRoute grades a case that a decision step ended: its output is a

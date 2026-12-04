@@ -29,6 +29,7 @@ import (
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/dispatch/decision"
 	"github.com/heddles/agent-orca/internal/dispatch/providerdecider"
+	"github.com/heddles/agent-orca/internal/evals/graders"
 	"github.com/heddles/agent-orca/internal/postgresql"
 	"github.com/heddles/agent-orca/internal/tenancy"
 )
@@ -126,6 +127,20 @@ func workflowGradedStep(wf *agentorcav1alpha1.AgentWorkflow, outputStep string) 
 	return output, decided
 }
 
+// workflowSteps is what a grader sees of a workflow's steps. A decision step's
+// output is the route it took.
+func workflowSteps(wf *agentorcav1alpha1.AgentWorkflow) map[string]graders.StepTrace {
+	steps := make(map[string]graders.StepTrace, len(wf.Status.Steps))
+	for _, st := range wf.Status.Steps {
+		t := graders.StepTrace{Output: st.Output, Phase: string(st.Phase)}
+		if st.Decision != nil {
+			t.Route = st.Output
+		}
+		steps[st.Name] = t
+	}
+	return steps
+}
+
 // workflowStepFailure names the first step that failed without failing its
 // workflow (a skipped step with a failure reason), or returns "".
 func workflowStepFailure(wf *agentorcav1alpha1.AgentWorkflow) string {
@@ -200,7 +215,9 @@ func (r *Runner) recordWorkflow(ctx context.Context, st *state, arm postgresql.E
 		grades, res.CasePass = gradeDecisionRoute(st.graders, c, out, arm.DecisionOutcomes)
 	case phase == phaseSucceeded:
 		st.unrecorded = res.CostUSD
-		grades, res.CasePass = r.gradeRun(ctx, st, c, res, runTrace{})
+		var o graders.Outcome
+		grades, o = r.gradeRun(ctx, st, c, res, runTrace{Steps: workflowSteps(wf)})
+		setOutcome(&res, o)
 		st.unrecorded = 0
 	}
 	recorded, err := r.store.RecordEvalRunResult(ctx, st.e.ID, res, grades)
@@ -263,7 +280,9 @@ func (r *Runner) runDecisionSlot(ctx context.Context, st *state, arm postgresql.
 		grades, res.CasePass = gradeDecisionRoute(st.graders, c, output, arm.DecisionOutcomes)
 	} else {
 		st.unrecorded = res.CostUSD
-		grades, res.CasePass = r.gradeRun(ctx, st, c, res, runTrace{})
+		var o graders.Outcome
+		grades, o = r.gradeRun(ctx, st, c, res, runTrace{})
+		setOutcome(&res, o)
 		st.unrecorded = 0
 	}
 	recorded, err := r.store.RecordEvalRunResult(ctx, st.e.ID, res, grades)

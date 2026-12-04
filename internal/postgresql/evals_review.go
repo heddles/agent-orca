@@ -462,7 +462,7 @@ func (s *Store) SubmitEvalReview(ctx context.Context, id int64, label EvalReview
 // recomputeCasePass works out a result's case verdict again from its grades.
 func recomputeCasePass(ctx context.Context, tx dbtx, tenant string, resultID int64) error {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT e.status, e.score, e.pass, e.not_graded, gr.weight, gr.required
+		SELECT e.status, e.score, e.pass, e.not_graded, e.abstained, gr.weight, gr.required
 		  FROM eval_grades e JOIN eval_graders gr ON gr.id = e.grader_id AND gr.tenant_id = e.tenant_id
 		 WHERE e.result_id = $1 AND e.tenant_id = $2`, resultID, tenant)
 	if err != nil {
@@ -474,7 +474,7 @@ func recomputeCasePass(ctx context.Context, tx dbtx, tenant string, resultID int
 		var res graders.Result
 		var weight float64
 		var required bool
-		if err := rows.Scan(&status, &res.Score, &res.Pass, &res.NotGraded, &weight, &required); err != nil {
+		if err := rows.Scan(&status, &res.Score, &res.Pass, &res.NotGraded, &res.Abstained, &weight, &required); err != nil {
 			_ = rows.Close()
 			return err
 		}
@@ -484,8 +484,12 @@ func recomputeCasePass(ctx context.Context, tx dbtx, tenant string, resultID int
 		return err
 	}
 	_ = rows.Close()
-	pass := len(graded) > 0 && graders.CasePass(graded)
-	_, err = tx.ExecContext(ctx, `UPDATE eval_results SET case_pass = $3 WHERE id = $1 AND tenant_id = $2`, resultID, tenant, pass)
+	outcome := graders.OutcomeFail
+	if len(graded) > 0 {
+		outcome = graders.CaseOutcome(graded)
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE eval_results SET case_pass = $3, abstained = $4 WHERE id = $1 AND tenant_id = $2`,
+		resultID, tenant, outcome == graders.OutcomePass, outcome == graders.OutcomeAbstain)
 	return err
 }
 

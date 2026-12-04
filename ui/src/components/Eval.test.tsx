@@ -244,6 +244,45 @@ describe('EvalDatasetDetail', () => {
     expect(posted('POST', /grade$/)?.body).toMatchObject({ output: 'Here you go', toolCalls: ['search', 'refund'] })
   })
 
+  it('adds an expression grader', async () => {
+    const user = userEvent.setup()
+    handler = (m, u) => (m === 'PUT' && /graders\/outcome$/.test(u) ? { status: 201, body: GRADER } : undefined)
+    setup()
+    await user.click(await screen.findByRole('button', { name: 'Add a grader' }))
+    const dialog = screen.getByRole('dialog')
+    await user.type(within(dialog).getByLabelText('Name'), 'outcome')
+    await user.selectOptions(within(dialog).getByLabelText('Kind'), 'expression')
+    expect(within(dialog).getByText('What the expression can use')).toBeInTheDocument()
+    await user.click(within(dialog).getByLabelText('Expression'))
+    await user.paste('json.verdict in ref')
+    await user.click(within(dialog).getByRole('button', { name: 'Save grader' }))
+    await waitFor(() => expect(posted('PUT', /graders\/outcome$/)?.body).toMatchObject({ kind: 'expression', config: { expression: 'json.verdict in ref' } }))
+  })
+
+  it('tries the graders with workflow steps and shows an abstention', async () => {
+    const user = userEvent.setup()
+    handler = (m, u) => (m === 'POST' && /grade$/.test(u)
+      ? { status: 201, body: { id: 1, datasetId: 7, output: 'x', toolCalls: [], costUsd: 0, latencyMs: 0, casePass: false, abstained: true, createdAt: '', grades: [
+        { graderId: 21, grader: 'outcome', score: 0, pass: false, abstained: true, detail: 'the expression returned "abstain"' },
+      ] } }
+      : undefined)
+    setup()
+    await user.type(await screen.findByLabelText('Agent output'), 'handed off')
+    const steps = screen.getByLabelText('Workflow steps (optional)')
+    await user.click(steps)
+    await user.paste('not json')
+    expect(screen.getByText('Enter a JSON object of steps by name.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Grade this output' })).toBeDisabled()
+    await user.clear(steps)
+    await user.paste('{"tier1":{"route":"escalate"}}')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Grade this output' })).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: 'Grade this output' }))
+    const result = await screen.findByLabelText('Grading result')
+    expect(within(result).getByText('Abstains')).toBeInTheDocument()
+    expect(within(result).getByText('Abstained')).toBeInTheDocument()
+    expect(posted('POST', /grade$/)?.body).toMatchObject({ steps: { tier1: { route: 'escalate' } } })
+  })
+
   it('shows 409 when there are no graders to try, and 403 for grading', async () => {
     const user = userEvent.setup()
     handler = (m, u) => (m === 'POST' && /grade$/.test(u) ? { status: 403, body: { error: 'role runner required' } } : undefined)
