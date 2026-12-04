@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -31,6 +32,7 @@ import (
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
+	"github.com/heddles/agent-orca/internal/execution"
 	"github.com/heddles/agent-orca/internal/postgresql"
 	"github.com/heddles/agent-orca/internal/runoutput"
 	"github.com/heddles/agent-orca/internal/tenancy"
@@ -185,17 +187,71 @@ func (r *AgentRunReconciler) spendSettled(run *agentorcav1alpha1.AgentRun) bool 
 	return c == nil || time.Since(c.Time) >= costCaptureRetryWindow
 }
 
-// archiveNow writes the run, its answer and its trace to PostgreSQL.
+// archiveNow writes the run, its answer and its trace to PostgreSQL, and
+// mirrors declarative AgentRun CRDs into the unified execution runs table.
 func (r *AgentRunReconciler) archiveNow(ctx context.Context, run *agentorcav1alpha1.AgentRun) error {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, archiveTimeout)
 	defer cancel()
 	traceJSON := r.loadTraceEventsForArchive(ctx, run)
-	if err := r.PostgresStore.ArchiveRun(ctx, r.archiveCopy(ctx, run), traceJSON); err != nil {
+	archived := r.archiveCopy(ctx, run)
+	if err := r.PostgresStore.ArchiveRun(ctx, archived, traceJSON); err != nil {
 		return err
 	}
+	r.mirrorCRDRun(ctx, archived)
 	archiveSeconds.Observe(time.Since(start).Seconds())
 	return nil
+}
+
+// mirrorCRDRun best-effort mirrors a declarative AgentRun CRD into ExecutionStore
+// so the UI and aoctl see a unified run history across API-backed and CRD runs.
+func (r *AgentRunReconciler) mirrorCRDRun(ctx context.Context, run *agentorcav1alpha1.AgentRun) {
+	if r.ExecutionStore == nil || run == nil {
+		return
+	}
+	var status execution.RunStatus
+	switch run.Status.Phase {
+	case agentorcav1alpha1.AgentRunPhaseRunning:
+		status = execution.RunStatusRunning
+	case agentorcav1alpha1.AgentRunPhaseWaitingForInput:
+		status = execution.RunStatusWaitingForInput
+	case agentorcav1alpha1.AgentRunPhaseSucceeded, agentorcav1alpha1.AgentRunPhaseHandedOff:
+		status = execution.RunStatusSucceeded
+	case agentorcav1alpha1.AgentRunPhaseFailed:
+		status = execution.RunStatusFailed
+	default:
+		status = execution.RunStatusPending
+	}
+	costUSD, _ := strconv.ParseFloat(run.Status.SpendUSD, 64)
+	var completedAt *time.Time
+	if run.Status.CompletionTime != nil {
+		t := run.Status.CompletionTime.Time
+		completedAt = &t
+	}
+	statusMsg := run.Status.FailureReason
+	if statusMsg == "" {
+		statusMsg = run.Status.ClarifyQuestion
+	}
+	_, err := r.ExecutionStore.UpsertCRDRun(ctx, execution.Run{
+		TenantID:       run.Labels[tenancy.LabelTenantID],
+		Namespace:      run.Namespace,
+		AgentName:      run.Spec.AgentRef,
+		Source:         execution.RunSourceCRD,
+		DeploymentName: run.Labels["agentorca.io/deployment"],
+		WorkflowName:   run.Labels["agentorca.io/workflow"],
+		ParentRunID:    run.Spec.ParentRunRef,
+		SessionID:      run.Labels["agentorca.io/session"],
+		CRDName:        run.Name,
+		Status:         status,
+		StatusMessage:  statusMsg,
+		InputPayload:   []byte(run.Spec.Input),
+		OutputPayload:  []byte(run.Status.Output),
+		CostUSD:        costUSD,
+		CompletedAt:    completedAt,
+	})
+	if err != nil {
+		log.FromContext(ctx).Error(err, "mirroring declarative AgentRun to ExecutionStore failed", "run", run.Name, "ns", run.Namespace)
+	}
 }
 
 // archiveCopy is a copy of run carrying its answer in status.output, which is

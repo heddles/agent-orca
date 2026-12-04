@@ -21,6 +21,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -44,6 +45,7 @@ import (
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/checkpoint"
 	"github.com/heddles/agent-orca/internal/connections"
+	"github.com/heddles/agent-orca/internal/execution"
 	"github.com/heddles/agent-orca/internal/inbound"
 	"github.com/heddles/agent-orca/internal/postgresql"
 	"github.com/heddles/agent-orca/internal/schedule"
@@ -90,6 +92,8 @@ type UIServer struct {
 	// pgStore is the optional PostgreSQL archival store for completed runs.
 	// When nil, run history endpoints return 503.
 	pgStore *postgresql.Store
+	// execStore is the optional PostgreSQL-backed ExecutionStore for runs and sessions.
+	execStore execution.ExecutionStore
 	// inboundPublicURL is where channels reach us (SetInboundPublicURL).
 	inboundPublicURL string
 	// inboundKeys seals channel credentials entered in the UI; nil when the
@@ -222,6 +226,10 @@ func NewUIServer(
 	pgStore *postgresql.Store,
 	alertManager *AlertManager,
 ) *UIServer {
+	var execStore execution.ExecutionStore
+	if pgStore != nil {
+		execStore = pgStore.ExecutionStore()
+	}
 	return &UIServer{
 		crdClient:       crdClient,
 		k8s:             k8s,
@@ -231,6 +239,7 @@ func NewUIServer(
 		authEnabled:     authEnabled,
 		externalAuth:    externalAuth,
 		pgStore:         pgStore,
+		execStore:       execStore,
 		alertManager:    alertManager,
 	}
 }
@@ -602,7 +611,16 @@ func (s *UIServer) handleRunOrStream(w http.ResponseWriter, r *http.Request) {
 
 func (s *UIServer) handleStream(w http.ResponseWriter, r *http.Request, ns, runName string) { //nolint:gocyclo
 	var gate agentorcav1alpha1.AgentRun
-	if !s.ownedRun(w, r, ns, runName, &gate) {
+	if err := s.crdClient.Get(r.Context(), client.ObjectKey{Namespace: ns, Name: runName}, &gate); err != nil {
+		if k8serrors.IsNotFound(err) && s.execStore != nil {
+			s.streamExecutionRun(w, r, ns, runName, nil)
+			return
+		}
+		http.Error(w, "run not found", http.StatusNotFound)
+		return
+	}
+	if !canRead(r.Context(), &gate, "AgentRun") {
+		http.Error(w, "run not found", http.StatusNotFound)
 		return
 	}
 	flusher, ok := w.(http.Flusher)
@@ -1933,41 +1951,50 @@ func (s *UIServer) startChatTurn(ctx context.Context, deployment *agentorcav1alp
 		priorRunRef = existing.LastRunRef
 	}
 
-	run := &agentorcav1alpha1.AgentRun{
-		ObjectMeta: metav1.ObjectMeta{
-			GenerateName: fmt.Sprintf("chat-%s-", deploymentName),
-			Namespace:    namespace,
-			Labels: map[string]string{
-				"agentorca.io/deployment": deploymentName,
-				"agentorca.io/session":    sessionID,
-				"agentorca.io/source":     "chat",
+	var run *agentorcav1alpha1.AgentRun
+	if s.execStore != nil {
+		var cerr *chatError
+		run, cerr = s.startExecutionChatTurn(ctx, deployment, namespace, deploymentName, sessionID, input, priorRunRef, labels, annotations)
+		if cerr != nil {
+			return nil, cerr
+		}
+	} else {
+		run = &agentorcav1alpha1.AgentRun{
+			ObjectMeta: metav1.ObjectMeta{
+				GenerateName: fmt.Sprintf("chat-%s-", deploymentName),
+				Namespace:    namespace,
+				Labels: map[string]string{
+					"agentorca.io/deployment": deploymentName,
+					"agentorca.io/session":    sessionID,
+					"agentorca.io/source":     "chat",
+				},
 			},
-		},
-		Spec: agentorcav1alpha1.AgentRunSpec{
-			AgentRef:    deployment.Spec.AgentRef,
-			Input:       input,
-			PriorRunRef: priorRunRef,
-		},
-	}
-	if deployment.Spec.ToolExecutionTimeoutSec > 0 {
-		run.Spec.Safeguards = &agentorcav1alpha1.AgentRunSafeguards{
-			ToolExecutionTimeoutSec: deployment.Spec.ToolExecutionTimeoutSec,
+			Spec: agentorcav1alpha1.AgentRunSpec{
+				AgentRef:    deployment.Spec.AgentRef,
+				Input:       input,
+				PriorRunRef: priorRunRef,
+			},
 		}
-	}
-	maps.Copy(run.Labels, labels)
-	if len(annotations) > 0 {
-		run.Annotations = maps.Clone(annotations)
-	}
-	// A turn a signed-in user types is that user's run (their invoker identity).
-	if t, ok := TenantFromContext(ctx); ok && t != nil && t.UserID != "" && run.Annotations[AnnotationCreatedBy] == "" {
-		if run.Annotations == nil {
-			run.Annotations = map[string]string{}
+		if deployment.Spec.ToolExecutionTimeoutSec > 0 {
+			run.Spec.Safeguards = &agentorcav1alpha1.AgentRunSafeguards{
+				ToolExecutionTimeoutSec: deployment.Spec.ToolExecutionTimeoutSec,
+			}
 		}
-		run.Annotations[AnnotationCreatedBy] = t.UserID
-	}
-	stampOwner(ctx, run)
-	if err := s.crdClient.Create(ctx, run); err != nil {
-		return nil, &chatError{http.StatusInternalServerError, fmt.Sprintf("creating agent run: %v", err)}
+		maps.Copy(run.Labels, labels)
+		if len(annotations) > 0 {
+			run.Annotations = maps.Clone(annotations)
+		}
+		// A turn a signed-in user types is that user's run (their invoker identity).
+		if t, ok := TenantFromContext(ctx); ok && t != nil && t.UserID != "" && run.Annotations[AnnotationCreatedBy] == "" {
+			if run.Annotations == nil {
+				run.Annotations = map[string]string{}
+			}
+			run.Annotations[AnnotationCreatedBy] = t.UserID
+		}
+		stampOwner(ctx, run)
+		if err := s.crdClient.Create(ctx, run); err != nil {
+			return nil, &chatError{http.StatusInternalServerError, fmt.Sprintf("creating agent run: %v", err)}
+		}
 	}
 
 	cp.LastRunRef = run.Name
@@ -2118,28 +2145,44 @@ func (s *UIServer) saveChatResponse(ctx context.Context, namespace, sessionID, o
 }
 
 func (s *UIServer) handleDeploymentStream(w http.ResponseWriter, r *http.Request, namespace, deploymentName string) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
-		return
-	}
-
 	var deployment agentorcav1alpha1.AgentDeployment
 	if err := s.crdClient.Get(r.Context(), client.ObjectKey{Name: deploymentName, Namespace: namespace}, &deployment); err != nil || !canWrite(r.Context(), &deployment, "AgentDeployment") {
 		http.Error(w, "deployment not found", http.StatusNotFound)
 		return
 	}
 
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	runID := r.URL.Query().Get("runId")
+	if runID == "" {
+		runID = r.URL.Query().Get("run")
+	}
+	sessionID := r.URL.Query().Get("sessionId")
 
-	writeSSE(w, map[string]any{
-		"type":    "placeholder",
-		"message": "[Streaming implementation pending]",
-	})
-	flusher.Flush()
+	if s.execStore != nil {
+		if runID == "" && sessionID != "" {
+			sess, err := s.execStore.GetSession(pgScope(r.Context()), sessionID)
+			if err != nil {
+				if errors.Is(err, execution.ErrNotFound) {
+					http.Error(w, "session not found", http.StatusNotFound)
+					return
+				}
+				http.Error(w, fmt.Sprintf("loading session: %v", err), http.StatusInternalServerError)
+				return
+			}
+			runID = sess.ActiveRunID
+		}
+		if runID == "" {
+			http.Error(w, "runId or sessionId query parameter required", http.StatusBadRequest)
+			return
+		}
+		s.streamExecutionRun(w, r, namespace, runID, &deployment)
+		return
+	}
+
+	if runID == "" {
+		http.Error(w, "runId query parameter required", http.StatusBadRequest)
+		return
+	}
+	s.handleStream(w, r, namespace, runID)
 }
 
 func (s *UIServer) handleGetDeployment(w http.ResponseWriter, r *http.Request, namespace, deploymentName string) {

@@ -50,6 +50,7 @@ import (
 
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/acpfs"
+	"github.com/heddles/agent-orca/internal/execution"
 	"github.com/heddles/agent-orca/internal/rag"
 	"github.com/heddles/agent-orca/internal/runoutput"
 	"github.com/heddles/agent-orca/internal/security"
@@ -84,6 +85,8 @@ type Server struct {
 	// mcpTokens hands a run's router the short-lived access token of a per-user MCP
 	// connection (mcp_token_api.go). nil answers 503.
 	mcpTokens mcpTokenBroker
+	// execStore backs Postgres execution runs that have no AgentRun CRD in etcd.
+	execStore execution.ExecutionStore
 }
 
 // New creates a new API server.
@@ -274,6 +277,16 @@ func (s *Server) callerOwnedParent(ctx context.Context, caller, namespace, name 
 func (s *Server) getAgentRun(w http.ResponseWriter, r *http.Request, namespace, name string) {
 	var run agentorcav1alpha1.AgentRun
 	if err := s.crdClient.Get(r.Context(), client.ObjectKey{Name: name, Namespace: namespace}, &run); err != nil {
+		if apierrors.IsNotFound(err) {
+			if execCRD, ok, execErr := s.getExecutionRunAsCRD(r.Context(), namespace, name); execErr != nil {
+				http.Error(w, fmt.Sprintf("getting execution run: %v", execErr), http.StatusInternalServerError)
+				return
+			} else if ok {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(execCRD)
+				return
+			}
+		}
 		http.Error(w, fmt.Sprintf("getting AgentRun: %v", err), http.StatusNotFound)
 		return
 	}
@@ -335,6 +348,16 @@ func (s *Server) clarifyAgentRun(w http.ResponseWriter, r *http.Request, namespa
 
 	var run agentorcav1alpha1.AgentRun
 	if err := s.crdClient.Get(r.Context(), client.ObjectKey{Name: name, Namespace: namespace}, &run); err != nil {
+		if apierrors.IsNotFound(err) {
+			if handled, execErr := s.transitionExecutionRun(r.Context(), namespace, name, execution.RunStatusWaitingForInput, req.Question, nil); execErr != nil {
+				http.Error(w, fmt.Sprintf("updating execution run: %v", execErr), http.StatusInternalServerError)
+				return
+			} else if handled {
+				slog.Info("execution run waiting for input", "run", name, "question", req.Question)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
 		http.Error(w, fmt.Sprintf("getting AgentRun: %v", err), http.StatusNotFound)
 		return
 	}
@@ -402,6 +425,16 @@ func (s *Server) doneAgentRun(w http.ResponseWriter, r *http.Request, namespace,
 
 	var run agentorcav1alpha1.AgentRun
 	if err := s.crdClient.Get(r.Context(), client.ObjectKey{Name: name, Namespace: namespace}, &run); err != nil {
+		if apierrors.IsNotFound(err) {
+			if handled, execErr := s.transitionExecutionRun(r.Context(), namespace, name, execution.RunStatusSucceeded, "", []byte(runoutput.Clip(req.Output))); execErr != nil {
+				http.Error(w, fmt.Sprintf("updating execution run: %v", execErr), http.StatusInternalServerError)
+				return
+			} else if handled {
+				slog.Info("execution run marked done by agent", "run", name)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
 		http.Error(w, fmt.Sprintf("getting AgentRun: %v", err), http.StatusNotFound)
 		return
 	}
@@ -441,6 +474,16 @@ func (s *Server) failAgentRun(w http.ResponseWriter, r *http.Request, namespace,
 
 	var run agentorcav1alpha1.AgentRun
 	if err := s.crdClient.Get(r.Context(), client.ObjectKey{Name: name, Namespace: namespace}, &run); err != nil {
+		if apierrors.IsNotFound(err) {
+			if handled, execErr := s.transitionExecutionRun(r.Context(), namespace, name, execution.RunStatusFailed, req.Reason, nil); execErr != nil {
+				http.Error(w, fmt.Sprintf("updating execution run: %v", execErr), http.StatusInternalServerError)
+				return
+			} else if handled {
+				slog.Info("execution run marked failed by agent", "run", name, "reason", req.Reason)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
 		http.Error(w, fmt.Sprintf("getting AgentRun: %v", err), http.StatusNotFound)
 		return
 	}

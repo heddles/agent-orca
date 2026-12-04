@@ -53,7 +53,7 @@ graph LR
   and runs tool calls.
 - **Knowledge bases.** A `KnowledgeBase` deploys Qdrant. Kubernetes Jobs using
   the MCP ingester image extract, chunk and embed documents. See [RAG](rag.md).
-- **PostgreSQL.** Stores finished runs and approvals. See
+- **PostgreSQL.** Stores active execution sessions and runs (`sessions`, `runs`, with `FORCE` RLS), finished run archives, and approvals. Declarative `AgentRun` CRDs are mirrored into `runs` so API-backed and CRD-backed runs share one history. See
   [Run archival](run-archival.md).
 - **Hindsight.** Optional long-term memory, with one bank per agent. See
   [Hindsight authentication](hindsight-auth.md).
@@ -101,10 +101,10 @@ integrations, use the APIs above.
 | Request | What it does |
 |---------|--------------|
 | `GET` | Deployment status |
-| `POST .../execute` | Takes `input` and an optional `sessionId`. Creates an `AgentRun` and returns `runName` and `sessionId` at once, before the agent finishes |
+| `POST .../execute` | Takes `input` and an optional `sessionId`. When PostgreSQL is configured, records the session and run in PostgreSQL (without creating an `AgentRun` CRD in `etcd`), dispatches to an idle warm pod, and returns `runName` and `sessionId` at once |
 | `POST .../complete` | Saves a run's answer to the session |
 | `GET .../history?sessionId=...` | The session's conversation |
-| `GET .../stream` | A placeholder that does not stream tokens yet |
+| `GET .../stream?runId=...` (or `?sessionId=...`) | Streams live tokens from Redis and terminal output/errors from PostgreSQL (without polling `AgentRun` CRDs) |
 
 ## How session state works
 
