@@ -94,7 +94,7 @@ describe('deep links', () => {
     ['/operate/costs', 'view:costs'],
     ['/operate/routing', 'view:routing'],
     ['/operate/status', 'view:status'],
-    ['/operate/workflows/team-a/flow', 'view:workflow flow'],
+    ['/workflows/team-a/flow', 'view:workflow flow'],
     ['/settings/providers/team-a/anthropic', 'view:config modelprovider anthropic'],
     ['/settings/models/team-a/auto', 'view:config modelselector auto'],
     ['/settings/connections/mcp/team-a/github', 'view:config mcpserver github'],
@@ -165,7 +165,7 @@ describe('index redirects', () => {
     renderAt('/operate')
     const sub = await screen.findByRole('navigation', { name: 'Operate' })
     expect(within(sub).getAllByRole('link').map((l) => l.textContent)).toEqual(
-      ['Fleet', 'Schedules', 'Costs', 'Model routing', 'System status', 'Workflows'])
+      ['Fleet', 'Schedules', 'Costs', 'Model routing', 'System status'])
   })
 
   it('/operate/schedules shows the schedules', async () => {
@@ -178,6 +178,18 @@ describe('index redirects', () => {
     expect(await screen.findByText('list:modelproviders selected:none')).toBeInTheDocument()
     expect(where()).toBe('/settings/providers')
   })
+
+  it('/operate/workflows moved to /workflows and keeps old deep links working', async () => {
+    renderAt('/operate/workflows/team-a/flow')
+    expect(await screen.findByText('view:workflow flow')).toBeInTheDocument()
+    expect(where()).toBe('/workflows/team-a/flow')
+  })
+
+  it('/workflows lists workflows for a viewer', async () => {
+    mockGetMe.mockResolvedValue(meWith(['viewer']))
+    renderAt('/workflows')
+    expect(await screen.findByText('list:workflows selected:none')).toBeInTheDocument()
+  })
 })
 
 describe('legacy ?tab= links', () => {
@@ -187,7 +199,7 @@ describe('legacy ?tab= links', () => {
     ['runs', '/runs', 'view:runs'],
     ['status', '/operate/status', 'view:status'],
     ['routing', '/operate/routing', 'view:routing'],
-    ['workflows', '/operate/workflows', 'list:workflows selected:none'],
+    ['workflows', '/workflows', 'list:workflows selected:none'],
     ['deployments', '/agents', 'view:catalog'],
     ['modelselectors', '/settings/models', 'list:modelselectors selected:none'],
     ['marketplace', '/', 'view:home'],
@@ -203,7 +215,7 @@ describe('sidebar', () => {
   it('groups sections by task and marks the current one', async () => {
     renderAt('/runs/live/team-a/run-1')
     const nav = await screen.findByRole('navigation', { name: 'Main' })
-    for (const label of ['Home', 'Agents', 'Runs', 'Build', 'Evaluate', 'Operate', 'Settings']) {
+    for (const label of ['Home', 'Agents', 'Runs', 'Workflows', 'Build', 'Evaluate', 'Operate', 'Settings']) {
       expect(within(nav).getByRole('link', { name: new RegExp(`^${label}`) })).toBeInTheDocument()
     }
     expect(within(nav).getByRole('link', { name: 'Runs' })).toHaveAttribute('aria-current', 'page')
@@ -212,8 +224,8 @@ describe('sidebar', () => {
   })
 
   it.each([
-    ['viewer', ['Home', 'Agents', 'Runs', 'Approvals', 'Evaluate'], ['Build', 'Operate', 'Settings']],
-    ['runner', ['Home', 'Agents', 'Runs', 'Approvals', 'Evaluate'], ['Build', 'Operate', 'Settings']],
+    ['viewer', ['Home', 'Agents', 'Runs', 'Workflows', 'Approvals', 'Evaluate'], ['Build', 'Operate', 'Settings']],
+    ['runner', ['Home', 'Agents', 'Runs', 'Workflows', 'Approvals', 'Evaluate'], ['Build', 'Operate', 'Settings']],
     ['builder', ['Home', 'Agents', 'Runs', 'Approvals', 'Build', 'Evaluate', 'Operate'], ['Settings']],
     ['admin', ['Home', 'Agents', 'Runs', 'Approvals', 'Build', 'Evaluate', 'Operate', 'Settings'], []],
   ])('shows a %s the sections their role allows', async (role, shown, hidden) => {

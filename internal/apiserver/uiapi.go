@@ -2215,41 +2215,65 @@ func (s *UIServer) handleDeleteDeployment(w http.ResponseWriter, r *http.Request
 
 func (s *UIServer) handleListWorkflows(w http.ResponseWriter, r *http.Request) {
 	ns := r.URL.Query().Get("namespace")
+	ctx := r.Context()
+	if wantsEval(r) {
+		ctx = withEvalIncluded(ctx)
+	}
 	var list agentorcav1alpha1.AgentWorkflowList
-	if err := listCRDsMultiNamespace(r.Context(), s.crdClient, &list, ns); err != nil {
+	if err := listCRDsMultiNamespace(ctx, s.crdClient, &list, ns); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	modeFilter := r.URL.Query().Get("mode")
 
 	type summary struct {
-		Name           string        `json:"name"`
-		Namespace      string        `json:"namespace"`
-		Description    string        `json:"description,omitempty"`
-		Phase          string        `json:"phase"`
-		StepCount      int           `json:"stepCount"`
-		TotalSpendUSD  string        `json:"totalSpendUSD"`
-		StartTime      string        `json:"startTime,omitempty"`
-		CompletionTime string        `json:"completionTime,omitempty"`
-		Ownership      ownershipView `json:"ownership"`
+		Name           string                                      `json:"name"`
+		Namespace      string                                      `json:"namespace"`
+		Description    string                                      `json:"description,omitempty"`
+		Mode           string                                      `json:"mode"`
+		Parameters     []agentorcav1alpha1.WorkflowParameter       `json:"parameters,omitempty"`
+		Template       *agentorcav1alpha1.WorkflowTemplateRevision `json:"template,omitempty"`
+		FromTemplate   string                                      `json:"fromTemplate,omitempty"`
+		Phase          string                                      `json:"phase"`
+		StepCount      int                                         `json:"stepCount"`
+		TotalSpendUSD  string                                      `json:"totalSpendUSD"`
+		StartTime      string                                      `json:"startTime,omitempty"`
+		CompletionTime string                                      `json:"completionTime,omitempty"`
+		Ownership      ownershipView                               `json:"ownership"`
 	}
 	out := make([]summary, 0, len(list.Items))
 	for _, wf := range list.Items {
-		s := summary{
+		wfMode := string(wf.Spec.Mode)
+		if wfMode == "" {
+			wfMode = string(agentorcav1alpha1.WorkflowModeWorkflow)
+		}
+		if modeFilter != "" && wfMode != modeFilter {
+			continue
+		}
+		fromTpl := ""
+		if wf.Spec.FromTemplate != nil {
+			fromTpl = wf.Spec.FromTemplate.Name
+		}
+		item := summary{
 			Name:          wf.Name,
 			Namespace:     wf.Namespace,
 			Description:   wf.Spec.Description,
+			Mode:          wfMode,
+			Parameters:    wf.Spec.Parameters,
+			Template:      wf.Status.Template,
+			FromTemplate:  fromTpl,
 			Phase:         string(wf.Status.Phase),
 			StepCount:     len(wf.Spec.Steps),
 			TotalSpendUSD: wf.Status.TotalSpendUSD,
 			Ownership:     s.ownershipOf(r.Context(), &wf, "AgentWorkflow"),
 		}
 		if wf.Status.StartTime != nil {
-			s.StartTime = wf.Status.StartTime.UTC().Format(time.RFC3339)
+			item.StartTime = wf.Status.StartTime.UTC().Format(time.RFC3339)
 		}
 		if wf.Status.CompletionTime != nil {
-			s.CompletionTime = wf.Status.CompletionTime.UTC().Format(time.RFC3339)
+			item.CompletionTime = wf.Status.CompletionTime.UTC().Format(time.RFC3339)
 		}
-		out = append(out, s)
+		out = append(out, item)
 	}
 	jsonResponse(w, out)
 }
@@ -2257,6 +2281,10 @@ func (s *UIServer) handleListWorkflows(w http.ResponseWriter, r *http.Request) {
 func (s *UIServer) handleGetWorkflow(w http.ResponseWriter, r *http.Request) {
 	if ns, name, step, ok := parseWorkflowRetryPath(r.URL.Path); ok {
 		s.handleRetryWorkflowStep(w, r, ns, name, step)
+		return
+	}
+	if ns, name, ok := parseWorkflowRunPath(r.URL.Path); ok {
+		s.handleRunWorkflowTemplate(w, r, ns, name)
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/api/workflows/")
@@ -2293,15 +2321,20 @@ func (s *UIServer) handleGetWorkflow(w http.ResponseWriter, r *http.Request) {
 		Passes         []workflowPassView                    `json:"passes,omitempty"`
 	}
 	type detail struct {
-		Name          string             `json:"name"`
-		Namespace     string             `json:"namespace"`
-		Description   string             `json:"description,omitempty"`
-		Phase         string             `json:"phase"`
-		StepCount     int                `json:"stepCount"`
-		TotalSpendUSD string             `json:"totalSpendUSD"`
-		Steps         []stepStatus       `json:"steps"`
-		Loops         []workflowLoopView `json:"loops,omitempty"`
-		Ownership     ownershipView      `json:"ownership"`
+		Name            string                                      `json:"name"`
+		Namespace       string                                      `json:"namespace"`
+		Description     string                                      `json:"description,omitempty"`
+		Mode            string                                      `json:"mode"`
+		Parameters      []agentorcav1alpha1.WorkflowParameter       `json:"parameters,omitempty"`
+		Template        *agentorcav1alpha1.WorkflowTemplateRevision `json:"template,omitempty"`
+		FromTemplate    string                                      `json:"fromTemplate,omitempty"`
+		ParameterValues map[string]string                           `json:"parameterValues,omitempty"`
+		Phase           string                                      `json:"phase"`
+		StepCount       int                                         `json:"stepCount"`
+		TotalSpendUSD   string                                      `json:"totalSpendUSD"`
+		Steps           []stepStatus                                `json:"steps"`
+		Loops           []workflowLoopView                          `json:"loops,omitempty"`
+		Ownership       ownershipView                               `json:"ownership"`
 		// SandboxFailed is set when the workflow's shared sandbox never came up or was
 		// lost; retrying the "sandbox" provisions it again.
 		SandboxFailed bool `json:"sandboxFailed,omitempty"`
@@ -2312,15 +2345,31 @@ func (s *UIServer) handleGetWorkflow(w http.ResponseWriter, r *http.Request) {
 		CompletionTime string `json:"completionTime,omitempty"`
 	}
 
+	wfMode := string(wf.Spec.Mode)
+	if wfMode == "" {
+		wfMode = string(agentorcav1alpha1.WorkflowModeWorkflow)
+	}
+	fromTpl := ""
+	var paramValues map[string]string
+	if wf.Spec.FromTemplate != nil {
+		fromTpl = wf.Spec.FromTemplate.Name
+		paramValues = wf.Spec.FromTemplate.Parameters
+	}
+
 	d := detail{
-		Name:          wf.Name,
-		Namespace:     wf.Namespace,
-		Description:   wf.Spec.Description,
-		Phase:         string(wf.Status.Phase),
-		StepCount:     len(wf.Spec.Steps),
-		TotalSpendUSD: wf.Status.TotalSpendUSD,
-		Steps:         make([]stepStatus, 0, len(wf.Status.Steps)),
-		Ownership:     s.ownershipOf(r.Context(), &wf, "AgentWorkflow"),
+		Name:            wf.Name,
+		Namespace:       wf.Namespace,
+		Description:     wf.Spec.Description,
+		Mode:            wfMode,
+		Parameters:      wf.Spec.Parameters,
+		Template:        wf.Status.Template,
+		FromTemplate:    fromTpl,
+		ParameterValues: paramValues,
+		Phase:           string(wf.Status.Phase),
+		StepCount:       len(wf.Spec.Steps),
+		TotalSpendUSD:   wf.Status.TotalSpendUSD,
+		Steps:           make([]stepStatus, 0, len(wf.Status.Steps)),
+		Ownership:       s.ownershipOf(r.Context(), &wf, "AgentWorkflow"),
 	}
 	if wf.Status.StartTime != nil {
 		d.StartTime = wf.Status.StartTime.UTC().Format(time.RFC3339)

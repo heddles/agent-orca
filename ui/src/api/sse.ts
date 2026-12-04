@@ -464,15 +464,46 @@ export function normalizeCostData(raw: unknown): CostData {
 
 // ── Workflow API ─────────────────────────────────────────────────────────────
 
+export interface WorkflowParameter {
+  name: string
+  description?: string
+  type?: 'string' | 'integer' | 'boolean'
+  required?: boolean
+  default?: string
+  enum?: string[]
+  pattern?: string
+  maxLength?: number
+}
+
 export interface AgentWorkflowSummary {
   name: string
   namespace: string
   description?: string
+  /** "template" is a definition that never runs; "workflow" is a run. */
+  mode?: 'workflow' | 'template'
+  parameters?: WorkflowParameter[]
+  /** The template revision a run was built from. */
+  template?: { name: string; generation: number }
+  fromTemplate?: string
   phase: string
   stepCount: number
   totalSpendUSD: string
   startTime?: string
   completionTime?: string
+}
+
+/** What a decision step recorded (mirrors DecisionStepStatus). Decimals are strings. */
+export interface WorkflowDecision {
+  provider?: string
+  model?: string
+  questionType?: 'noul' | 'choice' | 'score' | string
+  score?: string
+  choice?: string
+  confidence?: string
+  probabilities?: Record<string, string>
+  inputTokens?: number
+  outputTokens?: number
+  costUSD?: string
 }
 
 /** One run of a step. A step inside a loop has one per pass. */
@@ -500,11 +531,13 @@ export interface WorkflowStepSummary {
   name: string
   type?: string
   agentRef: string
+  providerRef?: string
   input?: string
   phase: string
   agentRunRef?: string
   output?: string
   spendUSD?: string
+  decision?: WorkflowDecision
   failureReason?: string
   startTime?: string
   completionTime?: string
@@ -518,6 +551,8 @@ export interface WorkflowStepSummary {
 }
 
 export interface AgentWorkflowDetail extends AgentWorkflowSummary {
+  /** For a run built from a template: the parameter values it was given. */
+  parameterValues?: Record<string, string>
   steps: WorkflowStepSummary[]
   loops?: WorkflowLoopSummary[]
   /** The shared sandbox never came up or was lost; retry "sandbox" to provision it again. */
@@ -526,10 +561,31 @@ export interface AgentWorkflowDetail extends AgentWorkflowSummary {
   sandboxPhase?: string
 }
 
-/** Fetch all AgentWorkflows across all namespaces. */
-export async function listWorkflows(namespace = ''): Promise<AgentWorkflowSummary[]> {
-  const res = await apiFetch(`/api/workflows?namespace=${namespace}`)
+/** Fetch AgentWorkflows. `mode` limits to templates or runs; eval workflows are hidden unless asked for. */
+export async function listWorkflows(
+  namespace = '',
+  opts: { mode?: 'template' | 'workflow'; includeEval?: boolean } = {},
+): Promise<AgentWorkflowSummary[]> {
+  const q = new URLSearchParams({ namespace })
+  if (opts.mode) q.set('mode', opts.mode)
+  if (opts.includeEval) q.set('includeEval', 'true')
+  const res = await apiFetch(`/api/workflows?${q.toString()}`)
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return res.json()
+}
+
+/** Start a run of a workflow template with the given parameter values. */
+export async function runWorkflowTemplate(
+  namespace: string,
+  name: string,
+  parameters: Record<string, string>,
+): Promise<{ name: string; namespace: string; template: string }> {
+  const res = await apiFetch(`/api/workflows/${namespace}/${name}/run`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ parameters }),
+  })
+  if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`)
   return res.json()
 }
 

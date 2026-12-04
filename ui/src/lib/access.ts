@@ -13,11 +13,11 @@ import { useEffect, useState } from 'react'
 import { getMe } from '../api/fleet'
 
 export type Section =
-  | 'home' | 'agents' | 'runs' | 'approvals' | 'build' | 'evaluate' | 'operate' | 'settings'
+  | 'home' | 'agents' | 'runs' | 'workflows' | 'approvals' | 'build' | 'evaluate' | 'operate' | 'settings'
 
 /** The lowest role that shows each section. */
 const SECTION_ROLE: Record<Section, string> = {
-  home: 'viewer', agents: 'viewer', runs: 'viewer', approvals: 'viewer',
+  home: 'viewer', agents: 'viewer', runs: 'viewer', workflows: 'viewer', approvals: 'viewer',
   build: 'builder', evaluate: 'viewer', operate: 'builder',
   settings: 'admin',
 }

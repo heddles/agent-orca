@@ -7,6 +7,8 @@ import { STREAM_EVENT_TYPE } from '../contracts/events'
 import { answerClarification, getRun, getWorkflow, retryWorkflowStep, subscribeToRunStream, type AgentWorkflowDetail, type TraceEntry, type TraceEvent, type WorkflowLoopSummary, type WorkflowStepPass, type WorkflowStepSummary } from '../api/sse'
 import { StatusBadge } from './StatusBadge'
 import { TraceAccordion } from './TraceAccordion'
+import { DecisionCard } from './DecisionCard'
+import { WorkflowRunForm } from './WorkflowRunForm'
 import { DESIGN } from '../lib/designSystem'
 import { Icon, ICON } from '../lib/icons'
 
@@ -237,7 +239,19 @@ export function WorkflowView({ name, namespace }: Props) {
         </div>
       </div>
 
+      {/* Template: run it from here */}
+      {detail.mode === 'template' && (
+        <WorkflowRunForm namespace={namespace} name={name} parameters={detail.parameters ?? []} />
+      )}
+      {detail.fromTemplate && (
+        <div style={s.subtitle}>
+          From template <strong>{detail.fromTemplate}</strong>
+          {detail.template ? ` (revision ${detail.template.generation})` : ''}
+        </div>
+      )}
+
       {/* Budget bar */}
+      {detail.mode !== 'template' && (
       <div style={s.budgetWrap}>
         <div style={s.budgetLabel}>
           <span>Spend</span>
@@ -247,6 +261,7 @@ export function WorkflowView({ name, namespace }: Props) {
           <div style={{ ...s.budgetFill, width: `${budgetPct}%` }} />
         </div>
       </div>
+      )}
 
       {/* Loops */}
       {detail.sandboxPhase === 'Provisioning' && detail.phase === 'Running' && (
@@ -313,6 +328,11 @@ export function WorkflowView({ name, namespace }: Props) {
               </button>
               {inputOpen && <div id="input-body" style={s.stepOutputBody}>{selectedStep.input}</div>}
             </div>
+          )}
+
+          {/* Decision step: model telemetry instead of an agent run */}
+          {selectedStep.type === 'decision' && selectedStep.decision && (
+            <DecisionCard decision={selectedStep.decision} route={selectedStep.output} providerRef={selectedStep.providerRef} />
           )}
 
           {/* Clarification card */}
@@ -499,7 +519,9 @@ function StepCard({
       <div style={{ ...s.stepSpend, fontVariantNumeric: 'tabular-nums' }}>{step.spendUSD ? `$${step.spendUSD}` : ''}</div>
       <StatusBadge phase={step.phase} />
       <div style={s.stepName}>{step.name}</div>
-      {step.agentRef && <div style={s.stepAgent}>{step.agentRef}</div>}
+      {step.type === 'decision'
+        ? <div style={s.stepAgent}>Decision · {step.decision?.model || step.providerRef}</div>
+        : step.agentRef && <div style={s.stepAgent}>{step.agentRef}</div>}
       {loop && (
         <div style={s.stepLoop}>
           <Icon icon={ICON.retry} size={11} ariaHidden={true} /> pass {(step.iteration ?? 0) + 1}/{loop.maxIterations}
