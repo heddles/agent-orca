@@ -18,7 +18,7 @@ import { Dialog } from '../lib/dialog'
 import { armWords, isActive, STATUS_VARIANT, STATUS_WORDS, usd, when } from '../lib/evalFormat'
 import { Section } from '../lib/layout'
 import { DSButton, DSChip } from '../lib/primitives'
-import { experimentPath } from '../lib/routes'
+import { experimentPath, experimentsListPath } from '../lib/routes'
 import { Field, field } from './BuilderParts'
 import { table, td, th } from './EvalDatasets'
 
@@ -267,9 +267,14 @@ export function DatasetReplayDialog({ dataset, onClose }: { dataset: EvalDataset
   )
 }
 
+/** How many runs the preview shows; the rest are in the experiments list it links to. */
+export const RUNS_PREVIEW = 5
+
 /**
- * Persistent, auto-polling table of dataset runs/experiments attributed either to one
- * dataset (`datasetId`) or to one workflow template (`workflowTemplate`).
+ * The most recent dataset runs (experiments) of one dataset (`datasetId`) or one
+ * workflow template (`workflowTemplate`), auto-polling while one is active. It is a
+ * preview: the experiments list under Evaluate is the one place for all of them,
+ * and the section links there, narrowed to this dataset or template.
  */
 export function DatasetRunsSection({
   datasetId,
@@ -283,7 +288,9 @@ export function DatasetRunsSection({
   title?: string
 }) {
   const [runs, setRuns] = useState<Experiment[] | null>(null)
+  const [total, setTotal] = useState(0)
   const [error, setError] = useState('')
+  const allPath = experimentsListPath(workflowTemplate ? { kind: 'workflow', template: workflowTemplate } : { datasetId })
 
   const load = useCallback(() => {
     let live = true
@@ -295,6 +302,7 @@ export function DatasetRunsSection({
           : res.experiments
         setRuns(filtered)
         setError('')
+        setTotal(filtered.length)
       })
       .catch((e: unknown) => {
         if (live) { setError(describeEvalError(e)); setRuns((old) => old ?? []) }
@@ -312,7 +320,10 @@ export function DatasetRunsSection({
   }, [anyActive, load])
 
   return (
-    <Section title={title}>
+    <Section
+      title={title}
+      actions={<Link to={allPath} style={s.link}>{total > RUNS_PREVIEW ? `See all ${total} in Experiments` : 'See in Experiments'}</Link>}
+    >
       {error && <p role="alert" style={field.error}>Could not load runs: {error}</p>}
       {!runs ? (
         <div role="status" style={{ color: ds.textMuted, fontSize: 13 }}>Loading runs…</div>
@@ -338,7 +349,7 @@ export function DatasetRunsSection({
             </tr>
           </thead>
           <tbody>
-            {runs.map((e) => {
+            {runs.slice(0, RUNS_PREVIEW).map((e) => {
               const frac = e.resultsTotal > 0 ? Math.min(1, e.resultsDone / e.resultsTotal) : 0
               return (
                 <tr key={e.id}>

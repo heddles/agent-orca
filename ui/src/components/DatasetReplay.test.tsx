@@ -168,5 +168,24 @@ describe('DatasetReplayForm & DatasetRunsSection', () => {
     expect(screen.getByText('150 of 600')).toBeInTheDocument()
     expect(screen.getByText('workflow soc-triage (alert_json)')).toBeInTheDocument()
     expect(screen.getByText('50')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'See in Experiments' })).toHaveAttribute('href', '/evaluate/experiments?dataset=6')
+  })
+
+  it('is a preview: shows the latest five and sends the rest to the experiments list', async () => {
+    const base = (await mockListExperiments()).experiments[0]
+    mockListExperiments.mockResolvedValue({
+      experiments: Array.from({ length: 7 }, (_, i) => ({ ...base, id: 100 + i, name: `run ${i}` })),
+      nextCursor: '',
+    })
+    render(
+      <MemoryRouter>
+        <DatasetRunsSection workflowTemplate="soc-triage" namespace="default" title="Recent dataset runs" />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByRole('link', { name: 'See all 7 in Experiments' })).toHaveAttribute(
+      'href',
+      '/evaluate/experiments?kind=workflow&template=soc-triage',
+    )
+    expect(screen.getAllByRole('link', { name: /^run \d$/ })).toHaveLength(5)
   })
 })

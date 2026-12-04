@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, useLocation } from 'react-router'
 
 const mockGetMe = vi.fn()
 vi.mock('../api/fleet', () => ({ getMe: () => mockGetMe() }))
 
-import { EvalExperiments, armFromDraft } from './EvalExperiments'
+import { EvalExperiments, armFromDraft, filterFromParams, matchesFilter } from './EvalExperiments'
 import { EvalExperimentDetail } from './EvalExperimentDetail'
 import { EvalReview } from './EvalReview'
 
@@ -86,8 +86,57 @@ describe('armFromDraft', () => {
   })
 })
 
+const WF_EXP = {
+  ...EXP, id: 12, name: 'Replay soc-triage-dev-smoke -> soc-triage', datasetId: 6,
+  arms: [{ label: 'workflow', kind: 'workflow', workflowTemplate: 'soc-triage', inputParam: 'alert_json', decisionOutcomes: { close: 'benign' } }],
+}
+const OTHER_WF_EXP = { ...WF_EXP, id: 13, name: 'phishing replay', arms: [{ label: 'workflow', kind: 'workflow', workflowTemplate: 'phish' }] }
+
+function Where() {
+  const l = useLocation()
+  return <div data-testid="where">{l.pathname}{l.search}</div>
+}
+
+describe('experiment filters', () => {
+  it('read the URL and match by arm kind, template and dataset', () => {
+    const f = filterFromParams(new URLSearchParams('kind=workflow&template=soc-triage&dataset=6'))
+    expect(f).toEqual({ kind: 'workflow', template: 'soc-triage', datasetId: 6 })
+    expect(matchesFilter(WF_EXP as never, f)).toBe(true)
+    expect(matchesFilter(OTHER_WF_EXP as never, f)).toBe(false)
+    expect(matchesFilter(EXP as never, { kind: 'agent' })).toBe(true) // an arm with no kind is an agent arm
+    expect(matchesFilter(EXP as never, { kind: 'workflow' })).toBe(false)
+    expect(filterFromParams(new URLSearchParams('kind=bogus&dataset=x'))).toEqual({ kind: undefined, template: undefined, datasetId: undefined })
+  })
+})
+
 describe('EvalExperiments', () => {
-  const setup = () => render(<MemoryRouter><EvalExperiments /></MemoryRouter>)
+  const setup = (url = '/evaluate/experiments') => render(<MemoryRouter initialEntries={[url]}><EvalExperiments /><Where /></MemoryRouter>)
+
+  it('is the one list for workflow runs too: a link narrows it to a template', async () => {
+    routes['GET /api/evals/experiments'] = { status: 200, body: { experiments: [EXP, WF_EXP, OTHER_WF_EXP] } }
+    setup('/evaluate/experiments?kind=workflow&template=soc-triage')
+    expect(await screen.findByRole('link', { name: 'Replay soc-triage-dev-smoke -> soc-triage' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'v2 check' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'phishing replay' })).not.toBeInTheDocument()
+    expect(screen.getByText('workflow soc-triage (alert_json), close counts as benign')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Workflows' })).toHaveAttribute('aria-pressed', 'true')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Stop filtering by workflow soc-triage' }))
+    expect(await screen.findByRole('link', { name: 'phishing replay' })).toBeInTheDocument()
+    expect(screen.getByTestId('where')).toHaveTextContent('/evaluate/experiments?kind=workflow')
+
+    await userEvent.click(screen.getByRole('button', { name: 'All' }))
+    expect(await screen.findByRole('link', { name: 'v2 check' })).toBeInTheDocument()
+    expect(screen.getByTestId('where').textContent).toBe('/evaluate/experiments')
+  })
+
+  it('asks the server for one dataset and offers the way back when nothing matches', async () => {
+    routes['GET /api/evals/experiments'] = { status: 200, body: { experiments: [EXP] } }
+    setup('/evaluate/experiments?kind=decisionModel&dataset=7')
+    expect(await screen.findByText(/No experiments match/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Show all experiments' })).toHaveAttribute('href', '/evaluate/experiments')
+    expect(calls.some((c) => c.url.includes('datasetId=7'))).toBe(true)
+  })
 
   it('lists experiments with status, progress and a link', async () => {
     routes['GET /api/evals/experiments'] = { status: 200, body: { experiments: [EXP] } }
