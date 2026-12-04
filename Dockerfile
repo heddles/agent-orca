@@ -23,6 +23,7 @@ COPY internal/acpfs/ internal/acpfs/
 COPY internal/agentrefs/ internal/agentrefs/
 COPY internal/apiserver/ internal/apiserver/
 COPY internal/checkpoint/ internal/checkpoint/
+COPY internal/compute/ internal/compute/
 COPY internal/connections/ internal/connections/
 COPY internal/controller/ internal/controller/
 COPY internal/dispatch/*.go internal/dispatch/

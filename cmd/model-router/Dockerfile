@@ -15,6 +15,7 @@ RUN go mod download
 COPY api/v1alpha1/ api/v1alpha1/
 COPY cmd/model-router/ cmd/model-router/
 COPY internal/acpfs/ internal/acpfs/
+COPY internal/compute/ internal/compute/
 COPY internal/executor/ internal/executor/
 COPY internal/framework/ internal/framework/
 COPY internal/mcp/ internal/mcp/
