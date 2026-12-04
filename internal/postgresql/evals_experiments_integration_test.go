@@ -52,7 +52,7 @@ func TestEvalExperimentsAgainstPostgres(t *testing.T) {
 
 	// Refusals.
 	bad := map[string]EvalExperiment{
-		"one arm":        {DatasetID: d.ID, Arms: twoArms()[:1], BudgetUSD: 1, CreatedBy: evalUser},
+		"no arms":        {DatasetID: d.ID, BudgetUSD: 1, CreatedBy: evalUser},
 		"same arm twice": {DatasetID: d.ID, Arms: []EvalArm{{Label: "a", Agent: "x"}, {Label: "b", Agent: "x"}}, BudgetUSD: 1, CreatedBy: evalUser},
 		"no budget":      {DatasetID: d.ID, Arms: twoArms(), CreatedBy: evalUser},
 		"over cap":       {DatasetID: d.ID, Arms: twoArms(), BudgetUSD: 26, CreatedBy: evalUser},
@@ -71,9 +71,10 @@ func TestEvalExperimentsAgainstPostgres(t *testing.T) {
 		t.Errorf("too many cases: %v", err)
 	}
 
-	// At most two active experiments per tenant.
-	if _, err := s.CreateEvalExperiment(ctx, EvalExperiment{DatasetID: d.ID, Arms: twoArms(), BudgetUSD: 1, CreatedBy: evalUser}, lim); err != nil {
-		t.Fatal(err)
+	// At most two active experiments per tenant. The second is a one-arm
+	// benchmark, which is a valid experiment.
+	if _, err := s.CreateEvalExperiment(ctx, EvalExperiment{DatasetID: d.ID, Arms: twoArms()[:1], BudgetUSD: 1, CreatedBy: evalUser}, lim); err != nil {
+		t.Fatalf("one-arm benchmark: %v", err)
 	}
 	if _, err := s.CreateEvalExperiment(ctx, EvalExperiment{DatasetID: d.ID, Arms: twoArms(), BudgetUSD: 1, CreatedBy: evalUser}, lim); !errors.Is(err, ErrTooManyExperiments) {
 		t.Fatalf("third experiment: %v", err)
