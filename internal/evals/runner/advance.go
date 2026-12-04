@@ -524,35 +524,12 @@ func (r *Runner) start(ctx context.Context, st *state, lim tenantLimits, all []s
 		}
 		arm := st.armBy[s.arm]
 		kind := arm.EffectiveKind()
-		if kind == postgresql.EvalArmKindWorkflow {
-			wf := st.latestWorkflow(s)
-			if wf != nil && !isWorkflowTerminal(wf) {
-				continue
-			}
-			if wf == nil && st.siblingSkipped(s) {
-				if err := r.recordSkipped(ctx, st, s, "the paired arm was skipped for this case"); err != nil {
-					return "", err
-				}
-				continue
-			}
-		} else if kind == postgresql.EvalArmKindDecisionModel {
-			if st.siblingSkipped(s) {
-				if err := r.recordSkipped(ctx, st, s, "the paired arm was skipped for this case"); err != nil {
-					return "", err
-				}
-				continue
-			}
-		} else {
-			run := st.latest(s)
-			if run != nil && !isTerminal(run) {
-				continue
-			}
-			if run == nil && st.siblingSkipped(s) {
-				if err := r.recordSkipped(ctx, st, s, "the paired arm was skipped for this case"); err != nil {
-					return "", err
-				}
-				continue
-			}
+		wait, err := r.slotBusy(ctx, st, s, kind)
+		if err != nil {
+			return "", err
+		}
+		if wait {
+			continue
 		}
 		if inflight >= perExp || tenantActive >= perTenant {
 			return "", nil
@@ -573,38 +550,70 @@ func (r *Runner) start(ctx context.Context, st *state, lim tenantLimits, all []s
 				return "", nil
 			}
 		}
-		switch kind {
-		case postgresql.EvalArmKindWorkflow:
-			attempt := 0
-			if wf := st.latestWorkflow(s); wf != nil {
-				attempt = workflowAttemptOf(wf) + 1
-			}
-			if err := r.createWorkflowRun(ctx, st, lim, arm, st.armIndex[s.arm], s, attempt, c); err != nil {
-				return "", err
-			}
-			inflight++
-			tenantActive++
-			committed += c
-		case postgresql.EvalArmKindDecisionModel:
-			if err := r.runDecisionSlot(ctx, st, arm, s, c); err != nil {
-				return "", err
-			}
-			// Count toward per-tick concurrency cap so huge datasets yield between ticks.
-			inflight++
-		default:
-			attempt := 0
-			if run := st.latest(s); run != nil {
-				attempt = attemptOf(run) + 1
-			}
-			if err := r.createRun(ctx, st, lim, s, attempt, c); err != nil {
-				return "", err
-			}
-			inflight++
+		started, err := r.launch(ctx, st, lim, arm, s, c)
+		if err != nil {
+			return "", err
+		}
+		inflight++
+		if started {
 			tenantActive++
 			committed += c
 		}
 	}
 	return "", nil
+}
+
+// slotBusy reports whether a slot is not to be started now: its run is still
+// going, or it was recorded skipped because its paired arm was skipped.
+func (r *Runner) slotBusy(ctx context.Context, st *state, s slot, kind string) (bool, error) {
+	skipPaired := func() (bool, error) {
+		return true, r.recordSkipped(ctx, st, s, "the paired arm was skipped for this case")
+	}
+	switch kind {
+	case postgresql.EvalArmKindWorkflow:
+		wf := st.latestWorkflow(s)
+		if wf != nil && !isWorkflowTerminal(wf) {
+			return true, nil
+		}
+		if wf == nil && st.siblingSkipped(s) {
+			return skipPaired()
+		}
+	case postgresql.EvalArmKindDecisionModel:
+		if st.siblingSkipped(s) {
+			return skipPaired()
+		}
+	default:
+		run := st.latest(s)
+		if run != nil && !isTerminal(run) {
+			return true, nil
+		}
+		if run == nil && st.siblingSkipped(s) {
+			return skipPaired()
+		}
+	}
+	return false, nil
+}
+
+// launch starts one slot with a spend cap of capUSD. started is true when it
+// left a run in flight (a decision-model slot is called and recorded at once).
+func (r *Runner) launch(ctx context.Context, st *state, lim tenantLimits, arm postgresql.EvalArm, s slot, capUSD float64) (started bool, err error) {
+	switch arm.EffectiveKind() {
+	case postgresql.EvalArmKindWorkflow:
+		attempt := 0
+		if wf := st.latestWorkflow(s); wf != nil {
+			attempt = workflowAttemptOf(wf) + 1
+		}
+		return true, r.createWorkflowRun(ctx, st, lim, arm, st.armIndex[s.arm], s, attempt, capUSD)
+	case postgresql.EvalArmKindDecisionModel:
+		// Counted toward the per-tick cap by the caller, so huge datasets yield between ticks.
+		return false, r.runDecisionSlot(ctx, st, arm, s, capUSD)
+	default:
+		attempt := 0
+		if run := st.latest(s); run != nil {
+			attempt = attemptOf(run) + 1
+		}
+		return true, r.createRun(ctx, st, lim, s, attempt, capUSD)
+	}
 }
 
 func (r *Runner) createRun(ctx context.Context, st *state, lim tenantLimits, s slot, attempt int, capUSD float64) error {
