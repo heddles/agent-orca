@@ -18,6 +18,7 @@
  *   /evaluate/experiments, .../:id, .../:id/review   experiments, one experiment, its blind review queue
  *   /operate/{fleet,schedules,costs,routing,status}   Operate tabs (fleet is the default)
  *   /workflows[/:ns/:name]                    workflows (templates and runs; /operate/workflows redirects here)
+ *   /workflows/experiments/:id                an experiment that runs workflows, from the Workflows list
  *   /settings/providers[/:ns/:name]           model providers
  *   /settings/models[/:ns/:name]              model selection
  *   /settings/connections/{mcp,tools}/:ns/:name   MCP servers and tools
@@ -119,7 +120,7 @@ function ListPane({ tab }: { tab: ResourceTab }) {
 function ConfigDetailRoute() {
   const { pathname } = useLocation()
   const sel = selectionFromPath(pathname)
-  if (!sel || sel.kind === 'run' || sel.kind === 'deployment' || sel.kind === 'workflow') return <Navigate to={ROUTES.home} replace />
+  if (!sel || sel.kind === 'run' || sel.kind === 'deployment' || sel.kind === 'workflow' || sel.kind === 'experiment') return <Navigate to={ROUTES.home} replace />
   return <ConfigDetailView key={pathname} selection={sel} />
 }
 
@@ -396,6 +397,13 @@ function WorkflowRoute() {
   return <WorkflowView key={`${ns}/${name}`} namespace={ns} name={name} />
 }
 
+/** An experiment opened from the Workflows section's Experiments list. */
+function WorkflowExperimentRoute() {
+  const n = Number(useParams().id)
+  if (!Number.isInteger(n) || n <= 0) return <Navigate to={ROUTES.workflows} replace />
+  return <EvalExperimentDetail key={n} id={n} />
+}
+
 // ── Settings ─────────────────────────────────────────────────────────────────
 
 function SettingsLayout() {
@@ -495,7 +503,9 @@ export function AppRoutes() {
         </Route>
 
         <Route path="workflows" element={<WorkflowsLayout />}>
-          <Route index element={<SettingsIndex icon={ICON.workflow}>Pick a template to run it or see how alerts reach it, or pick a run to see its steps and decisions. If the list is empty, no workflows have been created yet.</SettingsIndex>} />
+          <Route index element={<SettingsIndex icon={ICON.workflow}>Pick a template to run it or see how alerts reach it, pick a run to see its steps and decisions, or pick an experiment to see how a dataset did on a workflow. If the list is empty, no workflows have been created yet.</SettingsIndex>} />
+          {/* Before :ns/:name, which would read it as namespace "experiments". */}
+          <Route path="experiments/:id" element={<WorkflowExperimentRoute />} />
           <Route path=":ns/:name" element={<WorkflowRoute />} />
         </Route>
 

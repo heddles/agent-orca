@@ -60,17 +60,24 @@ export const GATE_VARIANT: Record<GateStatus, 'success' | 'error' | 'neutral' | 
 export function armWords(a: ExperimentArm): string {
   if (a.kind === 'workflow') {
     const param = a.inputParam ? ` (${a.inputParam})` : ''
-    return `workflow ${a.workflowTemplate ?? ''}${param}`
+    return `workflow ${a.workflowTemplate ?? ''}${param}${outcomeWords(a)}`
   }
   if (a.kind === 'decisionModel') {
     const qt = a.question?.type ? ` (${a.question.type})` : ''
-    return `decision model ${a.modelProvider ?? ''}${qt}`
+    return `decision model ${a.modelProvider ?? ''}${qt}${outcomeWords(a)}`
   }
   const parts = [a.agent ?? '']
   if (a.revision) parts.push(`at revision ${a.revision}`)
   else if (!a.modelProvider) parts.push('(live)')
   if (a.modelProvider) parts.push(`on ${a.modelProvider}`)
   return parts.join(' ')
+}
+
+/** ", close counts as benign" for an arm graded by decision outcomes. */
+function outcomeWords(a: ExperimentArm): string {
+  const pairs = Object.entries(a.decisionOutcomes ?? {})
+  if (pairs.length === 0) return ''
+  return ', ' + pairs.map(([route, ref]) => `${route} counts as ${ref}`).join(', ')
 }
 
 export const armLabel = (a: ExperimentArm, i: number) => a.label || `arm${i + 1}`

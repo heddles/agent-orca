@@ -12,6 +12,8 @@ import {
   type AgentDeploymentSummary,
   type AgentWorkflowSummary,
 } from '../api/sse'
+import { listExperiments, type Experiment } from '../api/evals'
+import { STATUS_WORDS, isActive } from '../lib/evalFormat'
 import { StatusBadge } from './StatusBadge'
 import { PHASE_COLOR } from '../lib/phaseColors'
 import { DESIGN, ds } from '../lib/designSystem'
@@ -29,6 +31,18 @@ export type ResourceSelection =
   | { kind: 'modelprovider'; name: string; namespace: string }
   | { kind: 'knowledgebase'; name: string; namespace: string }
   | { kind: 'modelselector'; name: string; namespace: string }
+  /** An evaluation experiment shown in the Workflows section; name is its id. */
+  | { kind: 'experiment'; name: string; namespace: string }
+
+type WorkflowListMode = 'workflow' | 'template' | 'experiment'
+
+const WORKFLOW_MODE_WORDS: Record<WorkflowListMode, string> = { workflow: 'Runs', template: 'Templates', experiment: 'Experiments' }
+
+const experimentTitle = (e: Experiment) => e.name || `Experiment #${e.id}`
+
+/** The workflow templates an experiment runs, for its list line. */
+const experimentTemplates = (e: Experiment) =>
+  e.arms.filter((a) => a.kind === 'workflow').map((a) => a.workflowTemplate ?? '').join(', ')
 
 interface Props {
   tab: ResourceTab
@@ -97,11 +111,12 @@ export function ResourceList({ tab, namespace = 'default', selection, onSelect }
   const [runs, setRuns] = useState<AgentRunSummary[]>([])
   const [deployments, setDeployments] = useState<AgentDeploymentSummary[]>([])
   const [workflows, setWorkflows] = useState<AgentWorkflowSummary[]>([])
+  const [experiments, setExperiments] = useState<Experiment[]>([])
   const [deployCosts, setDeployCosts] = useState<Record<string, string>>({})
   const [loading, setLoading] = useState(false)
   const [filterText, setFilterText] = useState('')
-  // Workflows show runs by default; templates are one click away.
-  const [wfMode, setWfMode] = useState<'workflow' | 'template'>('workflow')
+  // Workflows show runs by default; templates and experiments are one click away.
+  const [wfMode, setWfMode] = useState<WorkflowListMode>(() => (selection?.kind === 'experiment' ? 'experiment' : 'workflow'))
 
   const groupKeys = [...PHASE_GROUPS.map((g) => g.label), 'Other']
   const { open, toggle } = useAccordionState(groupKeys)
@@ -131,6 +146,10 @@ export function ResourceList({ tab, namespace = 'default', selection, onSelect }
             }),
           )
           setDeployCosts(costs)
+        } else if (wfMode === 'experiment') {
+          // Experiments that run a workflow arm: dataset replays and comparisons.
+          const { experiments: all } = await listExperiments({ namespace, limit: 100 })
+          setExperiments(all.filter((e) => e.arms.some((a) => a.kind === 'workflow')))
         } else {
           const data = await listWorkflows(namespace, { mode: wfMode })
           data.sort((a, b) => (b.startTime ?? '').localeCompare(a.startTime ?? '') || a.name.localeCompare(b.name))
@@ -152,7 +171,7 @@ export function ResourceList({ tab, namespace = 'default', selection, onSelect }
     setFilterText('')
   }, [tab])
 
-  if (loading && runs.length === 0 && deployments.length === 0 && workflows.length === 0) {
+  if (loading && runs.length === 0 && deployments.length === 0 && workflows.length === 0 && experiments.length === 0) {
     return <div style={s.loading}>Loading…</div>
   }
 
@@ -274,19 +293,59 @@ export function ResourceList({ tab, namespace = 'default', selection, onSelect }
   // workflows
   const wfToggle = (
     <div role="group" aria-label="Workflow kind" style={s.segmented}>
-      {(['workflow', 'template'] as const).map((m) => (
+      {(['workflow', 'template', 'experiment'] as const).map((m) => (
         <button
           key={m}
           type="button"
           aria-pressed={wfMode === m}
           style={{ ...s.segment, ...(wfMode === m ? s.segmentActive : {}) }}
-          onClick={() => { if (m !== wfMode) { setWorkflows([]); setWfMode(m) } }}
+          onClick={() => { if (m !== wfMode) { setWorkflows([]); setExperiments([]); setWfMode(m) } }}
         >
-          {m === 'workflow' ? 'Runs' : 'Templates'}
+          {WORKFLOW_MODE_WORDS[m]}
         </button>
       ))}
     </div>
   )
+  if (wfMode === 'experiment') {
+    const shown = q
+      ? experiments.filter((e) => experimentTitle(e).toLowerCase().includes(q) || experimentTemplates(e).toLowerCase().includes(q))
+      : experiments
+    const groups: { label: string; color: string; items: Experiment[] }[] = [
+      { label: 'Active', color: PHASE_COLOR['Running'], items: shown.filter(isActive) },
+      { label: 'Finished', color: PHASE_COLOR['Succeeded'], items: shown.filter((e) => !isActive(e)) },
+    ]
+    return (
+      <div style={s.list}>
+        {wfToggle}
+        {filterInput}
+        {shown.length === 0 && (
+          <div style={s.empty}>
+            {q ? 'No experiments match your filter.' : 'No workflow experiments yet. Run a dataset on a workflow template to start one.'}
+          </div>
+        )}
+        {groups.map((g) => g.items.length > 0 && (
+          <Accordion key={g.label} label={g.label} count={g.items.length} color={g.color} open={open[g.label] ?? true} onToggle={() => toggle(g.label)}>
+            {g.items.map((e) => {
+              const active = selection?.kind === 'experiment' && selection.name === String(e.id)
+              return (
+                <button
+                  key={e.id}
+                  type="button"
+                  style={{ ...s.item, ...(active ? s.itemActive : {}) }}
+                  onClick={() => onSelect({ kind: 'experiment', name: String(e.id), namespace: e.namespace })}
+                >
+                  <div style={s.itemName}>{experimentTitle(e)}</div>
+                  <div style={s.itemSub}>
+                    {experimentTemplates(e)} · {e.resultsDone} of {e.resultsTotal} · {STATUS_WORDS[e.status] ?? e.status}
+                  </div>
+                </button>
+              )
+            })}
+          </Accordion>
+        ))}
+      </div>
+    )
+  }
   const filtered = q ? workflows.filter((w) => w.name.toLowerCase().includes(q)) : workflows
   if (wfMode === 'template') {
     return (

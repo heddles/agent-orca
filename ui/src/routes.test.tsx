@@ -36,6 +36,7 @@ vi.mock('./components/RunView', () => ({ RunView: (p: { runId: string; namespace
 vi.mock('./components/RunHistoryDetailView', () => ({ RunHistoryDetailView: (p: { runId: string; namespace: string }) => <div>view:archived-run {p.namespace}/{p.runId}</div> }))
 vi.mock('./components/DeploymentView', () => ({ DeploymentView: (p: { name: string }) => <div>view:published {p.name}</div> }))
 vi.mock('./components/WorkflowView', () => ({ WorkflowView: (p: { name: string }) => <div>view:workflow {p.name}</div> }))
+vi.mock('./components/EvalExperimentDetail', () => ({ EvalExperimentDetail: (p: { id: number }) => <div>view:experiment {p.id}</div> }))
 vi.mock('./components/EventSources', () => ({ EventSources: () => <div>view:event-sources</div> }))
 vi.mock('./components/ConfigDetailView', () => ({ ConfigDetailView: (p: { selection: { kind: string; name: string } }) => <div>view:config {p.selection.kind} {p.selection.name}</div> }))
 vi.mock('./components/ResourceList', () => ({
@@ -96,6 +97,7 @@ describe('deep links', () => {
     ['/operate/routing', 'view:routing'],
     ['/operate/status', 'view:status'],
     ['/workflows/team-a/flow', 'view:workflow flow'],
+    ['/workflows/experiments/9', 'view:experiment 9'],
     ['/settings/providers/team-a/anthropic', 'view:config modelprovider anthropic'],
     ['/settings/models/team-a/auto', 'view:config modelselector auto'],
     ['/settings/connections/mcp/team-a/github', 'view:config mcpserver github'],
@@ -185,6 +187,12 @@ describe('index redirects', () => {
     renderAt('/operate/workflows/team-a/flow')
     expect(await screen.findByText('view:workflow flow')).toBeInTheDocument()
     expect(where()).toBe('/workflows/team-a/flow')
+  })
+
+  it('opens an experiment inside Workflows, with the list showing it selected', async () => {
+    renderAt('/workflows/experiments/9')
+    expect(await screen.findByText('view:experiment 9')).toBeInTheDocument()
+    expect(screen.getByText('list:workflows selected:9')).toBeInTheDocument()
   })
 
   it('/workflows lists workflows for a viewer', async () => {

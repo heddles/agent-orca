@@ -44,6 +44,7 @@ export function DatasetReplayForm({ dataset, workflowTemplate, onClose }: FormPr
   const [batchSize, setBatchSize] = useState('10')
   const [budgetUsd, setBudgetUsd] = useState('25')
   const [outputStep, setOutputStep] = useState('')
+  const [outcomes, setOutcomes] = useState<OutcomeRow[]>([{ route: '', reference: '' }])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -101,6 +102,11 @@ export function DatasetReplayForm({ dataset, workflowTemplate, onClose }: FormPr
       setError('Budget must be more than zero.')
       return
     }
+    const mapped = outcomesOf(outcomes)
+    if (typeof mapped === 'string') {
+      setError(mapped)
+      return
+    }
     setBusy(true)
     setError('')
     try {
@@ -111,6 +117,7 @@ export function DatasetReplayForm({ dataset, workflowTemplate, onClose }: FormPr
         outputStep: outputStep.trim() || undefined,
         batchSize: batchNum,
         budgetUsd: budgetNum,
+        decisionOutcomes: mapped,
       })
       onClose?.()
       navigate(experimentPath(res.experimentId))
@@ -171,6 +178,7 @@ export function DatasetReplayForm({ dataset, workflowTemplate, onClose }: FormPr
       <Field label="Output step (optional)" help="Leave empty to capture the last step that succeeded.">
         {(p) => <input {...p} style={field.control} value={outputStep} placeholder="e.g. tier2" onChange={(e) => setOutputStep(e.target.value)} />}
       </Field>
+      <DecisionOutcomesEditor rows={outcomes} onChange={setOutcomes} />
 
       {error && <p role="alert" style={field.error}>{error}</p>}
 
@@ -181,6 +189,73 @@ export function DatasetReplayForm({ dataset, workflowTemplate, onClose }: FormPr
         {onClose && <DSButton type="button" variant="ghost" onClick={onClose}>Cancel</DSButton>}
       </div>
     </form>
+  )
+}
+
+interface OutcomeRow { route: string; reference: string }
+
+/**
+ * Turns the editor rows into decisionOutcomes: undefined when none is filled in,
+ * or a message when a row is half filled or a route repeats.
+ */
+export function outcomesOf(rows: OutcomeRow[]): Record<string, string> | undefined | string {
+  const out: Record<string, string> = {}
+  for (const r of rows) {
+    const route = r.route.trim()
+    const reference = r.reference.trim()
+    if (!route && !reference) continue
+    if (!route || !reference) return 'Each decision outcome needs both a route and the reference it counts as.'
+    if (route in out) return `The route "${route}" is mapped twice.`
+    out[route] = reference
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+/**
+ * Decision outcomes: when a decision step ends a case (for example a classifier
+ * routes it to "close"), the output is a route label, not an answer the dataset's
+ * graders can check. Each row says which case reference that route stands for.
+ */
+function DecisionOutcomesEditor({ rows, onChange }: { rows: OutcomeRow[]; onChange: (rows: OutcomeRow[]) => void }) {
+  const set = (i: number, patch: Partial<OutcomeRow>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+  return (
+    <fieldset style={s.fieldset}>
+      <legend style={s.legend}>Decision outcomes (optional)</legend>
+      <p style={s.help}>
+        When a decision step ends a case, its output is a route such as <code>close</code>, not an answer. Say which
+        reference each route counts as: the case passes when it matches the case&apos;s reference, and the dataset&apos;s
+        graders are not applied to the route. Unmapped routes fail.
+      </p>
+      {rows.map((r, i) => (
+        <div key={i} style={s.outcomeRow}>
+          <input
+            aria-label={`Decision route ${i + 1}`}
+            style={field.control}
+            placeholder="route, e.g. close"
+            value={r.route}
+            onChange={(e) => set(i, { route: e.target.value })}
+          />
+          <span aria-hidden="true" style={s.arrow}>counts as</span>
+          <input
+            aria-label={`Reference for route ${i + 1}`}
+            style={field.control}
+            placeholder="reference, e.g. benign"
+            value={r.reference}
+            onChange={(e) => set(i, { reference: e.target.value })}
+          />
+          {rows.length > 1 && (
+            <DSButton type="button" variant="ghost" aria-label={`Remove decision outcome ${i + 1}`} onClick={() => onChange(rows.filter((_, j) => j !== i))}>
+              Remove
+            </DSButton>
+          )}
+        </div>
+      ))}
+      <div>
+        <DSButton type="button" variant="ghost" onClick={() => onChange([...rows, { route: '', reference: '' }])}>
+          Add outcome
+        </DSButton>
+      </div>
+    </fieldset>
   )
 }
 
@@ -299,4 +374,9 @@ const s: Record<string, CSSProperties> = {
   grid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 },
   row: { display: 'flex', gap: 8, alignItems: 'center' },
   link: { color: ds.accent, fontWeight: 600, textDecoration: 'none' },
+  fieldset: { border: `1px solid ${ds.border}`, borderRadius: 6, padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6, margin: 0 },
+  legend: { fontSize: 13, fontWeight: 600, padding: '0 4px' },
+  help: { margin: 0, fontSize: 12, color: ds.textSecondary },
+  outcomeRow: { display: 'grid', gridTemplateColumns: '1fr auto 1fr auto', gap: 6, alignItems: 'center' },
+  arrow: { fontSize: 12, color: ds.textMuted },
 }

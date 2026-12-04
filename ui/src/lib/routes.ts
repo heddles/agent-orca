@@ -53,6 +53,8 @@ export const agentRunsPath = (agent: string) => `/runs?agent=${enc(agent)}`
 /** An archived run (read from the history store). */
 export const archivedRunPath = (ns: string, name: string) => `/runs/history/${enc(ns)}/${enc(name)}`
 export const workflowPath = (ns: string, name: string) => `/workflows/${enc(ns)}/${enc(name)}`
+/** An experiment that runs workflows, opened from the Workflows section. */
+export const workflowExperimentPath = (id: number | string) => `/workflows/experiments/${enc(String(id))}`
 export const providerPath = (ns: string, name: string) => `/settings/providers/${enc(ns)}/${enc(name)}`
 export const modelSelectorPath = (ns: string, name: string) => `/settings/models/${enc(ns)}/${enc(name)}`
 export const mcpServerPath = (ns: string, name: string) => `/settings/connections/mcp/${enc(ns)}/${enc(name)}`
@@ -65,6 +67,7 @@ export function pathForSelection(sel: ResourceSelection): string {
     case 'run': return liveRunPath(sel.namespace, sel.name)
     case 'deployment': return publishedAgentPath(sel.namespace, sel.name)
     case 'workflow': return workflowPath(sel.namespace, sel.name)
+    case 'experiment': return workflowExperimentPath(sel.name)
     case 'agent': return agentPath(sel.namespace, sel.name)
     case 'tool': return toolPath(sel.namespace, sel.name)
     case 'mcpserver': return mcpServerPath(sel.namespace, sel.name)
@@ -128,6 +131,9 @@ const SELECTION_PATTERNS: [RegExp, ResourceSelection['kind']][] = [
 
 /** The resource a detail URL points at, so list panes can highlight it. */
 export function selectionFromPath(pathname: string): ResourceSelection | null {
+  // Before the workflow pattern, which would read it as namespace "experiments".
+  const exp = /^\/workflows\/experiments\/(\d+)$/.exec(pathname)
+  if (exp) return { kind: 'experiment', namespace: '', name: exp[1] }
   for (const [re, kind] of SELECTION_PATTERNS) {
     const m = re.exec(pathname)
     if (m) return { kind, namespace: decodeURIComponent(m[1]), name: decodeURIComponent(m[2]) }

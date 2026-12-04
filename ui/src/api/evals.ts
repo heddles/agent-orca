@@ -168,6 +168,8 @@ export interface DatasetReplayRequest {
   budgetUsd?: number
   runBudgetUsd?: number
   timeoutSeconds?: number
+  /** The case reference each decision route stands for, e.g. { close: 'benign' }. */
+  decisionOutcomes?: Record<string, string>
 }
 
 export interface DatasetReplayResponse {
@@ -296,6 +298,13 @@ export interface ExperimentArm {
   /** For kind === "decisionModel". */
   question?: DecisionQuestionSpec
   route?: DecisionRouteRuleSpec[]
+  /**
+   * For workflow and decisionModel arms: the case reference each decision route
+   * stands for, e.g. { close: 'benign' }. A case a decision step ends passes when
+   * its route maps to the case's reference; the dataset's graders are not applied
+   * to the route label.
+   */
+  decisionOutcomes?: Record<string, string>
 }
 
 export interface Interval { lo: number; hi: number }
