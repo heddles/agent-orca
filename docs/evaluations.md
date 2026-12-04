@@ -222,6 +222,7 @@ The dataset needs at least one grader (409 otherwise). Experiments need PostgreS
 | `GET /api/evals/experiments/{id}` | viewer |
 | `GET /api/evals/experiments/{id}/results` (`?arm=`, `?caseId=`, `?limit=`, `?cursor=`) | viewer |
 | `GET /api/evals/experiments/{id}/summary` | viewer |
+| `GET /api/evals/experiments/{id}/export` (`?arm=`; the results as JSON lines, see [Exporting results](#exporting-results); audited as `export`, no text) | builder |
 | `POST /api/evals/experiments/{id}/cancel` | builder, audited |
 
 Another tenant's experiment, or one in a workspace the caller may not use, is a 404. Audit rows (kind `EvalExperiment`) hold the experiment ID, dataset name, version and counts, never case or output text. Defaults: 1 repeat (at most 5), run timeout 600 s, concurrency 4 (at most 16), per-run cap `min($1, budget)`.
@@ -264,6 +265,22 @@ When an experiment ends `summary` holds `stoppedBy`, `partial`, `results`, `skip
 **How a case passes in the comparison.** It is the rule stored in `eval_results.case_pass` and `abstained` (`graders.CaseOutcome`), applied to the grades: every `required` grader passes and the weighted mean score of the other graders is at least 0.5 (a weight of 0 counts as 1), unless a grader abstained. So the comparison and the case verdict shown on a result agree. An abstained result is left out of its arm's pass rate and score, and its case out of the comparison, like a skipped one, but counted as `abstained`. With repeats a case abstains only when none of its repeats is usable. With repeats a case passes in an arm when more than half of its usable repeats pass. A run that failed or timed out is a failed case. An `invalid` judge reply is a failed grade with score 0.
 
 **What is left out, and counted.** A succeeded result with a grade in `error` (the grader could not run) or `pending_review` (a person has not labelled it) is left out of every figure of its arm, and so is its case from every comparison that involves that arm, because a result is judged on all its graders or on none. Nothing is guessed for it. The summary counts them (`excludedError`, `excludedPending`) so a number is never read without knowing how many results it leaves out; `skipped` counts the cases this leaves with nothing usable. Cancelled and skipped runs are left out the same way.
+
+### Exporting results
+
+`GET /api/evals/experiments/{id}/export` (the **Download results (JSONL)** button on an experiment) streams every result, one JSON object per line, for evaluating them with other tools. Each line stands alone: it carries the case it answers, so no join with the dataset is needed.
+
+| Field | What |
+|---|---|
+| `experimentId`, `datasetId`, `datasetVersion`, `caseId`, `arm`, `repeat` | where the result belongs |
+| `input`, `reference`, `referenceKind`, `tags` | the case, at the experiment's dataset version |
+| `outcome` | `pass`, `fail` or `abstain` for a graded run; `pending_review` or `error` while a grade waits for a person or could not be produced; `run_failed` for a run that failed or timed out; `not_run` for one cancelled or skipped |
+| `phase`, `error` | the run's phase and failure reason |
+| `output`, `toolCalls`, `costUsd`, `costIncomplete`, `latencyMs` | what the run answered and what it took |
+| `run` | `{namespace, name}` of the AgentRun or AgentWorkflow |
+| `grades` | each `{grader, kind, status, pass, score, notGraded, abstained, detail}` |
+
+It needs the builder role, like a dataset export, because it holds case inputs and agent outputs, and it is audited with no text. A result past `resultRetentionDays` has an empty output and no grades.
 
 ### Left out of production figures
 

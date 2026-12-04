@@ -39,6 +39,7 @@ import (
 //	GET  /api/evals/experiments                     viewer
 //	GET  /api/evals/experiments/{id}                viewer
 //	GET  /api/evals/experiments/{id}/results        viewer (paged)
+//	GET  /api/evals/experiments/{id}/export         builder, audited (JSON lines, evals_experiment_export_api.go)
 //	GET  /api/evals/experiments/{id}/summary        viewer (the stored summary, or a live partial one)
 //	POST /api/evals/experiments/{id}/cancel         builder, audited
 //	GET  /api/evals/experiments/{id}/review         viewer (the blind review queue, evals_review_api.go)
@@ -69,6 +70,7 @@ type evalExperimentStore interface {
 	RequestEvalCancel(ctx context.Context, id int64) (postgresql.EvalExperiment, error)
 	EvalSummaryRows(ctx context.Context, id int64) ([]compare.Row, error)
 	ListEvalExperimentResults(ctx context.Context, id int64, q postgresql.EvalExperimentResultQuery) ([]postgresql.EvalResult, error)
+	ListEvalExperimentCases(ctx context.Context, id int64) ([]postgresql.EvalCase, error)
 }
 
 func (s *UIServer) experimentSource() evalExperimentStore {
@@ -158,6 +160,8 @@ func (s *UIServer) handleEvalExperiment(w http.ResponseWriter, r *http.Request) 
 		s.getEvalExperiment(w, r, id)
 	case len(parts) == 2 && parts[1] == segResults && r.Method == http.MethodGet:
 		s.listEvalExperimentResults(w, r, id)
+	case len(parts) == 2 && parts[1] == segExport && r.Method == http.MethodGet:
+		s.exportEvalExperiment(w, r, id)
 	case len(parts) == 2 && parts[1] == segSummary && r.Method == http.MethodGet:
 		s.getEvalExperimentSummary(w, r, id)
 	case len(parts) == 2 && parts[1] == segCancel && r.Method == http.MethodPost:
@@ -174,7 +178,7 @@ func (s *UIServer) handleEvalExperiment(w http.ResponseWriter, r *http.Request) 
 }
 
 func isExperimentSeg(seg string) bool {
-	return seg == segResults || seg == segSummary || seg == segCancel || seg == segReview
+	return seg == segResults || seg == segSummary || seg == segCancel || seg == segReview || seg == segExport
 }
 
 type experimentRequest struct {

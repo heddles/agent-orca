@@ -2025,6 +2025,30 @@ paths:
                   nextCursor: { type: string }
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { description: Experiments need the PostgreSQL store and operator.evals.enabled }
+  /api/evals/experiments/{id}/export:
+    get:
+      tags: [evals]
+      summary: Download an experiment's results as JSON lines
+      description: >
+        Needs the builder role (case inputs and agent outputs are user data) and is
+        audited with no text. One result per line, in result order: experimentId,
+        datasetId, datasetVersion, caseId, arm, repeat; the case's input, reference,
+        referenceKind and tags; outcome (pass, fail, abstain, pending_review, error,
+        run_failed or not_run), phase, error, output, toolCalls, costUsd,
+        costIncomplete, latencyMs, run {namespace, name}; and grades, each {grader,
+        kind, status, pass, score, notGraded, abstained, detail}. A result past the
+        retention period has an empty output and no grades.
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: integer } }
+        - { in: query, name: arm, schema: { type: string }, description: Only this arm's results. }
+      responses:
+        '200':
+          description: the results, one JSON object per line
+          content:
+            application/x-ndjson:
+              schema: { type: string }
+        '403': { description: not a builder }
+        '404': { description: no such experiment in your workspaces }
   /api/evals/experiments/{id}/summary:
     get:
       tags: [evals]

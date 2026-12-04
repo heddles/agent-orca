@@ -505,7 +505,7 @@ func isJSONLines(r *http.Request) bool {
 		return false
 	}
 	switch mt {
-	case "application/x-ndjson", "application/ndjson", "application/jsonl", "application/x-jsonlines", "application/jsonlines":
+	case contentTypeJSONLines, "application/ndjson", "application/jsonl", "application/x-jsonlines", "application/jsonlines":
 		return true
 	}
 	return false
