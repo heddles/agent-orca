@@ -49,6 +49,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
+	"github.com/heddles/agent-orca/internal/dispatch/decision"
 	"github.com/heddles/agent-orca/internal/evals/compare"
 	"github.com/heddles/agent-orca/internal/postgresql"
 	"github.com/heddles/agent-orca/internal/tenancy"
@@ -128,6 +129,8 @@ type Config struct {
 	// Judges finds the model an llm grader names. Nil means no judge: an
 	// experiment whose dataset has an llm grader fails to start.
 	Judges JudgeResolver
+	// Decider evaluates decisionModel arms. Nil builds a ProviderDecider from kube.
+	Decider decision.Decider
 	// ResultRetentionDays is how long result outputs and grades are kept
 	// (EVALS_RESULT_RETENTION_DAYS). Zero or less keeps them for ever.
 	ResultRetentionDays int
@@ -369,6 +372,7 @@ func (r *Runner) Sweep(ctx context.Context) error {
 	var agents agentorcav1alpha1.AgentList
 	var selectors agentorcav1alpha1.ModelSelectorList
 	var runs agentorcav1alpha1.AgentRunList
+	var workflows agentorcav1alpha1.AgentWorkflowList
 	has := client.HasLabels{tenancy.LabelEvalExperiment}
 	if err := r.kube.List(ctx, &agents, has); err != nil {
 		return err
@@ -377,6 +381,9 @@ func (r *Runner) Sweep(ctx context.Context) error {
 		return err
 	}
 	if err := r.kube.List(ctx, &runs, has); err != nil {
+		return err
+	}
+	if err := r.kube.List(ctx, &workflows, has); err != nil {
 		return err
 	}
 	ids := map[int64]bool{}
@@ -394,6 +401,9 @@ func (r *Runner) Sweep(ctx context.Context) error {
 	}
 	for i := range runs.Items {
 		note(runs.Items[i].Labels)
+	}
+	for i := range workflows.Items {
+		note(workflows.Items[i].Labels)
 	}
 	if len(ids) == 0 {
 		return nil
@@ -426,6 +436,12 @@ func (r *Runner) Sweep(ctx context.Context) error {
 		run := &runs.Items[i]
 		if orphan(run.Labels) && !isTerminal(run) {
 			errs = append(errs, client.IgnoreNotFound(r.kube.Delete(ctx, run)))
+		}
+	}
+	for i := range workflows.Items {
+		wf := &workflows.Items[i]
+		if orphan(wf.Labels) && !isWorkflowTerminal(wf) {
+			errs = append(errs, client.IgnoreNotFound(r.kube.Delete(ctx, wf)))
 		}
 	}
 	return errors.Join(errs...)

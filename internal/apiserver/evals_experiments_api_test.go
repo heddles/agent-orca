@@ -395,7 +395,7 @@ func TestExperiments_BadRequestsAndLimits(t *testing.T) {
 	d := f.graded("limits")
 	for name, body := range map[string]string{
 		"no dataset":    `{"arms":` + twoModelArms + `,"budgetUsd":1}`,
-		"one arm":       expBody(d.ID, `[{"label":"a","agent":"helper"}]`),
+		"zero arms":     expBody(d.ID, `[]`),
 		"no budget":     fmt.Sprintf(`{"datasetId":%d,"arms":%s}`, d.ID, twoModelArms),
 		"over the cap":  fmt.Sprintf(`{"datasetId":%d,"arms":%s,"budgetUsd":26}`, d.ID, twoModelArms),
 		"unknown field": fmt.Sprintf(`{"datasetId":%d,"arms":%s,"budgetUsd":1,"purpose":"gate"}`, d.ID, twoModelArms),

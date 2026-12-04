@@ -65,64 +65,176 @@ type ResolvedArm struct {
 	Spec agentorcav1alpha1.AgentSpec
 }
 
+func hashValue(v any) (string, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), nil
+}
+
 // ResolveArms finds the spec each arm runs. An arm with a revision reads it from
 // the revision history of the tenant (kind Agent) and, when the arm carries a
 // hash, refuses it if the stored spec no longer hashes to that; an arm with no
-// revision reads the live Agent and hashes it now. The returned arms have Hash
-// set. An ArmError names what the caller got wrong.
+// revision reads the live Agent and hashes it now. Workflow and decisionModel
+// arms resolve and hash their template or ModelProvider specs. The returned
+// arms have Hash set. An ArmError names what the caller got wrong.
 func ResolveArms(ctx context.Context, kube client.Reader, revs RevisionReader, tenantID, namespace string, arms []postgresql.EvalArm) ([]ResolvedArm, error) {
 	out := make([]ResolvedArm, 0, len(arms))
 	for _, arm := range arms {
-		var spec agentorcav1alpha1.AgentSpec
-		if len(arm.Spec) > 0 {
-			// A draft from the builder's check: the spec is the arm, and nothing
-			// is read from the cluster. Its references are checked like any arm's.
-			if err := json.Unmarshal(arm.Spec, &spec); err != nil {
-				return nil, &ArmError{Msg: fmt.Sprintf("arm %q: the draft cannot be read: %v", arm.Label, err)}
-			}
-		} else if arm.Revision > 0 {
-			if revs == nil {
-				return nil, &ArmError{Msg: "revisions need the PostgreSQL store"}
-			}
-			rev, err := revs.GetRevision(ctx, postgresql.RevisionQuery{TenantID: tenantID, Kind: KindAgent, Namespace: namespace, Name: arm.Agent}, arm.Revision)
-			if errors.Is(err, postgresql.ErrRevisionNotFound) {
-				return nil, &ArmError{Msg: fmt.Sprintf("arm %q: agent %q has no revision %d", arm.Label, arm.Agent, arm.Revision)}
-			}
-			if err != nil {
-				return nil, err
-			}
-			var a agentorcav1alpha1.Agent
-			if err := json.Unmarshal(rev.Object, &a); err != nil {
-				return nil, &ArmError{Msg: fmt.Sprintf("arm %q: revision %d of %q cannot be read: %v", arm.Label, arm.Revision, arm.Agent, err)}
-			}
-			if rev.Action == postgresql.AuditDelete {
-				return nil, &ArmError{Msg: fmt.Sprintf("arm %q: revision %d of %q records a delete", arm.Label, arm.Revision, arm.Agent)}
-			}
-			spec = a.Spec
-		} else {
-			var live agentorcav1alpha1.Agent
-			if err := kube.Get(ctx, client.ObjectKey{Namespace: namespace, Name: arm.Agent}, &live); err != nil {
-				if k8serrors.IsNotFound(err) {
-					return nil, &ArmError{Msg: fmt.Sprintf("arm %q: agent %q does not exist in namespace %s", arm.Label, arm.Agent, namespace)}
-				}
-				return nil, err
-			}
-			if live.Labels[tenancy.LabelTenantID] != "" && live.Labels[tenancy.LabelTenantID] != tenantID {
-				return nil, &ArmError{Msg: fmt.Sprintf("arm %q: agent %q does not exist in namespace %s", arm.Label, arm.Agent, namespace)}
-			}
-			spec = live.Spec
+		var (
+			r   ResolvedArm
+			err error
+		)
+		switch arm.EffectiveKind() {
+		case postgresql.EvalArmKindWorkflow:
+			r, err = resolveWorkflowArm(ctx, kube, tenantID, namespace, arm)
+		case postgresql.EvalArmKindDecisionModel:
+			r, err = resolveDecisionArm(ctx, kube, tenantID, namespace, arm)
+		default:
+			r, err = resolveAgentArm(ctx, kube, revs, tenantID, namespace, arm)
 		}
-		h, err := SpecHash(spec)
 		if err != nil {
 			return nil, err
 		}
-		if arm.Hash != "" && arm.Hash != h {
-			return nil, &ArmError{Msg: fmt.Sprintf("arm %q: agent %q changed since it was chosen (its hash is no longer %s)", arm.Label, arm.Agent, arm.Hash[:12])}
-		}
-		arm.Hash = h
-		out = append(out, ResolvedArm{Arm: arm, Spec: spec})
+		out = append(out, r)
 	}
 	return out, nil
+}
+
+// resolveWorkflowArm checks a workflow arm's template and hashes it with the
+// parameter and output step the arm uses.
+func resolveWorkflowArm(ctx context.Context, kube client.Reader, tenantID, namespace string, arm postgresql.EvalArm) (ResolvedArm, error) {
+	var tpl agentorcav1alpha1.AgentWorkflow
+	if err := kube.Get(ctx, client.ObjectKey{Namespace: namespace, Name: arm.WorkflowTemplate}, &tpl); err != nil {
+		if k8serrors.IsNotFound(err) {
+			return ResolvedArm{}, &ArmError{Msg: fmt.Sprintf("arm %q: workflow template %q does not exist in namespace %s", arm.Label, arm.WorkflowTemplate, namespace)}
+		}
+		return ResolvedArm{}, err
+	}
+	if tpl.Labels[tenancy.LabelTenantID] != "" && tpl.Labels[tenancy.LabelTenantID] != tenantID {
+		return ResolvedArm{}, &ArmError{Msg: fmt.Sprintf("arm %q: workflow template %q does not exist in namespace %s", arm.Label, arm.WorkflowTemplate, namespace)}
+	}
+	if tpl.Spec.Mode != agentorcav1alpha1.WorkflowModeTemplate {
+		return ResolvedArm{}, &ArmError{Msg: fmt.Sprintf("arm %q: workflow %q is not a template (mode: template)", arm.Label, arm.WorkflowTemplate)}
+	}
+	param := strings.TrimSpace(arm.InputParam)
+	if param == "" {
+		if len(tpl.Spec.Parameters) == 1 {
+			param = tpl.Spec.Parameters[0].Name
+		} else {
+			return ResolvedArm{}, &ArmError{Msg: fmt.Sprintf("arm %q: inputParam is required for template %q", arm.Label, arm.WorkflowTemplate)}
+		}
+	}
+	found := false
+	for _, p := range tpl.Spec.Parameters {
+		if p.Name == param {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return ResolvedArm{}, &ArmError{Msg: fmt.Sprintf("arm %q: workflow template %q has no parameter %q", arm.Label, arm.WorkflowTemplate, param)}
+	}
+	arm.InputParam = param
+	h, err := hashValue(struct {
+		Spec       agentorcav1alpha1.AgentWorkflowSpec
+		InputParam string
+		OutputStep string
+	}{tpl.Spec, arm.InputParam, arm.OutputStep})
+	if err != nil {
+		return ResolvedArm{}, err
+	}
+	if arm.Hash != "" && arm.Hash != h {
+		return ResolvedArm{}, &ArmError{Msg: fmt.Sprintf("arm %q: workflow template %q changed since it was chosen", arm.Label, arm.WorkflowTemplate)}
+	}
+	arm.Hash = h
+	return ResolvedArm{Arm: arm}, nil
+}
+
+// resolveDecisionArm checks a decision-model arm's ModelProvider and hashes it
+// with the arm's question and routes.
+func resolveDecisionArm(ctx context.Context, kube client.Reader, tenantID, namespace string, arm postgresql.EvalArm) (ResolvedArm, error) {
+	var mp agentorcav1alpha1.ModelProvider
+	if err := kube.Get(ctx, client.ObjectKey{Namespace: namespace, Name: arm.ModelProvider}, &mp); err != nil {
+		if k8serrors.IsNotFound(err) {
+			return ResolvedArm{}, &ArmError{Msg: fmt.Sprintf("arm %q: ModelProvider %q does not exist in namespace %s", arm.Label, arm.ModelProvider, namespace)}
+		}
+		return ResolvedArm{}, err
+	}
+	if mp.Labels[tenancy.LabelTenantID] != "" && mp.Labels[tenancy.LabelTenantID] != tenantID {
+		return ResolvedArm{}, &ArmError{Msg: fmt.Sprintf("arm %q: ModelProvider %q does not exist in namespace %s", arm.Label, arm.ModelProvider, namespace)}
+	}
+	if mp.Spec.Protocol != agentorcav1alpha1.ModelProviderProtocolDecisions {
+		return ResolvedArm{}, &ArmError{Msg: fmt.Sprintf("arm %q: ModelProvider %q has protocol %q, want decisions", arm.Label, arm.ModelProvider, mp.Spec.Protocol)}
+	}
+	h, err := hashValue(struct {
+		Provider agentorcav1alpha1.ModelProviderSpec
+		Question *agentorcav1alpha1.DecisionQuestion
+		Route    []agentorcav1alpha1.DecisionRouteRule
+	}{mp.Spec, arm.Question, arm.Route})
+	if err != nil {
+		return ResolvedArm{}, err
+	}
+	if arm.Hash != "" && arm.Hash != h {
+		return ResolvedArm{}, &ArmError{Msg: fmt.Sprintf("arm %q: decision model %q changed since it was chosen", arm.Label, arm.ModelProvider)}
+	}
+	arm.Hash = h
+	return ResolvedArm{Arm: arm}, nil
+}
+
+// resolveAgentArm reads an agent arm's spec (a draft, a saved revision, or the
+// live Agent) and hashes it.
+func resolveAgentArm(ctx context.Context, kube client.Reader, revs RevisionReader, tenantID, namespace string, arm postgresql.EvalArm) (ResolvedArm, error) {
+	var spec agentorcav1alpha1.AgentSpec
+	if len(arm.Spec) > 0 {
+		// A draft from the builder's check: the spec is the arm, and nothing
+		// is read from the cluster. Its references are checked like any arm's.
+		if err := json.Unmarshal(arm.Spec, &spec); err != nil {
+			return ResolvedArm{}, &ArmError{Msg: fmt.Sprintf("arm %q: the draft cannot be read: %v", arm.Label, err)}
+		}
+	} else if arm.Revision > 0 {
+		if revs == nil {
+			return ResolvedArm{}, &ArmError{Msg: "revisions need the PostgreSQL store"}
+		}
+		rev, err := revs.GetRevision(ctx, postgresql.RevisionQuery{TenantID: tenantID, Kind: KindAgent, Namespace: namespace, Name: arm.Agent}, arm.Revision)
+		if errors.Is(err, postgresql.ErrRevisionNotFound) {
+			return ResolvedArm{}, &ArmError{Msg: fmt.Sprintf("arm %q: agent %q has no revision %d", arm.Label, arm.Agent, arm.Revision)}
+		}
+		if err != nil {
+			return ResolvedArm{}, err
+		}
+		var a agentorcav1alpha1.Agent
+		if err := json.Unmarshal(rev.Object, &a); err != nil {
+			return ResolvedArm{}, &ArmError{Msg: fmt.Sprintf("arm %q: revision %d of %q cannot be read: %v", arm.Label, arm.Revision, arm.Agent, err)}
+		}
+		if rev.Action == postgresql.AuditDelete {
+			return ResolvedArm{}, &ArmError{Msg: fmt.Sprintf("arm %q: revision %d of %q records a delete", arm.Label, arm.Revision, arm.Agent)}
+		}
+		spec = a.Spec
+	} else {
+		var live agentorcav1alpha1.Agent
+		if err := kube.Get(ctx, client.ObjectKey{Namespace: namespace, Name: arm.Agent}, &live); err != nil {
+			if k8serrors.IsNotFound(err) {
+				return ResolvedArm{}, &ArmError{Msg: fmt.Sprintf("arm %q: agent %q does not exist in namespace %s", arm.Label, arm.Agent, namespace)}
+			}
+			return ResolvedArm{}, err
+		}
+		if live.Labels[tenancy.LabelTenantID] != "" && live.Labels[tenancy.LabelTenantID] != tenantID {
+			return ResolvedArm{}, &ArmError{Msg: fmt.Sprintf("arm %q: agent %q does not exist in namespace %s", arm.Label, arm.Agent, namespace)}
+		}
+		spec = live.Spec
+	}
+	h, err := SpecHash(spec)
+	if err != nil {
+		return ResolvedArm{}, err
+	}
+	if arm.Hash != "" && arm.Hash != h {
+		return ResolvedArm{}, &ArmError{Msg: fmt.Sprintf("arm %q: agent %q changed since it was chosen (its hash is no longer %s)", arm.Label, arm.Agent, arm.Hash[:12])}
+	}
+	arm.Hash = h
+	return ResolvedArm{Arm: arm, Spec: spec}, nil
 }
 
 // armObject is the hidden Agent an arm runs as: the resolved spec, under the
@@ -169,6 +281,9 @@ func copyMap(m map[string]string) map[string]string {
 func MissingArmRefs(ctx context.Context, kube client.Reader, e postgresql.EvalExperiment, arms []ResolvedArm, readable func(client.Object, string) bool) ([]ArmMissing, error) {
 	var out []ArmMissing
 	for _, a := range arms {
+		if a.Arm.EffectiveKind() != postgresql.EvalArmKindAgent {
+			continue
+		}
 		agent, sel := armObjects(e, "", a)
 		checker := &RefChecker{Reader: kube, Target: e.Namespace, Readable: readable}
 		if sel != nil {
@@ -266,6 +381,9 @@ func (r *Runner) prepare(ctx context.Context, e postgresql.EvalExperiment, lim t
 // materialise creates, or brings up to date, the Agent and ModelSelector of each arm.
 func (r *Runner) materialise(ctx context.Context, e postgresql.EvalExperiment, tenantName string, arms []ResolvedArm) error {
 	for _, a := range arms {
+		if a.Arm.EffectiveKind() != postgresql.EvalArmKindAgent {
+			continue
+		}
 		agent, sel := armObjects(e, tenantName, a)
 		if sel != nil {
 			if err := r.upsert(ctx, e, KindModelSelector, sel, &agentorcav1alpha1.ModelSelector{}, func(cur client.Object) { cur.(*agentorcav1alpha1.ModelSelector).Spec = sel.Spec }); err != nil {
@@ -301,6 +419,9 @@ func (r *Runner) upsert(ctx context.Context, e postgresql.EvalExperiment, kind s
 // experiment ran. It reuses the hashes stored when the experiment started.
 func (r *Runner) ensureArmObjects(ctx context.Context, e postgresql.EvalExperiment, tenantName string) error {
 	for _, arm := range e.Arms {
+		if arm.EffectiveKind() != postgresql.EvalArmKindAgent {
+			continue
+		}
 		var a agentorcav1alpha1.Agent
 		err := r.kube.Get(ctx, client.ObjectKey{Namespace: e.Namespace, Name: agentNameOf(e.ID, arm.Label)}, &a)
 		if err == nil {

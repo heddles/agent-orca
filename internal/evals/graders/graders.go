@@ -153,8 +153,10 @@ type (
 		Schema json.RawMessage `json:"schema"`
 	}
 	fieldConfig struct {
-		Path  string          `json:"path"`
-		Value json.RawMessage `json:"value"`
+		Path          string          `json:"path"`
+		Value         json.RawMessage `json:"value,omitempty"`
+		UseReference  bool            `json:"useReference,omitempty"`
+		FallbackPlain bool            `json:"fallbackPlain,omitempty"`
 	}
 	toolConfig struct {
 		Tool string `json:"tool"`
@@ -258,7 +260,12 @@ func parseJSONConfig(s Spec) (any, error) {
 		if c.Path == "" || len(c.Path) > MaxValueBytes {
 			return nil, configErr("path is required and at most %d bytes", MaxValueBytes)
 		}
-		if len(c.Value) == 0 || len(c.Value) > MaxValueBytes {
+		if c.UseReference {
+			if len(c.Value) > 0 && string(bytes.TrimSpace(c.Value)) != "null" {
+				return nil, configErr("value must not be set when useReference is true")
+			}
+			c.Value = nil
+		} else if len(c.Value) == 0 || len(c.Value) > MaxValueBytes {
 			return nil, configErr(msgNeedValue, MaxValueBytes)
 		}
 		return c, nil
@@ -557,17 +564,35 @@ func gradeField(c fieldConfig, in Input) Result {
 	if len(in.Output) > MaxTextBytes {
 		return tooBig("the output", len(in.Output))
 	}
+	var want any
+	if c.UseReference {
+		ref := strings.TrimSpace(in.Reference)
+		if ref == "" {
+			return Result{NotGraded: true, Detail: "the case has no reference to compare with"}
+		}
+		if err := json.Unmarshal([]byte(ref), &want); err != nil {
+			// Plain-text reference (e.g. "malicious") compares as a JSON string.
+			want = ref
+		}
+	} else {
+		if err := json.Unmarshal(c.Value, &want); err != nil {
+			return fail("the expected value is not JSON")
+		}
+	}
 	doc, ok := ExtractJSON(in.Output)
 	if !ok {
+		if c.FallbackPlain {
+			if wantStr, isStr := want.(string); isStr {
+				return verdict(strings.EqualFold(strings.TrimSpace(in.Output), strings.TrimSpace(wantStr)),
+					"the plain output matches the expected value",
+					"the plain output does not match the expected value")
+			}
+		}
 		return fail(msgNotJSON)
 	}
 	got, found := lookupPath(doc, c.Path)
 	if !found {
 		return fail("the path %q is not in the output", c.Path)
-	}
-	var want any
-	if err := json.Unmarshal(c.Value, &want); err != nil {
-		return fail("the expected value is not JSON")
 	}
 	return verdict(reflect.DeepEqual(got, want), fmt.Sprintf("%q has the expected value", c.Path),
 		fmt.Sprintf("%q does not have the expected value", c.Path))

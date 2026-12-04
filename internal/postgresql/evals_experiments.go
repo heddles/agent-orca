@@ -36,6 +36,7 @@ import (
 	"strings"
 	"time"
 
+	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/evals/compare"
 )
 
@@ -69,7 +70,7 @@ const (
 
 // Limits on an experiment.
 const (
-	MinExperimentArms             = 2
+	MinExperimentArms             = 1
 	MaxExperimentArms             = 4
 	MaxExperimentRepeats          = 5
 	MaxExperimentConcurrency      = 16
@@ -89,14 +90,23 @@ const (
 
 var evalObjectNameRe = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
 
-// EvalArm is one way of running the dataset: an agent, optionally at a saved
-// revision, optionally on a different model.
+// Arm kinds for EvalArm.Kind.
+const (
+	EvalArmKindAgent         = "agent"
+	EvalArmKindWorkflow      = "workflow"
+	EvalArmKindDecisionModel = "decisionModel"
+)
+
+// EvalArm is one way of running the dataset: an agent (default), a workflow
+// template, or a standalone decision-protocol ModelProvider.
 type EvalArm struct {
 	// Label names the arm in results and in object names: a DNS label of at most
 	// 20 characters. The first arm is the baseline.
 	Label string `json:"label"`
-	// Agent is the Agent in the experiment's namespace.
-	Agent string `json:"agent"`
+	// Kind is "agent" (default when empty), "workflow", or "decisionModel".
+	Kind string `json:"kind,omitempty"`
+	// Agent is the Agent in the experiment's namespace (Kind == "agent").
+	Agent string `json:"agent,omitempty"`
 	// Revision is the number of a saved revision of the Agent (the revision
 	// history of the UI API). 0 runs the live Agent, hashed when the experiment
 	// starts.
@@ -105,12 +115,31 @@ type EvalArm struct {
 	// and, when set with a revision, must match the revision (a stale client is
 	// refused); the runner fills it in when it starts the experiment.
 	Hash string `json:"hash,omitempty"`
-	// ModelProvider runs the arm on this ModelProvider alone, through a
-	// one-provider ModelSelector made for the experiment.
+	// ModelProvider runs an agent arm on this ModelProvider alone, or names the
+	// decision-protocol ModelProvider for a decisionModel arm.
 	ModelProvider string `json:"modelProvider,omitempty"`
 	// Spec is an Agent spec to run instead of a saved or live one: a draft that
 	// was never stored. Only a check experiment takes it; Revision must be 0.
 	Spec json.RawMessage `json:"spec,omitempty"`
+	// WorkflowTemplate is the mode: template AgentWorkflow name (Kind == "workflow").
+	WorkflowTemplate string `json:"workflowTemplate,omitempty"`
+	// InputParam is the template parameter receiving each case's input (auto-selected
+	// when empty and the template declares a single parameter).
+	InputParam string `json:"inputParam,omitempty"`
+	// OutputStep optionally pins which step's output is graded (default: last succeeded step).
+	OutputStep string `json:"outputStep,omitempty"`
+	// Question is the decision question asked of ModelProvider (Kind == "decisionModel").
+	Question *agentorcav1alpha1.DecisionQuestion `json:"question,omitempty"`
+	// Route optionally maps the decision answer to a route label (Kind == "decisionModel").
+	Route []agentorcav1alpha1.DecisionRouteRule `json:"route,omitempty"`
+}
+
+// EffectiveKind returns the arm's normalized kind ("agent" when omitted).
+func (a EvalArm) EffectiveKind() string {
+	if a.Kind == "" {
+		return EvalArmKindAgent
+	}
+	return a.Kind
 }
 
 // EvalExperiment is a comparison of arms over a dataset at a frozen version.
@@ -244,33 +273,87 @@ func (e EvalExperiment) validateArms() error {
 			return fmt.Errorf("%w: two arms are labelled %q", ErrInvalidEval, a.Label)
 		}
 		labels[a.Label] = true
-		if !evalObjectNameRe.MatchString(a.Agent) || len(a.Agent) > 253 {
-			return fmt.Errorf("%w: arm %q: agent must be an Agent name", ErrInvalidEval, a.Label)
-		}
-		if a.ModelProvider != "" && (!evalObjectNameRe.MatchString(a.ModelProvider) || len(a.ModelProvider) > 253) {
-			return fmt.Errorf("%w: arm %q: modelProvider must be a ModelProvider name", ErrInvalidEval, a.Label)
-		}
-		if len(a.Spec) > 0 {
-			if e.Purpose != PurposeCheck || a.Revision != 0 {
-				return fmt.Errorf("%w: arm %q: an inline spec is for a check, and takes no revision", ErrInvalidEval, a.Label)
-			}
-			if len(a.Spec) > MaxArmSpecBytes {
-				return fmt.Errorf("%w: arm %q: the draft is over %d bytes", ErrInvalidEval, a.Label, MaxArmSpecBytes)
-			}
-		}
-		if a.Revision < 0 {
-			return fmt.Errorf("%w: arm %q: revision must not be negative", ErrInvalidEval, a.Label)
-		}
 		if a.Hash != "" && !hashRe.MatchString(a.Hash) {
 			return fmt.Errorf("%w: arm %q: hash must be a 64 character hex SHA-256", ErrInvalidEval, a.Label)
 		}
-		id := fmt.Sprintf("%s|%d|%s|%t", a.Agent, a.Revision, a.ModelProvider, len(a.Spec) > 0)
+		var (
+			id, repeats string
+			err         error
+		)
+		switch a.EffectiveKind() {
+		case EvalArmKindAgent:
+			id, err = e.validateAgentArm(a)
+			repeats = "another arm: the same agent, revision and model"
+		case EvalArmKindWorkflow:
+			id, err = validateWorkflowArm(a)
+			repeats = "another workflow arm"
+		case EvalArmKindDecisionModel:
+			id, err = validateDecisionArm(a)
+			repeats = "another decision model arm"
+		default:
+			return fmt.Errorf("%w: arm %q: kind must be agent, workflow or decisionModel", ErrInvalidEval, a.Label)
+		}
+		if err != nil {
+			return err
+		}
 		if identities[id] {
-			return fmt.Errorf("%w: arm %q repeats another arm: the same agent, revision and model", ErrInvalidEval, a.Label)
+			return fmt.Errorf("%w: arm %q repeats %s", ErrInvalidEval, a.Label, repeats)
 		}
 		identities[id] = true
 	}
 	return nil
+}
+
+// validateAgentArm checks an agent arm and returns what makes it distinct.
+func (e EvalExperiment) validateAgentArm(a EvalArm) (string, error) {
+	if !evalObjectNameRe.MatchString(a.Agent) || len(a.Agent) > 253 {
+		return "", fmt.Errorf("%w: arm %q: agent must be an Agent name", ErrInvalidEval, a.Label)
+	}
+	if a.ModelProvider != "" && (!evalObjectNameRe.MatchString(a.ModelProvider) || len(a.ModelProvider) > 253) {
+		return "", fmt.Errorf("%w: arm %q: modelProvider must be a ModelProvider name", ErrInvalidEval, a.Label)
+	}
+	if len(a.Spec) > 0 {
+		if e.Purpose != PurposeCheck || a.Revision != 0 {
+			return "", fmt.Errorf("%w: arm %q: an inline spec is for a check, and takes no revision", ErrInvalidEval, a.Label)
+		}
+		if len(a.Spec) > MaxArmSpecBytes {
+			return "", fmt.Errorf("%w: arm %q: the draft is over %d bytes", ErrInvalidEval, a.Label, MaxArmSpecBytes)
+		}
+	}
+	if a.Revision < 0 {
+		return "", fmt.Errorf("%w: arm %q: revision must not be negative", ErrInvalidEval, a.Label)
+	}
+	return fmt.Sprintf("agent|%s|%d|%s|%t", a.Agent, a.Revision, a.ModelProvider, len(a.Spec) > 0), nil
+}
+
+// validateWorkflowArm checks a workflow arm and returns what makes it distinct.
+func validateWorkflowArm(a EvalArm) (string, error) {
+	if !evalObjectNameRe.MatchString(a.WorkflowTemplate) || len(a.WorkflowTemplate) > 253 {
+		return "", fmt.Errorf("%w: arm %q: workflowTemplate must be an AgentWorkflow template name", ErrInvalidEval, a.Label)
+	}
+	if a.InputParam != "" && !workflowParamRe.MatchString(a.InputParam) {
+		return "", fmt.Errorf("%w: arm %q: inputParam must be a valid parameter name", ErrInvalidEval, a.Label)
+	}
+	return fmt.Sprintf("workflow|%s|%s|%s", a.WorkflowTemplate, a.InputParam, a.OutputStep), nil
+}
+
+// validateDecisionArm checks a decision-model arm and returns what makes it distinct.
+func validateDecisionArm(a EvalArm) (string, error) {
+	if !evalObjectNameRe.MatchString(a.ModelProvider) || len(a.ModelProvider) > 253 {
+		return "", fmt.Errorf("%w: arm %q: modelProvider must be a ModelProvider name", ErrInvalidEval, a.Label)
+	}
+	if a.Question == nil || (a.Question.Type != "noul" && a.Question.Type != "choice" && a.Question.Type != "score") {
+		return "", fmt.Errorf("%w: arm %q: question.type must be noul, choice or score", ErrInvalidEval, a.Label)
+	}
+	if a.Question.Type == "choice" && len(a.Question.Criteria) < 2 {
+		return "", fmt.Errorf("%w: arm %q: choice question needs at least two criteria options", ErrInvalidEval, a.Label)
+	}
+	if a.Question.Type == "score" && len(a.Question.Scale) < 2 {
+		return "", fmt.Errorf("%w: arm %q: score question needs at least two scale levels", ErrInvalidEval, a.Label)
+	}
+	qBytes, _ := json.Marshal(a.Question)
+	rBytes, _ := json.Marshal(a.Route)
+	return fmt.Sprintf("decision|%s|%s|%s", a.ModelProvider, string(qBytes), string(rBytes)), nil
 }
 
 var hashRe = regexp.MustCompile(`^[0-9a-f]{64}$`)

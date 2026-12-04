@@ -54,12 +54,15 @@ const (
 
 // state is what one tick sees of an experiment.
 type state struct {
-	e       postgresql.EvalExperiment
-	cases   []postgresql.EvalCase
-	caseBy  map[int64]postgresql.EvalCase
-	done    map[slot]string
-	runs    map[slot][]*agentorcav1alpha1.AgentRun
-	graders []postgresql.EvalGrader
+	e         postgresql.EvalExperiment
+	armBy     map[string]postgresql.EvalArm
+	armIndex  map[string]int
+	cases     []postgresql.EvalCase
+	caseBy    map[int64]postgresql.EvalCase
+	done      map[slot]string
+	runs      map[slot][]*agentorcav1alpha1.AgentRun
+	workflows map[slot][]*agentorcav1alpha1.AgentWorkflow
+	graders   []postgresql.EvalGrader
 	// spent is what the experiment has spent, the recorded results and the
 	// judge's calls included.
 	spent float64
@@ -122,9 +125,22 @@ func (r *Runner) observe(ctx context.Context, e postgresql.EvalExperiment) (*sta
 		client.MatchingLabels{tenancy.LabelEvalExperiment: tenancy.ExperimentLabel(e.ID), tenancy.LabelTenantID: e.TenantID}); err != nil {
 		return nil, err
 	}
-	st := &state{e: e, cases: cases, caseBy: map[int64]postgresql.EvalCase{}, done: map[slot]string{},
-		runs: map[slot][]*agentorcav1alpha1.AgentRun{}, graders: gs, spent: e.SpentUSD,
-		judges: map[int64]judgeEntry{}, traces: map[slot]runTrace{}, deferred: map[slot]bool{}}
+	var wfList agentorcav1alpha1.AgentWorkflowList
+	if err := r.kube.List(ctx, &wfList, client.InNamespace(e.Namespace),
+		client.MatchingLabels{tenancy.LabelEvalExperiment: tenancy.ExperimentLabel(e.ID), tenancy.LabelTenantID: e.TenantID}); err != nil {
+		return nil, err
+	}
+	st := &state{
+		e: e, armBy: map[string]postgresql.EvalArm{}, armIndex: map[string]int{},
+		cases: cases, caseBy: map[int64]postgresql.EvalCase{}, done: map[slot]string{},
+		runs: map[slot][]*agentorcav1alpha1.AgentRun{}, workflows: map[slot][]*agentorcav1alpha1.AgentWorkflow{},
+		graders: gs, spent: e.SpentUSD,
+		judges: map[int64]judgeEntry{}, traces: map[slot]runTrace{}, deferred: map[slot]bool{},
+	}
+	for i, a := range e.Arms {
+		st.armBy[a.Label] = a
+		st.armIndex[a.Label] = i
+	}
 	for _, c := range cases {
 		st.caseBy[c.ID] = c
 	}
@@ -141,7 +157,26 @@ func (r *Runner) observe(ctx context.Context, e postgresql.EvalExperiment) (*sta
 		rs := st.runs[s]
 		sort.Slice(rs, func(i, j int) bool { return attemptOf(rs[i]) < attemptOf(rs[j]) })
 	}
+	for i := range wfList.Items {
+		wf := &wfList.Items[i]
+		if s, ok := workflowSlotOf(wf); ok {
+			st.workflows[s] = append(st.workflows[s], wf)
+		}
+	}
+	for s := range st.workflows {
+		ws := st.workflows[s]
+		sort.Slice(ws, func(i, j int) bool { return workflowAttemptOf(ws[i]) < workflowAttemptOf(ws[j]) })
+	}
 	return st, nil
+}
+
+// latestWorkflow is the newest AgentWorkflow of a workflow-arm slot, nil when it has none.
+func (st *state) latestWorkflow(s slot) *agentorcav1alpha1.AgentWorkflow {
+	ws := st.workflows[s]
+	if len(ws) == 0 {
+		return nil
+	}
+	return ws[len(ws)-1]
 }
 
 // latest is the newest run of a slot, nil when it has none.
@@ -200,6 +235,16 @@ func (r *Runner) advance(ctx context.Context, e postgresql.EvalExperiment, lim t
 	if err != nil {
 		return err
 	}
+	// Synchronous decisionModel arms may have finished every remaining slot in start.
+	remaining = 0
+	for _, s := range all {
+		if _, ok := st.done[s]; !ok {
+			remaining++
+		}
+	}
+	if remaining == 0 {
+		return r.complete(ctx, st, stopped)
+	}
 	if stopped != "" && inflight == 0 {
 		return r.complete(ctx, st, stopped)
 	}
@@ -220,6 +265,34 @@ func (r *Runner) failOrRetry(ctx context.Context, e postgresql.EvalExperiment, e
 func (r *Runner) ingest(ctx context.Context, st *state, cancelling bool) (inflight int, committed float64, err error) {
 	for _, s := range st.slots() {
 		if _, ok := st.done[s]; ok {
+			continue
+		}
+		arm := st.armBy[s.arm]
+		if arm.EffectiveKind() == postgresql.EvalArmKindWorkflow {
+			wf := st.latestWorkflow(s)
+			if wf == nil {
+				continue
+			}
+			switch {
+			case !isWorkflowTerminal(wf) && cancelling:
+				if err := r.recordWorkflow(ctx, st, arm, s, wf, phaseCancelled, "the experiment was cancelled"); err != nil {
+					return 0, 0, err
+				}
+				if err := r.kube.Delete(ctx, wf); client.IgnoreNotFound(err) != nil {
+					return 0, 0, err
+				}
+			case !isWorkflowTerminal(wf):
+				inflight++
+				committed += workflowCapOf(wf)
+			default:
+				phase, reason := workflowPhaseOf(wf)
+				if err := r.recordWorkflow(ctx, st, arm, s, wf, phase, reason); err != nil {
+					return 0, 0, err
+				}
+			}
+			continue
+		}
+		if arm.EffectiveKind() == postgresql.EvalArmKindDecisionModel {
 			continue
 		}
 		run := st.latest(s)
@@ -449,14 +522,13 @@ func (r *Runner) start(ctx context.Context, st *state, lim tenantLimits, all []s
 		if st.deferred[s] {
 			continue
 		}
-		run := st.latest(s)
-		if run != nil && !isTerminal(run) {
-			continue
+		arm := st.armBy[s.arm]
+		kind := arm.EffectiveKind()
+		wait, err := r.slotBusy(ctx, st, s, kind)
+		if err != nil {
+			return "", err
 		}
-		if run == nil && st.siblingSkipped(s) {
-			if err := r.recordSkipped(ctx, st, s, "the paired arm was skipped for this case"); err != nil {
-				return "", err
-			}
+		if wait {
 			continue
 		}
 		if inflight >= perExp || tenantActive >= perTenant {
@@ -478,18 +550,70 @@ func (r *Runner) start(ctx context.Context, st *state, lim tenantLimits, all []s
 				return "", nil
 			}
 		}
-		attempt := 0
-		if run != nil {
-			attempt = attemptOf(run) + 1
-		}
-		if err := r.createRun(ctx, st, lim, s, attempt, c); err != nil {
+		started, err := r.launch(ctx, st, lim, arm, s, c)
+		if err != nil {
 			return "", err
 		}
 		inflight++
-		tenantActive++
-		committed += c
+		if started {
+			tenantActive++
+			committed += c
+		}
 	}
 	return "", nil
+}
+
+// slotBusy reports whether a slot is not to be started now: its run is still
+// going, or it was recorded skipped because its paired arm was skipped.
+func (r *Runner) slotBusy(ctx context.Context, st *state, s slot, kind string) (bool, error) {
+	skipPaired := func() (bool, error) {
+		return true, r.recordSkipped(ctx, st, s, "the paired arm was skipped for this case")
+	}
+	switch kind {
+	case postgresql.EvalArmKindWorkflow:
+		wf := st.latestWorkflow(s)
+		if wf != nil && !isWorkflowTerminal(wf) {
+			return true, nil
+		}
+		if wf == nil && st.siblingSkipped(s) {
+			return skipPaired()
+		}
+	case postgresql.EvalArmKindDecisionModel:
+		if st.siblingSkipped(s) {
+			return skipPaired()
+		}
+	default:
+		run := st.latest(s)
+		if run != nil && !isTerminal(run) {
+			return true, nil
+		}
+		if run == nil && st.siblingSkipped(s) {
+			return skipPaired()
+		}
+	}
+	return false, nil
+}
+
+// launch starts one slot with a spend cap of capUSD. started is true when it
+// left a run in flight (a decision-model slot is called and recorded at once).
+func (r *Runner) launch(ctx context.Context, st *state, lim tenantLimits, arm postgresql.EvalArm, s slot, capUSD float64) (started bool, err error) {
+	switch arm.EffectiveKind() {
+	case postgresql.EvalArmKindWorkflow:
+		attempt := 0
+		if wf := st.latestWorkflow(s); wf != nil {
+			attempt = workflowAttemptOf(wf) + 1
+		}
+		return true, r.createWorkflowRun(ctx, st, lim, arm, st.armIndex[s.arm], s, attempt, capUSD)
+	case postgresql.EvalArmKindDecisionModel:
+		// Counted toward the per-tick cap by the caller, so huge datasets yield between ticks.
+		return false, r.runDecisionSlot(ctx, st, arm, s, capUSD)
+	default:
+		attempt := 0
+		if run := st.latest(s); run != nil {
+			attempt = attemptOf(run) + 1
+		}
+		return true, r.createRun(ctx, st, lim, s, attempt, capUSD)
+	}
 }
 
 func (r *Runner) createRun(ctx context.Context, st *state, lim tenantLimits, s slot, attempt int, capUSD float64) error {
