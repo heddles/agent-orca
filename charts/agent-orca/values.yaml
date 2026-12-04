@@ -60,6 +60,9 @@ operator:
   # switch. In enforce mode objects without agentorca.io/tenant-id are hidden
   # from the APIs, so let the startup backfill label existing objects first.
   tenantIsolationMode: audit
+  # Egress hardening rollout mode: "audit" (log & count port-443/6443 egress
+  # violations) or "enforce" (block direct 443/6443/169.254.169.254 egress).
+  egressPolicyMode: audit
   # Platform catalog namespaces, PLATFORM_NAMESPACES: where the platform team
   # keeps shared objects such as agent templates. In them, objects labelled
   # agentorca.io/scope=platform are readable by every tenant, whatever its

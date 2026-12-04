@@ -95,6 +95,11 @@ var hostPathCharDevice = corev1.HostPathType("CharDevice")
 //
 // This is called for every AgentRun pod, every tool pod, and every AgentDeployment pod.
 func EnforcePodSecurity(pod *corev1.Pod, agentOverride *agentorcav1alpha1.PodSecurityOverride) {
+	// Disable default Kubernetes ServiceAccount token automounting on all agent
+	// and router pods. model-router authenticates to the operator Internal API
+	// using the dedicated audience-scoped projected token mounted below.
+	pod.Spec.AutomountServiceAccountToken = new(false)
+
 	// Pod-level security context.
 	if pod.Spec.SecurityContext == nil {
 		pod.Spec.SecurityContext = &corev1.PodSecurityContext{}
@@ -163,7 +168,11 @@ func EnforcePodSecurity(pod *corev1.Pod, agentOverride *agentorcav1alpha1.PodSec
 		// containers always take the restricted baseline.
 		co := containerOverride(agentOverride, pod.Spec.Containers[i].Name)
 		enforceContainerSecurity(&pod.Spec.Containers[i], co)
-		mountSAToken(&pod.Spec.Containers[i])
+		// Keep projected TokenReview SA tokens strictly on non-agent containers
+		// (e.g. model-router); untrusted agent containers must never hold them.
+		if pod.Spec.Containers[i].Name != agentContainerName {
+			mountSAToken(&pod.Spec.Containers[i])
+		}
 		mountTmp(&pod.Spec.Containers[i])
 		if co != nil {
 			mountTunDevice(&pod.Spec.Containers[i])

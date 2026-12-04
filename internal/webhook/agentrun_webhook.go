@@ -154,9 +154,48 @@ func (v *AgentValidator) validate(ctx context.Context, agent *agentorcav1alpha1.
 			return err
 		}
 	}
+	if err := v.validateTenantSandboxRequirement(ctx, agent); err != nil {
+		return err
+	}
 	if agent.Spec.Shell != nil {
 		if err := v.validateShell(ctx, agent); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// validateTenantSandboxRequirement rejects Agents in namespaces claimed by a
+// TenantConfig with spec.requireSandbox=true when the Agent does not configure
+// a SandboxClass.
+func (v *AgentValidator) validateTenantSandboxRequirement(ctx context.Context, agent *agentorcav1alpha1.Agent) error {
+	if v.Client == nil || agent.Namespace == "" {
+		return nil
+	}
+	var tcs agentorcav1alpha1.TenantConfigList
+	if err := v.Client.List(ctx, &tcs); err != nil {
+		return nil
+	}
+	for i := range tcs.Items {
+		tc := &tcs.Items[i]
+		if !tc.Spec.RequireSandbox {
+			continue
+		}
+		claimed := false
+		for _, ns := range tc.Spec.AllowedNamespaces {
+			if ns == agent.Namespace {
+				claimed = true
+				break
+			}
+		}
+		if !claimed {
+			continue
+		}
+		if agent.Spec.Runtime.Sandbox == nil || agent.Spec.Runtime.Sandbox.ClassRef == "" {
+			security.RecordEgressViolation("require-sandbox", agent.Namespace, agent.Name,
+				fmt.Sprintf("TenantConfig %q requires spec.runtime.sandbox.classRef", tc.Name))
+			return fmt.Errorf("agent %q in namespace %q must specify spec.runtime.sandbox.classRef (enforced by TenantConfig %q requireSandbox=true)",
+				agent.Name, agent.Namespace, tc.Name)
 		}
 	}
 	return nil

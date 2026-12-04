@@ -92,6 +92,11 @@ spec:
                   BudgetPerDayUSD is the maximum daily spend in USD for this tenant.
                   Enforced across all runs in the allowed namespaces attributed to this tenant.
                 type: string
+              defaultSandboxClass:
+                description: |-
+                  DefaultSandboxClass names the cluster-scoped SandboxClass applied to
+                  Agents in this tenant's namespaces when none is explicitly set.
+                type: string
               dispatch:
                 description: |-
                   Dispatch controls how an agent is picked for a request that names none
@@ -180,6 +185,27 @@ spec:
                     is true
                   rule: '!(has(self.escalate) && self.escalate) || has(self.modelSelectorRef)
                     || has(self.providerRef)'
+              egress:
+                description: |-
+                  Egress configures L7 outbound hostname allowlisting and strict egress
+                  policy enforcement for workloads belonging to this tenant (Phase 3).
+                properties:
+                  allowedHosts:
+                    description: |-
+                      AllowedHosts lists permitted outbound hostnames or host:port entries
+                      (e.g. "api.github.com:443", "*.pypi.org"). Enforced by model-router /
+                      egress gateway in strict mode.
+                    items:
+                      type: string
+                    type: array
+                  mode:
+                    description: Mode overrides the cluster egress rollout mode ("audit"
+                      or "enforce").
+                    enum:
+                    - audit
+                    - enforce
+                    type: string
+                type: object
               federated:
                 description: |-
                   Federated configures trust for an external OIDC identity provider.
@@ -390,6 +416,12 @@ spec:
                       per minute.
                     type: integer
                 type: object
+              requireSandbox:
+                description: |-
+                  RequireSandbox, when true, causes admission webhooks to reject Agents in
+                  this tenant's namespaces that do not configure spec.runtime.sandbox with
+                  a SandboxClass.
+                type: boolean
               roles:
                 description: |-
                   Roles maps OIDC groups to roles inside this tenant. A signed-in user gets

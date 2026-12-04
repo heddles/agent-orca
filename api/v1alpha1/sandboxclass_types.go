@@ -58,6 +58,12 @@ type SandboxClassSpec struct {
 	// +optional
 	Egress []SandboxEgressRule `json:"egress,omitempty"`
 
+	// AllowedHosts lists explicit outbound hostnames or host:port entries
+	// (e.g. "api.github.com:443", "*.npmjs.org") permitted at L7 by model-router
+	// or the OpenShell egress gateway for sandboxes of this class.
+	// +optional
+	AllowedHosts []string `json:"allowedHosts,omitempty"`
+
 	// Filesystem adds paths every Agent of the class gets.
 	// +optional
 	Filesystem *SandboxFilesystem `json:"filesystem,omitempty"`

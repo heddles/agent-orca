@@ -91,6 +91,36 @@ type TenantConfigSpec struct {
 	// decision service when one is deployed.
 	// +optional
 	Dispatch *TenantDispatch `json:"dispatch,omitempty"`
+
+	// Egress configures L7 outbound hostname allowlisting and strict egress
+	// policy enforcement for workloads belonging to this tenant (Phase 3).
+	// +optional
+	Egress *TenantEgressPolicy `json:"egress,omitempty"`
+
+	// DefaultSandboxClass names the cluster-scoped SandboxClass applied to
+	// Agents in this tenant's namespaces when none is explicitly set.
+	// +optional
+	DefaultSandboxClass string `json:"defaultSandboxClass,omitempty"`
+
+	// RequireSandbox, when true, causes admission webhooks to reject Agents in
+	// this tenant's namespaces that do not configure spec.runtime.sandbox with
+	// a SandboxClass.
+	// +optional
+	RequireSandbox bool `json:"requireSandbox,omitempty"`
+}
+
+// TenantEgressPolicy controls outbound L7 egress allowlisting for a tenant.
+type TenantEgressPolicy struct {
+	// AllowedHosts lists permitted outbound hostnames or host:port entries
+	// (e.g. "api.github.com:443", "*.pypi.org"). Enforced by model-router /
+	// egress gateway in strict mode.
+	// +optional
+	AllowedHosts []string `json:"allowedHosts,omitempty"`
+
+	// Mode overrides the cluster egress rollout mode ("audit" or "enforce").
+	// +kubebuilder:validation:Enum=audit;enforce
+	// +optional
+	Mode string `json:"mode,omitempty"`
 }
 
 // Deciders of TenantDispatch.
