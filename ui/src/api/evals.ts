@@ -61,7 +61,7 @@ export interface CasePatch {
 
 export const GRADER_KINDS = [
   'exact', 'contains', 'not_contains', 'regex', 'json_schema', 'json_field_equals',
-  'tool_called', 'tool_not_called', 'max_cost', 'max_latency',
+  'tool_called', 'tool_not_called', 'max_cost', 'max_latency', 'expression',
 ] as const
 export type GraderKind = (typeof GRADER_KINDS)[number]
 
@@ -93,6 +93,8 @@ export interface GradeRequest {
   toolCalls?: string[]
   costUsd?: number
   latencyMs?: number
+  /** A workflow run's steps by name, for expression graders. Graded, not stored. */
+  steps?: Record<string, { output?: string; route?: string; phase?: string }>
 }
 
 export interface EvalGrade {
@@ -102,6 +104,8 @@ export interface EvalGrade {
   score: number
   pass: boolean
   notGraded?: boolean
+  /** The grader declined to call the case (an expression returned "abstain"). */
+  abstained?: boolean
   detail: string
   /** ok, error or pending_review. */
   status?: string
@@ -117,6 +121,8 @@ export interface EvalResult {
   costUsd: number
   latencyMs: number
   casePass: boolean
+  /** Neither a pass nor a fail: no required grader failed and one abstained. */
+  abstained?: boolean
   createdAt: string
   grades: EvalGrade[]
 }
@@ -335,6 +341,9 @@ export interface ArmSummary {
   passed: number
   excludedError: number
   excludedPending: number
+  /** Cases set aside because a grader abstained; left out of the pass rate. */
+  abstained?: number
+  abstainRate?: number
   passRate: number
   passRateCi: Interval
   meanScore: number

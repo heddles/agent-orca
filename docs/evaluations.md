@@ -154,12 +154,40 @@ A dataset can hold up to 50 **graders**: deterministic checks, run in the operat
 | `tool_not_called` | `{tool}` | the run never called the tool |
 | `max_cost` | `{usd}` | the run's cost is at most `usd` |
 | `max_latency` | `{ms}` | the run's latency is at most `ms` |
+| `expression` | `{expression}` | a [CEL expression](#expression-graders) you write returns `true` or `"pass"`; `"abstain"` sets the case apart |
 
 **Bounds.** A regex is RE2 (Go `regexp`): matching time is linear in the input, there is no backtracking, no lookahead and no backreference. The pattern is at most 1 KiB. A schema is at most 64 KiB and cannot load anything: a `$ref` that points outside the schema (a URL or a file) is refused when the grader is saved. Output and reference text over 256 KiB is **not graded**: the grader fails with a detail saying so. It is not truncated, because a prefix could make a `not_contains` or `exact` grader pass wrongly. `contains` and `not_contains` values, JSON paths and JSON values are at most 4 KiB. A grader with an invalid config is refused (400) when saved; one that has somehow gone bad grades as a failure and never panics.
 
+### Expression graders
+
+The fixed kinds cover common checks. When what counts as success is something else (several valid answers, a rule that depends on the route a workflow took, an answer that hands the case to a person) write it as an `expression` grader in [CEL](https://cel.dev), the language of Kubernetes validation rules. The expression is compiled and type-checked when the grader is saved (a 400 says what is wrong), runs in the operator with no I/O, and stops at a cost limit of about 100,000 operations, so a runaway comprehension fails the grade instead of running long. It is at most 4 KiB.
+
+It sees:
+
+| Name | Type | What |
+|---|---|---|
+| `output` | string | the graded output (for a workflow, the last step's output, or the route a decision step closed the case on) |
+| `json` | dyn | `output` parsed as JSON (a fenced JSON block is found), or `null` |
+| `reference` | string | the case's reference, `""` when it has none |
+| `ref` | dyn | the reference parsed as JSON, or the reference string when it is not JSON: a reference of `["benign","needs_human"]` is a list |
+| `steps` | map | a workflow's steps by name, each `{output, route, phase}`; `route` is set on a decision step. Empty for an agent run |
+| `toolCalls` | list(string) | the tools the run called, in order |
+| `costUsd`, `latencyMs` | double, int | the run's cost and time |
+
+It returns `true` (pass) or `false` (fail), or one of the strings `"pass"`, `"fail"` and `"abstain"`. Anything else, and any runtime error (a missing field: guard it with `has()`), is a failed grade whose detail says why. CEL's [string extensions](https://github.com/google/cel-go/tree/master/ext) are available. Examples:
+
+```
+json.verdict == reference                                   // one field against the label
+json.verdict in ref                                         // several valid answers, listed in the case's reference
+steps.tier1.route == "close" ? reference == "benign" : json.verdict == reference
+json.verdict == reference ? "pass" : (json.verdict == "needs_human" ? "abstain" : "fail")
+```
+
+**Abstain.** `"abstain"` is a third outcome, for an answer that is neither right nor wrong, such as handing the case to a person. The grade has `abstained: true`, `pass: false` and score 0. A case abstains when no required grader failed and any grader abstained (a failed required grader still fails it); the result has `abstained: true` and `casePass: false`. An abstained case is left out of the pass rate and the score, and counted apart (`abstained` and `abstainRate` on each arm of the summary), so a pass rate is read with how many cases were handed off. `POST .../grade` takes `steps` too, to try an expression on a workflow's shape.
+
 **Not graded.** A grader that needs something the input lacks (a reference for `exact`, or for an `llm` grader in the `reference` mode) reports `notGraded: true`, `pass: false`. It is never counted as a pass. The `llm` and `human` kinds are not run by `POST .../grade`: they come back not graded, because only an experiment has a judge and a review queue.
 
-**Case result.** A result passes when every `required` grader passes, and the weighted mean score of the other graders (leaving out those not graded) is at least 0.5. A result with nothing graded does not pass. A grade that is not `ok` (below) counts as follows: `invalid` and `error` are failures with score 0, never passes; `pending_review` is not graded yet, which fails a required grader and is left out of the mean for the others.
+**Case result.** A result fails when a `required` grader fails. Otherwise it abstains when any grader abstained (above). Otherwise it passes when every `required` grader passes, and the weighted mean score of the other graders (leaving out those not graded) is at least 0.5. A result with nothing graded does not pass. A grade that is not `ok` (below) counts as follows: `invalid` and `error` are failures with score 0, never passes; `pending_review` is not graded yet, which fails a required grader and is left out of the mean for the others.
 
 **Grade status.** Every grade has a `status`: `ok` (it counts), `error` (the grader could not run: no judge, no budget, a trace that was never archived), `invalid` (a judge reply that was not usable) or `pending_review` (waiting for a person). In an experiment's comparison an `invalid` grade counts as a failed grade; an `error` or `pending_review` grade leaves the result out of the comparison (the summary says how many), so a result is judged on all of its graders or not at all.
 
@@ -229,11 +257,11 @@ When an experiment ends `summary` holds `stoppedBy`, `partial`, `results`, `skip
 
 `GET /api/evals/experiments/{id}/summary` returns it as `{experimentId, status, live, partial, summary}`. Once the experiment has ended it is the stored summary. Before that (`running`, `grading`, `awaiting_review` without one) it is worked out from the results so far, with `live: true` and `partial: true`; a queued experiment or one that failed before it had a summary is a 409. `partial` is also true for an ended experiment that stopped early (a cancel, the budget). What it holds, per `compare.Summary`:
 
-- **Per arm:** `cases` with a usable result, `skipped`, `passed`, `passRate` with its Wilson interval (`passRateCi`), `meanScore`, `failureRate`, cost (`costTotalUsd`, `costMedianUsd`, `costIncomplete`), latency p50 and p95, and the repeat `stability`.
+- **Per arm:** `cases` with a usable result, `skipped`, `abstained` (cases set aside by an abstaining grader, not in `cases`) and `abstainRate` (`abstained` over `cases + abstained`), `passed`, `passRate` with its Wilson interval (`passRateCi`), `meanScore`, `failureRate`, cost (`costTotalUsd`, `costMedianUsd`, `costIncomplete`), latency p50 and p95, and the repeat `stability`.
 - **Per candidate arm against the first:** the paired `passRate` difference with counts (`improved`, `regressed`, both pass, both fail), the exact McNemar p-value on the discordant pairs, the Newcombe interval, mean paired differences with a bootstrap interval for `score`, `cost` and `latency`, the paired median difference and relative change for cost and latency, the verdict (`better`, `worse`, `no clear difference`, `not enough data`, with `nonInferior`) and the lists of regressed, improved and skipped case IDs.
 - **Left out:** `excludedError` and `excludedPending`, on each arm and in total.
 
-**How a case passes in the comparison.** It is the rule stored in `eval_results.case_pass` (`graders.CasePass`), applied to the grades: every `required` grader passes and the weighted mean score of the other graders is at least 0.5 (a weight of 0 counts as 1). So the comparison and the case verdict shown on a result agree. With repeats a case passes in an arm when more than half of its usable repeats pass. A run that failed or timed out is a failed case. An `invalid` judge reply is a failed grade with score 0.
+**How a case passes in the comparison.** It is the rule stored in `eval_results.case_pass` and `abstained` (`graders.CaseOutcome`), applied to the grades: every `required` grader passes and the weighted mean score of the other graders is at least 0.5 (a weight of 0 counts as 1), unless a grader abstained. So the comparison and the case verdict shown on a result agree. An abstained result is left out of its arm's pass rate and score, and its case out of the comparison, like a skipped one, but counted as `abstained`. With repeats a case abstains only when none of its repeats is usable. With repeats a case passes in an arm when more than half of its usable repeats pass. A run that failed or timed out is a failed case. An `invalid` judge reply is a failed grade with score 0.
 
 **What is left out, and counted.** A succeeded result with a grade in `error` (the grader could not run) or `pending_review` (a person has not labelled it) is left out of every figure of its arm, and so is its case from every comparison that involves that arm, because a result is judged on all its graders or on none. Nothing is guessed for it. The summary counts them (`excludedError`, `excludedPending`) so a number is never read without knowing how many results it leaves out; `skipped` counts the cases this leaves with nothing usable. Cancelled and skipped runs are left out the same way.
 
@@ -360,4 +388,4 @@ Helm values under `operator.evals` (environment variables on the operator):
 
 ## Not built yet
 
-"Check with my cases" on a routing recommendation. Known limits of the runner: the review stage has no "disagreement only" sampling (`sample` picks cases at random); judge calls are made one at a time by the runner; a judge can overshoot the experiment budget by what the runs in flight already held; routing telemetry of eval runs (`routing_events`) is not yet filtered; and the form that makes a builder acknowledge an arm's write and actuate tools is not built. Known limits of the gate: it evaluates the agent as saved on the cluster, so an agent that a person has edited in the UI but not saved is not what is evaluated.
+"Check with my cases" on a routing recommendation. Known limits of the runner: the review stage has no "disagreement only" sampling (`sample` picks cases at random); judge calls are made one at a time by the runner; a judge can overshoot the experiment budget by what the runs in flight already held; routing telemetry of eval runs (`routing_events`) is not yet filtered; and the form that makes a builder acknowledge an arm's write and actuate tools is not built. Known limits of the gate: abstentions are left out of its pass rates and there is no limit on them yet, so a gate does not catch a candidate that abstains more; it evaluates the agent as saved on the cluster, so an agent that a person has edited in the UI but not saved is not what is evaluated.

@@ -67,7 +67,7 @@ const (
 // Kinds lists every kind, in documentation order.
 var Kinds = []string{
 	KindExact, KindContains, KindNotContains, KindRegex, KindJSONSchema, KindJSONField,
-	KindToolCalled, KindToolNotCalled, KindMaxCost, KindMaxLatency, KindLLM, KindHuman,
+	KindToolCalled, KindToolNotCalled, KindMaxCost, KindMaxLatency, KindExpression, KindLLM, KindHuman,
 }
 
 // Limits.
@@ -110,6 +110,16 @@ type Trace struct {
 	CostUSD float64 `json:"costUsd"`
 	// LatencyMs is the run's wall-clock time.
 	LatencyMs int64 `json:"latencyMs"`
+	// Steps are a workflow run's steps by name; empty for an agent run.
+	Steps map[string]StepTrace `json:"steps,omitempty"`
+}
+
+// StepTrace is one workflow step as a grader sees it.
+type StepTrace struct {
+	Output string `json:"output,omitempty"`
+	// Route is the route a decision step took; "" on other steps.
+	Route string `json:"route,omitempty"`
+	Phase string `json:"phase,omitempty"`
 }
 
 // Input is what is graded.
@@ -130,6 +140,10 @@ type Result struct {
 	// NotGraded is set when the grader needs something the input lacks (a
 	// reference). Pass is false then: a case is never counted as a pass for it.
 	NotGraded bool `json:"notGraded,omitempty"`
+	// Abstained is set when the grader declines to call the case a pass or a
+	// fail (an expression returned "abstain"), as when the answer hands the case
+	// to a person. Pass is false and Score 0; the case is counted apart.
+	Abstained bool `json:"abstained,omitempty"`
 }
 
 // Per-kind configs. Unknown fields are refused.
@@ -303,6 +317,8 @@ func parseTraceConfig(s Spec) (any, error) {
 			return nil, configErr("ms must be above zero")
 		}
 		return c, nil
+	case KindExpression:
+		return parseExpressionConfig(s.Config)
 	case KindLLM:
 		return ParseLLM(s.Config)
 	case KindHuman:
@@ -337,6 +353,8 @@ func Grade(s Spec, in Input) Result {
 		return gradeCost(c, in)
 	case latencyConfig:
 		return gradeLatency(c, in)
+	case expressionConfig:
+		return gradeExpression(c, in)
 	case LLMConfig:
 		return Result{NotGraded: true, Detail: "an llm grader grades in an experiment, by the judge"}
 	case HumanConfig:

@@ -12,6 +12,7 @@ export const KIND_INFO: Record<GraderKind, { label: string; help: string }> = {
   tool_not_called: { label: 'Tool was not called', help: 'The run did not call a tool.' },
   max_cost: { label: 'Cost at most', help: 'The run cost no more than an amount.' },
   max_latency: { label: 'Time at most', help: 'The run took no longer than a time.' },
+  expression: { label: 'Expression', help: 'A rule you write in CEL: pass, fail, or abstain when the answer hands the case to a person.' },
 }
 
 export const NORMALIZERS = [
@@ -35,10 +36,11 @@ export interface GraderForm {
   tool: string
   usd: string
   ms: string
+  expression: string
 }
 
 export const emptyGraderForm = (): GraderForm => ({
-  normalize: [], value: '', caseInsensitive: false, pattern: '', mustMatch: true, schema: '', path: '', jsonValue: '', useReference: false, fallbackPlain: false, tool: '', usd: '', ms: '',
+  normalize: [], value: '', caseInsensitive: false, pattern: '', mustMatch: true, schema: '', path: '', jsonValue: '', useReference: false, fallbackPlain: false, tool: '', usd: '', ms: '', expression: '',
 })
 
 /** The form state for an existing config. */
@@ -70,6 +72,7 @@ export function formFromConfig(kind: GraderKind, config: Record<string, unknown>
     case 'tool_not_called': f.tool = str(config.tool); break
     case 'max_cost': f.usd = config.usd === undefined ? '' : String(config.usd); break
     case 'max_latency': f.ms = config.ms === undefined ? '' : String(config.ms); break
+    case 'expression': f.expression = str(config.expression); break
   }
   return f
 }
@@ -133,6 +136,10 @@ export function configFromForm(kind: GraderKind, f: GraderForm): ConfigResult {
       if (f.ms.trim() === '' || !Number.isInteger(n) || n <= 0) return fail('Enter a whole number of milliseconds above 0.')
       return { ok: true, config: { ms: n } }
     }
+    case 'expression':
+      if (f.expression.trim() === '') return fail('Enter an expression.')
+      if (new TextEncoder().encode(f.expression).length > 4096) return fail('The expression is over 4 KiB.')
+      return { ok: true, config: { expression: f.expression } }
   }
 }
 
@@ -153,5 +160,6 @@ export function summarizeGrader(kind: GraderKind, config: Record<string, unknown
     case 'tool_not_called': return `Did not call ${String(config.tool ?? '')}`
     case 'max_cost': return `Cost at most $${String(config.usd ?? '')}`
     case 'max_latency': return `Time at most ${String(config.ms ?? '')} ms`
+    case 'expression': return String(config.expression ?? '')
   }
 }

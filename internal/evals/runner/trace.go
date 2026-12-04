@@ -42,6 +42,8 @@ type runTrace struct {
 	// list (possibly empty), not a guess.
 	Known     bool
 	ToolCalls []string
+	// Steps are a workflow run's steps; nil for an agent run.
+	Steps map[string]graders.StepTrace
 }
 
 // toolCallNames lists, in order and repeats kept, the tools the run's own agent

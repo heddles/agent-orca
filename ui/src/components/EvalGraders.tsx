@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   deleteGrader, describeEvalError, EVAL_LIMITS, GRADER_KINDS, gradeOutput, listGraders, putGrader,
-  type EvalGrader, type EvalResult, type GraderKind,
+  type EvalGrader, type EvalResult, type GradeRequest, type GraderKind,
 } from '../api/evals'
 import { Dialog } from '../lib/dialog'
 import { ds } from '../lib/designSystem'
@@ -243,6 +243,26 @@ function KindFields({ kind, form, patch }: { kind: GraderKind; form: GraderForm;
           {(p) => <input {...p} type="number" step="1" style={field.control} value={form.ms} onChange={(e) => patch({ ms: e.target.value })} />}
         </Field>
       )
+    case 'expression':
+      return (
+        <>
+          <Field label="Expression" help={'Return true or false, or "pass", "fail" or "abstain". Checked when you save.'}>
+            {(p) => <textarea {...p} rows={5} style={mono} value={form.expression} onChange={(e) => patch({ expression: e.target.value })}
+              placeholder={'json.verdict == reference ? "pass" : (json.verdict == "needs_human" ? "abstain" : "fail")'} />}
+          </Field>
+          <details style={{ fontSize: 12, color: ds.textSecondary }}>
+            <summary>What the expression can use</summary>
+            <ul style={{ margin: '6px 0 0', paddingLeft: 18, lineHeight: 1.6 }}>
+              <li><code>output</code>: the answer as text; <code>json</code>: the answer parsed as JSON (a code block is found), or <code>null</code></li>
+              <li><code>reference</code>: the case&rsquo;s expected answer; <code>ref</code>: the same parsed as JSON, so <code>{'["benign","needs_human"]'}</code> is a list</li>
+              <li><code>steps</code>: a workflow&rsquo;s steps by name, each with <code>output</code>, <code>route</code> (decision steps) and <code>phase</code></li>
+              <li><code>toolCalls</code>, <code>costUsd</code>, <code>latencyMs</code></li>
+              <li>Guard optional fields with <code>has()</code>, for example <code>json != null &amp;&amp; has(json.verdict)</code>.
+                &ldquo;abstain&rdquo; sets the case apart: it is left out of the pass rate and counted on its own.</li>
+            </ul>
+          </details>
+        </>
+      )
   }
 }
 
@@ -273,6 +293,7 @@ function TryGrader({ datasetId, canGrade, graderCount }: { datasetId: number; ca
   const [tools, setTools] = useState('')
   const [cost, setCost] = useState('')
   const [latency, setLatency] = useState('')
+  const [steps, setSteps] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<EvalResult | null>(null)
@@ -288,6 +309,7 @@ function TryGrader({ datasetId, canGrade, graderCount }: { datasetId: number; ca
         toolCalls: tools.split(',').map((t) => t.trim()).filter(Boolean),
         costUsd: cost === '' ? 0 : Number(cost),
         latencyMs: latency === '' ? 0 : Math.round(Number(latency)),
+        ...(steps.trim() !== '' ? { steps: JSON.parse(steps) as GradeRequest['steps'] } : {}),
       })
       setResult(r)
     } catch (err) {
@@ -296,6 +318,10 @@ function TryGrader({ datasetId, canGrade, graderCount }: { datasetId: number; ca
     } finally { setBusy(false) }
   }
   const numBad = (v: string) => v !== '' && !(Number(v) >= 0)
+  const stepsBad = (() => {
+    if (steps.trim() === '') return false
+    try { const v: unknown = JSON.parse(steps); return typeof v !== 'object' || v === null || Array.isArray(v) } catch { return true }
+  })()
   const tooBig = new TextEncoder().encode(output).length > EVAL_LIMITS.maxOutputBytes
 
   return (
@@ -322,10 +348,14 @@ function TryGrader({ datasetId, canGrade, graderCount }: { datasetId: number; ca
             {(p) => <input {...p} type="number" step="1" style={field.control} value={latency} onChange={(e) => setLatency(e.target.value)} />}
           </Field>
         </div>
+        <Field label="Workflow steps (optional)" help={'For expression graders that read steps, as JSON: {"tier1": {"route": "close"}}.'}
+          error={stepsBad ? 'Enter a JSON object of steps by name.' : ''}>
+          {(p) => <textarea {...p} rows={2} style={field.control} value={steps} onChange={(e) => setSteps(e.target.value)} />}
+        </Field>
         {!canGrade && <p style={field.help}>Grading needs the runner role.</p>}
         {graderCount === 0 && <p style={field.help}>Add a grader first: there is nothing to try yet.</p>}
         <div>
-          <DSButton type="submit" variant="primary" disabled={busy || !canGrade || graderCount === 0 || output === '' || tooBig || numBad(cost) || numBad(latency)}>
+          <DSButton type="submit" variant="primary" disabled={busy || !canGrade || graderCount === 0 || output === '' || tooBig || numBad(cost) || numBad(latency) || stepsBad}>
             {busy ? 'Grading…' : 'Grade this output'}
           </DSButton>
         </div>
@@ -334,7 +364,9 @@ function TryGrader({ datasetId, canGrade, graderCount }: { datasetId: number; ca
       {result && (
         <div style={{ marginTop: 12 }} aria-label="Grading result">
           <p style={{ margin: '0 0 8px', fontSize: 14 }}>
-            Overall: <DSChip variant={result.casePass ? 'success' : 'error'}>{result.casePass ? 'Passes' : 'Fails'}</DSChip>
+            Overall: {result.abstained
+              ? <DSChip variant="warning">Abstains</DSChip>
+              : <DSChip variant={result.casePass ? 'success' : 'error'}>{result.casePass ? 'Passes' : 'Fails'}</DSChip>}
           </p>
           <table style={table}>
             <thead><tr><th style={th}>Grader</th><th style={th}>Result</th><th style={th}>Score</th><th style={th}>Detail</th></tr></thead>
@@ -343,7 +375,9 @@ function TryGrader({ datasetId, canGrade, graderCount }: { datasetId: number; ca
                 <tr key={g.graderId}>
                   <td style={td}>{g.grader}</td>
                   <td style={td}>
-                    {g.notGraded
+                    {g.abstained
+                      ? <DSChip size="sm" variant="warning">Abstained</DSChip>
+                      : g.notGraded
                       ? <DSChip size="sm" variant="warning">Not graded</DSChip>
                       : <DSChip size="sm" variant={g.pass ? 'success' : 'error'}>{g.pass ? 'Pass' : 'Fail'}</DSChip>}
                   </td>

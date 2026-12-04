@@ -54,6 +54,8 @@ type Grade struct {
 	// Weight is the grader's weight; zero means 1.
 	Weight   float64 `json:"weight"`
 	Required bool    `json:"required"`
+	// Abstained is set when the grader declined to call the case.
+	Abstained bool `json:"abstained,omitempty"`
 }
 
 // Row is one eval_results row (one case, arm and repeat) with its grades.
@@ -76,6 +78,12 @@ type ArmSummary struct {
 	Cases   int `json:"cases"`
 	Skipped int `json:"skipped"`
 	Passed  int `json:"passed"`
+	// Abstained counts the cases left out of the pass rate because they
+	// abstained (an answer that hands the case to a person), and AbstainRate is
+	// Abstained over Cases + Abstained. An abstained case is not skipped: it was
+	// answered, and is counted here instead.
+	Abstained   int     `json:"abstained"`
+	AbstainRate float64 `json:"abstainRate"`
 	// ExcludedError and ExcludedPending count the results (not cases) left out
 	// of every figure because a grade could not be produced (error) or is
 	// waiting for a person (pending review). Skipped counts the cases that this
@@ -153,8 +161,9 @@ type caseOutcome struct {
 	hasLat  bool
 	// errored and pending count the case's results left out for a grade in
 	// error or waiting for a person.
-	errored int
-	pending int
+	errored   int
+	pending   int
+	abstained int
 }
 
 // exclusion says why a succeeded result is left out of a comparison.
@@ -168,6 +177,8 @@ const (
 	excludedError
 	// excludedPending is a result with a grade still waiting for a person.
 	excludedPending
+	// excludedAbstained is a result whose graders abstained (graders.CaseOutcome).
+	excludedAbstained
 )
 
 // rowOutcome classifies one result: usable or not, and if so pass and score.
@@ -229,9 +240,16 @@ func rowOutcome(r Row) (usable, pass bool, score float64, ex exclusion, err erro
 		}
 		wsum += w
 		wscore += w * score
-		graded = append(graded, graders.Graded{Result: graders.Result{Pass: g.Pass, Score: score}, Weight: g.Weight, Required: g.Required})
+		graded = append(graded, graders.Graded{Result: graders.Result{Pass: g.Pass, Score: score, Abstained: g.Abstained && g.Status == GradeOK},
+			Weight: g.Weight, Required: g.Required})
 	}
-	return true, graders.CasePass(graded), wscore / wsum, notExcluded, nil
+	switch graders.CaseOutcome(graded) {
+	case graders.OutcomeAbstain:
+		return false, false, 0, excludedAbstained, nil
+	case graders.OutcomePass:
+		return true, true, wscore / wsum, notExcluded, nil
+	}
+	return true, false, wscore / wsum, notExcluded, nil
 }
 
 // foldCase folds the rows of one case in one arm.
@@ -256,6 +274,8 @@ func foldCase(rows []Row) (caseOutcome, error) {
 				o.errored++
 			case excludedPending:
 				o.pending++
+			case excludedAbstained:
+				o.abstained++
 			case notExcluded, excludedPlatform:
 			}
 			continue
@@ -392,9 +412,12 @@ func summarizeArm(label string, rows map[int64][]Row, out map[int64]caseOutcome,
 		a.ExcludedError += oc.errored
 		a.ExcludedPending += oc.pending
 		caseCosts = append(caseCosts, oc.cost)
-		if !oc.usable {
+		switch {
+		case !oc.usable && oc.abstained > 0:
+			a.Abstained++
+		case !oc.usable:
 			a.Skipped++
-		} else {
+		default:
 			a.Cases++
 			scoreSum += oc.score
 			if oc.pass {
@@ -435,6 +458,9 @@ func summarizeArm(label string, rows map[int64][]Row, out map[int64]caseOutcome,
 		return a, err
 	}
 	a.PassRateCI = ci
+	if a.Cases+a.Abstained > 0 {
+		a.AbstainRate = float64(a.Abstained) / float64(a.Cases+a.Abstained)
+	}
 	if a.Cases > 0 {
 		a.PassRate = float64(a.Passed) / float64(a.Cases)
 		a.MeanScore = scoreSum / float64(a.Cases)

@@ -452,7 +452,9 @@ func (r *Runner) record(ctx context.Context, st *state, s slot, run *agentorcav1
 			res.ToolCalls = tr.ToolCalls
 		}
 		st.unrecorded = res.CostUSD
-		grades, res.CasePass = r.gradeRun(ctx, st, c, res, tr)
+		var o graders.Outcome
+		grades, o = r.gradeRun(ctx, st, c, res, tr)
+		setOutcome(&res, o)
 		st.unrecorded = 0
 	}
 	recorded, err := r.store.RecordEvalRunResult(ctx, st.e.ID, res, grades)

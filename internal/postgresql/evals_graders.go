@@ -97,7 +97,10 @@ type EvalGrade struct {
 	Score     float64 `json:"score"`
 	Pass      bool    `json:"pass"`
 	NotGraded bool    `json:"notGraded,omitempty"`
-	Detail    string  `json:"detail"`
+	// Abstained is set when the grader declined to call the case (see
+	// graders.Result.Abstained). Pass is false and Score 0.
+	Abstained bool   `json:"abstained,omitempty"`
+	Detail    string `json:"detail"`
 	// Status is GradeOK (the default), GradeError (the grader could not run),
 	// GradeInvalid (an unusable judge reply) or GradePendingReview (a human has
 	// not labelled it). Only an ok grade counts towards a case.
@@ -150,12 +153,15 @@ type EvalResult struct {
 	// CaseID is the case the output answers, nil for a free-standing output.
 	CaseID *int64 `json:"caseId,omitempty"`
 	// Arm labels the output (a model, a revision); free text.
-	Arm       string      `json:"arm,omitempty"`
-	Output    string      `json:"output"`
-	ToolCalls []string    `json:"toolCalls"`
-	CostUSD   float64     `json:"costUsd"`
-	LatencyMs int64       `json:"latencyMs"`
-	CasePass  bool        `json:"casePass"`
+	Arm       string   `json:"arm,omitempty"`
+	Output    string   `json:"output"`
+	ToolCalls []string `json:"toolCalls"`
+	CostUSD   float64  `json:"costUsd"`
+	LatencyMs int64    `json:"latencyMs"`
+	CasePass  bool     `json:"casePass"`
+	// Abstained is true when the case is neither a pass nor a fail: no required
+	// grader failed and one abstained. CasePass is false then.
+	Abstained bool        `json:"abstained,omitempty"`
 	CreatedBy string      `json:"createdBy"`
 	CreatedAt time.Time   `json:"createdAt"`
 	Grades    []EvalGrade `json:"grades"`
@@ -359,10 +365,10 @@ func (s *Store) SaveEvalResult(ctx context.Context, datasetID int64, r EvalResul
 		}
 		r.TenantID, r.DatasetID = tenant, datasetID
 		if err := tx.QueryRowContext(ctx, `
-		INSERT INTO eval_results (tenant_id, dataset_id, case_id, arm, output, tool_calls, cost_usd, latency_ms, case_pass, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10)
+		INSERT INTO eval_results (tenant_id, dataset_id, case_id, arm, output, tool_calls, cost_usd, latency_ms, case_pass, abstained, created_by)
+		VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11)
 		RETURNING id, created_at`,
-			tenant, datasetID, r.CaseID, r.Arm, r.Output, string(calls), r.CostUSD, r.LatencyMs, r.CasePass, r.CreatedBy,
+			tenant, datasetID, r.CaseID, r.Arm, r.Output, string(calls), r.CostUSD, r.LatencyMs, r.CasePass, r.Abstained, r.CreatedBy,
 		).Scan(&r.ID, &r.CreatedAt); err != nil {
 			return err
 		}
@@ -397,14 +403,14 @@ func insertGrade(ctx context.Context, tx dbtx, tenant string, datasetID, resultI
 		detail = strings.ToValidUTF8(detail[:4096], "")
 	}
 	return tx.QueryRowContext(ctx, `
-		INSERT INTO eval_grades (tenant_id, result_id, grader_id, score, pass, not_graded, rationale, status, judge_cost_usd, graded_by, inconsistent)
-		SELECT $1, $2, id, $4, $5, $6, $7, $8, $9, $10, $11 FROM eval_graders WHERE id = $3 AND dataset_id = $12 AND tenant_id = $1
+		INSERT INTO eval_grades (tenant_id, result_id, grader_id, score, pass, not_graded, abstained, rationale, status, judge_cost_usd, graded_by, inconsistent)
+		SELECT $1, $2, id, $4, $5, $6, $13, $7, $8, $9, $10, $11 FROM eval_graders WHERE id = $3 AND dataset_id = $12 AND tenant_id = $1
 		RETURNING id`,
-		tenant, resultID, g.GraderID, g.Score, g.Pass, g.NotGraded, detail, g.Status, g.JudgeCostUSD, g.GradedBy, g.Inconsistent, datasetID).Scan(&g.ID)
+		tenant, resultID, g.GraderID, g.Score, g.Pass, g.NotGraded, detail, g.Status, g.JudgeCostUSD, g.GradedBy, g.Inconsistent, datasetID, g.Abstained).Scan(&g.ID)
 }
 
 const evalResultCols = `r.id, r.tenant_id, r.dataset_id, r.case_id, r.arm, r.output, r.tool_calls,
-	r.cost_usd::float8, r.latency_ms, r.case_pass, r.created_by, r.created_at,
+	r.cost_usd::float8, r.latency_ms, r.case_pass, r.abstained, r.created_by, r.created_at,
 	r.experiment_id, r.repeat, r.run_namespace, r.run_name, r.phase, NOT r.cost_complete, r.error`
 
 func scanEvalResult(row interface{ Scan(...any) error }) (EvalResult, error) {
@@ -412,7 +418,7 @@ func scanEvalResult(row interface{ Scan(...any) error }) (EvalResult, error) {
 	var caseID, experimentID sql.NullInt64
 	var calls []byte
 	err := row.Scan(&r.ID, &r.TenantID, &r.DatasetID, &caseID, &r.Arm, &r.Output, &calls,
-		&r.CostUSD, &r.LatencyMs, &r.CasePass, &r.CreatedBy, &r.CreatedAt,
+		&r.CostUSD, &r.LatencyMs, &r.CasePass, &r.Abstained, &r.CreatedBy, &r.CreatedAt,
 		&experimentID, &r.Repeat, &r.RunNamespace, &r.RunName, &r.Phase, &r.CostIncomplete, &r.Error)
 	if err != nil {
 		return r, err
@@ -446,7 +452,7 @@ func loadGrades(ctx context.Context, tx dbtx, scope string, results []EvalResult
 	}
 	idsJSON, _ := json.Marshal(ids)
 	rows, err := tx.QueryContext(ctx, `
-		SELECT e.id, e.result_id, e.grader_id, g.name, g.kind, e.score, e.pass, e.not_graded, e.rationale,
+		SELECT e.id, e.result_id, e.grader_id, g.name, g.kind, e.score, e.pass, e.not_graded, e.abstained, e.rationale,
 		       e.status, e.judge_cost_usd::float8, e.graded_by, e.inconsistent
 		FROM eval_grades e JOIN eval_graders g ON g.id = e.grader_id AND g.tenant_id = e.tenant_id
 		WHERE e.result_id IN (SELECT jsonb_array_elements_text($1::jsonb)::bigint)
@@ -459,7 +465,7 @@ func loadGrades(ctx context.Context, tx dbtx, scope string, results []EvalResult
 	for rows.Next() {
 		var g EvalGrade
 		var resultID int64
-		if err := rows.Scan(&g.ID, &resultID, &g.GraderID, &g.Grader, &g.Kind, &g.Score, &g.Pass, &g.NotGraded, &g.Detail,
+		if err := rows.Scan(&g.ID, &resultID, &g.GraderID, &g.Grader, &g.Kind, &g.Score, &g.Pass, &g.NotGraded, &g.Abstained, &g.Detail,
 			&g.Status, &g.JudgeCostUSD, &g.GradedBy, &g.Inconsistent); err != nil {
 			return err
 		}

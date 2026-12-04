@@ -301,6 +301,24 @@ describe('EvalExperimentDetail', () => {
     expect(within(table).getByText(/Tools called: search/)).toBeInTheDocument()
   })
 
+  it('counts abstentions apart from the pass rate and marks an abstained result', async () => {
+    const user = userEvent.setup()
+    detailRoutes()
+    const arms = [{ ...ARM_SUM('arm1', 6, 0.6), abstained: 2, abstainRate: 2 / 12 }, ARM_SUM('arm2', 8, 0.8)]
+    routes['GET /api/evals/experiments/9/summary'] = { status: 200, body: { ...SUMMARY, summary: { ...SUMMARY.summary, comparison: { ...SUMMARY.summary.comparison, arms } } } }
+    routes['GET /api/evals/experiments/9/results'] = { status: 200, body: { results: [{
+      ...RESULT, casePass: false, abstained: true,
+      grades: [{ graderId: 2, grader: 'outcome', score: 0, pass: false, abstained: true, detail: 'the expression returned "abstain"', status: 'ok' }],
+    }] } }
+    setup()
+    const sums = await screen.findByRole('table', { name: 'Pass rate by version' })
+    expect(within(sums).getByText('2 abstained (17%)')).toBeInTheDocument()
+    const table = await screen.findByRole('table', { name: 'Results by case' })
+    expect(within(table).getByText('Abstained')).toBeInTheDocument()
+    await user.click(within(table).getByText(/Show answer and 1 check/))
+    expect(within(table).getByText(/outcome/).closest('li')).toHaveTextContent('outcome: abstained (0.00)')
+  })
+
   it('cancels a running experiment after confirmation', async () => {
     const user = userEvent.setup()
     detailRoutes()

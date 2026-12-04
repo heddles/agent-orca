@@ -192,6 +192,11 @@ function ArmTable({ exp, arms }: { exp: Experiment; arms: ArmSummary[] }) {
               <td style={td}>
                 <strong>{pct(a.passRate)}</strong> ({a.passed} of {a.cases})
                 <div style={{ fontSize: 12, color: ds.textSecondary }} title="Wilson 95% interval">{interval(a.passRateCi?.lo, a.passRateCi?.hi)}</div>
+                {(a.abstained ?? 0) > 0 && (
+                  <div style={{ fontSize: 12, color: ds.warning }} title="Answers a grader set aside, such as a handoff to a person. Not in the pass rate.">
+                    {a.abstained} abstained ({pct(a.abstainRate ?? 0)})
+                  </div>
+                )}
               </td>
               <td style={td}>{a.cases}</td>
               <td style={td}>{a.meanScore.toFixed(2)}</td>
@@ -364,6 +369,7 @@ function ResultRow({ r, exp }: { r: ExperimentResult; exp: Experiment }) {
       <td style={td}>
         {failedRun ? <DSChip size="sm" variant="error">{r.phase}</DSChip>
           : pending ? <DSChip size="sm" variant="warning">Waiting for review</DSChip>
+          : r.abstained ? <DSChip size="sm" variant="warning">Abstained</DSChip>
           : <DSChip size="sm" variant={r.casePass ? 'success' : 'error'}>{r.casePass ? 'Passed' : 'Failed'}</DSChip>}
       </td>
       <td style={td}>{usd(r.costUsd)}{r.costIncomplete ? ' +' : ''}</td>
@@ -376,7 +382,7 @@ function ResultRow({ r, exp }: { r: ExperimentResult; exp: Experiment }) {
           <ul style={{ margin: '6px 0 0', paddingLeft: 18, fontSize: 12 }}>
             {r.grades.map((g, i) => (
               <li key={`${g.graderId}-${i}`}>
-                <strong>{g.grader}</strong>: {g.status === 'pending_review' ? 'waiting for review' : g.status === 'error' ? 'could not be graded' : g.notGraded ? 'not graded' : g.pass ? 'pass' : 'fail'} ({g.score.toFixed(2)})
+                <strong>{g.grader}</strong>: {g.status === 'pending_review' ? 'waiting for review' : g.status === 'error' ? 'could not be graded' : g.abstained ? 'abstained' : g.notGraded ? 'not graded' : g.pass ? 'pass' : 'fail'} ({g.score.toFixed(2)})
                 {g.detail ? <> {'–'} {g.detail}</> : null}
               </li>
             ))}

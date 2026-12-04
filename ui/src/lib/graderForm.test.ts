@@ -27,11 +27,16 @@ describe('configFromForm', () => {
     expect(configFromForm('max_latency', form({ ms: '1.5' }))).toMatchObject({ ok: false })
     expect(configFromForm('regex', form({ pattern: 'a'.repeat(1025) }))).toMatchObject({ ok: false })
   })
+  it('needs an expression of at most 4 KiB', () => {
+    expect(configFromForm('expression', form({ expression: '  ' }))).toMatchObject({ ok: false, error: expect.stringMatching(/expression/) })
+    expect(configFromForm('expression', form({ expression: 'a'.repeat(4097) }))).toMatchObject({ ok: false })
+  })
   it('round-trips every kind through the form', () => {
     const samples: Record<string, Record<string, unknown>> = {
       exact: { normalize: ['trim', 'lowercase'], value: 'a' }, contains: { value: 'a', caseInsensitive: true }, not_contains: { value: 'a' },
       regex: { pattern: 'a', mustMatch: false }, json_schema: { schema: { type: 'object' } }, json_field_equals: { path: 'a.b', value: 3 },
       tool_called: { tool: 't' }, tool_not_called: { tool: 't' }, max_cost: { usd: 1.5 }, max_latency: { ms: 30 },
+      expression: { expression: 'json.verdict in ref' },
     }
     for (const k of GRADER_KINDS) {
       expect(configFromForm(k, formFromConfig(k, samples[k]))).toEqual({ ok: true, config: samples[k] })
