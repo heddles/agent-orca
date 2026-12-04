@@ -453,6 +453,10 @@ func (e *env) finishRuns(phase agentorcav1alpha1.AgentRunPhase, output, spend, r
 		if isTerminal(&run) {
 			continue
 		}
+		// A run stops at its spend cap, as the router enforces it.
+		if c := runCapOf(&run); c > 0 && parseUSD(spend) > c {
+			spend = strconv.FormatFloat(c, 'f', 6, 64)
+		}
 		run.Status.Phase, run.Status.Output, run.Status.SpendUSD, run.Status.FailureReason = phase, output, spend, reason
 		start := metav1.NewTime(e.now)
 		done := metav1.NewTime(e.now.Add(2 * time.Second))
@@ -622,16 +626,19 @@ func TestRunCap(t *testing.T) {
 	cases := []struct {
 		name                                   string
 		perRun, budget, spent, committed, want float64
-		inflight                               int
+		inflight, slots                        int
 	}{
-		{"per-run cap wins", 1, 10, 0, 0, 1, 0},
-		{"even share among runs in flight", 1, 1, 0, 0, 0.25, 3},
-		{"what the in-flight caps leave", 1, 1, 0, 0.9, 0.1, 0},
-		{"nothing left", 1, 1, 1, 0, 0, 0},
-		{"overspent", 1, 1, 1.2, 0, 0, 0},
+		{"per-run cap wins", 1, 10, 0, 0, 1, 0, 1},
+		{"even share among runs in flight", 1, 1, 0, 0, 0.25, 3, 1},
+		{"what the in-flight caps leave", 1, 1, 0, 0.9, 0.1, 0, 1},
+		{"nothing left", 1, 1, 1, 0, 0, 0, 1},
+		{"overspent", 1, 1, 1.2, 0, 0, 0, 1},
+		// The first run of four slots must not take the whole budget.
+		{"first run takes a slot's share", 1, 1, 0, 0, 0.25, 0, 4},
+		{"per-run cap below the share", 0.1, 1, 0, 0, 0.1, 0, 4},
 	}
 	for _, c := range cases {
-		if got := runCap(c.perRun, c.budget, c.spent, c.committed, c.inflight); got < c.want-1e-9 || got > c.want+1e-9 {
+		if got := runCap(c.perRun, c.budget, c.spent, c.committed, c.inflight, c.slots); got < c.want-1e-9 || got > c.want+1e-9 {
 			t.Errorf("%s: cap = %v, want %v", c.name, got, c.want)
 		}
 	}

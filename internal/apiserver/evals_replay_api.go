@@ -48,6 +48,9 @@ type datasetReplayRequest struct {
 	BudgetUSD      float64 `json:"budgetUsd,omitempty"`
 	RunBudgetUSD   float64 `json:"runBudgetUsd,omitempty"`
 	TimeoutSeconds int     `json:"timeoutSeconds,omitempty"`
+	// DecisionOutcomes maps the route a decision step can end a case on to the
+	// reference it stands for (see postgresql.EvalArm.DecisionOutcomes).
+	DecisionOutcomes map[string]string `json:"decisionOutcomes,omitempty"`
 }
 
 type datasetReplayResponse struct {
@@ -160,6 +163,7 @@ func (s *UIServer) replayEvalDatasetToWorkflow(w http.ResponseWriter, r *http.Re
 				WorkflowTemplate: tpl.Name,
 				InputParam:       param,
 				OutputStep:       strings.TrimSpace(req.OutputStep),
+				DecisionOutcomes: req.DecisionOutcomes,
 			},
 		},
 		Repeats:        1,

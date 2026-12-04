@@ -260,7 +260,7 @@ func (r *Runner) process(ctx context.Context, e postgresql.EvalExperiment, lim t
 		return r.cancel(ctx, e)
 	}
 	if e.Status == postgresql.ExperimentQueued {
-		arms, err := r.prepare(ctx, e, lim)
+		arms, canaryUSD, err := r.prepare(ctx, e, lim)
 		if err != nil {
 			var fatal *experimentError
 			if errors.As(err, &fatal) {
@@ -271,6 +271,7 @@ func (r *Runner) process(ctx context.Context, e postgresql.EvalExperiment, lim t
 			return err
 		}
 		e.Arms = arms
+		e.SpentUSD += canaryUSD // already stored; this tick shares out only what is left
 		if err := r.store.StartEvalExperiment(ctx, e.ID, arms); err != nil {
 			if errors.Is(err, postgresql.ErrExperimentFinished) {
 				return nil

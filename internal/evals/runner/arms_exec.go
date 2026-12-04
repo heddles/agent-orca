@@ -106,23 +106,24 @@ func workflowPhaseOf(wf *agentorcav1alpha1.AgentWorkflow) (phase, reason string)
 	return phaseFailed, reason
 }
 
-// workflowOutputOf extracts the graded text from a finished AgentWorkflow:
-// the pinned outputStep if named, otherwise the last succeeded step with output.
-func workflowOutputOf(wf *agentorcav1alpha1.AgentWorkflow, outputStep string) string {
+// workflowGradedStep extracts the graded text from a finished AgentWorkflow
+// (the pinned outputStep if named, otherwise the last succeeded step with
+// output) and whether a decision step produced it, in which case the output is
+// a route label, not an answer.
+func workflowGradedStep(wf *agentorcav1alpha1.AgentWorkflow, outputStep string) (output string, decided bool) {
 	if outputStep != "" {
 		for _, st := range wf.Status.Steps {
 			if st.Name == outputStep {
-				return st.Output
+				return st.Output, st.Decision != nil
 			}
 		}
 	}
-	out := ""
 	for _, st := range wf.Status.Steps {
 		if st.Phase == agentorcav1alpha1.WorkflowStepPhaseSucceeded && st.Output != "" {
-			out = st.Output
+			output, decided = st.Output, st.Decision != nil
 		}
 	}
-	return out
+	return output, decided
 }
 
 func (r *Runner) createWorkflowRun(ctx context.Context, st *state, lim tenantLimits, arm postgresql.EvalArm, armIdx int, s slot, attempt int, capUSD float64) error {
@@ -168,14 +169,18 @@ func (r *Runner) recordWorkflow(ctx context.Context, st *state, arm postgresql.E
 		CreatedBy:    runnerUser,
 		RunNamespace: wf.Namespace,
 		RunName:      wf.Name,
-		Output:       trimOutput(workflowOutputOf(wf, arm.OutputStep)),
 		CostUSD:      parseUSD(wf.Status.TotalSpendUSD),
 	}
+	out, decided := workflowGradedStep(wf, arm.OutputStep)
+	res.Output = trimOutput(out)
 	if wf.Status.StartTime != nil && wf.Status.CompletionTime != nil {
 		res.LatencyMs = max(wf.Status.CompletionTime.Sub(wf.Status.StartTime.Time).Milliseconds(), 0)
 	}
 	var grades []postgresql.EvalGrade
-	if phase == phaseSucceeded {
+	switch {
+	case phase == phaseSucceeded && decided && len(arm.DecisionOutcomes) > 0:
+		grades, res.CasePass = gradeDecisionRoute(st.graders, c, out, arm.DecisionOutcomes)
+	case phase == phaseSucceeded:
 		st.unrecorded = res.CostUSD
 		grades, res.CasePass = r.gradeRun(ctx, st, c, res, runTrace{})
 		st.unrecorded = 0
@@ -236,9 +241,13 @@ func (r *Runner) runDecisionSlot(ctx context.Context, st *state, arm postgresql.
 		LatencyMs:    latencyMs,
 	}
 	var grades []postgresql.EvalGrade
-	st.unrecorded = res.CostUSD
-	grades, res.CasePass = r.gradeRun(ctx, st, c, res, runTrace{})
-	st.unrecorded = 0
+	if len(arm.DecisionOutcomes) > 0 {
+		grades, res.CasePass = gradeDecisionRoute(st.graders, c, output, arm.DecisionOutcomes)
+	} else {
+		st.unrecorded = res.CostUSD
+		grades, res.CasePass = r.gradeRun(ctx, st, c, res, runTrace{})
+		st.unrecorded = 0
+	}
 	recorded, err := r.store.RecordEvalRunResult(ctx, st.e.ID, res, grades)
 	if err != nil {
 		return err

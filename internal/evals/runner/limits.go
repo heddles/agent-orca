@@ -77,16 +77,27 @@ func runLimit(concurrency int, lim tenantLimits) (perExperiment, perTenant int) 
 	return perExperiment, perTenant
 }
 
-// activeTenantEvalRuns counts the tenant's eval runs that hold a slot, in every
-// experiment and namespace.
+// activeTenantEvalRuns counts the tenant's eval runs and eval workflows that
+// hold a slot, in every experiment and namespace. A workflow arm's slot is the
+// AgentWorkflow: its step runs do not carry the eval label.
 func (r *Runner) activeTenantEvalRuns(ctx context.Context, tenantID string) (int, error) {
+	evalOf := client.MatchingLabels{tenancy.LabelTenantID: tenantID, tenancy.LabelEval: tenancy.LabelEvalValue}
 	var list agentorcav1alpha1.AgentRunList
-	if err := r.kube.List(ctx, &list, client.MatchingLabels{tenancy.LabelTenantID: tenantID, tenancy.LabelEval: tenancy.LabelEvalValue}); err != nil {
+	if err := r.kube.List(ctx, &list, evalOf); err != nil {
 		return 0, err
 	}
 	n := 0
 	for i := range list.Items {
 		if !isTerminal(&list.Items[i]) {
+			n++
+		}
+	}
+	var wfs agentorcav1alpha1.AgentWorkflowList
+	if err := r.kube.List(ctx, &wfs, evalOf); err != nil {
+		return 0, err
+	}
+	for i := range wfs.Items {
+		if !isWorkflowTerminal(&wfs.Items[i]) {
 			n++
 		}
 	}
@@ -124,13 +135,18 @@ func (r *Runner) todaySpend(ctx context.Context, tenantID string) (float64, erro
 }
 
 // runCap is the spend cap of the next run: the per-run cap, an even share of
-// what the experiment has left among the runs in flight and this one, and what
-// is left once the caps already given to runs in flight are set aside. A cap
-// under minRunBudgetUSD means no run can start now.
-func runCap(runCapUSD, budgetUSD, spentUSD, committedUSD float64, inflight int) float64 {
+// what the experiment has left, and what is left once the caps already given to
+// runs in flight are set aside. A cap under minRunBudgetUSD means no run can
+// start now.
+//
+// The share divides among every run that may be in flight at once (slots: the
+// concurrency limit, or the open slots when fewer), not only those started so
+// far. Dividing by the runs in flight alone gave the first run the whole budget,
+// so nothing else could start until it finished.
+func runCap(runCapUSD, budgetUSD, spentUSD, committedUSD float64, inflight, slots int) float64 {
 	remaining := budgetUSD - spentUSD
 	c := runCapUSD
-	if share := remaining / float64(inflight+1); share < c {
+	if share := remaining / float64(max(inflight+1, slots)); share < c {
 		c = share
 	}
 	if free := remaining - committedUSD; free < c {
