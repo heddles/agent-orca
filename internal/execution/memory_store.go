@@ -43,6 +43,7 @@ type MemoryStore struct {
 	checkpoints  map[string]Checkpoint
 	spend        map[string]SpendTotals
 	spendTenants map[string]string
+	spendSession map[string]string // runID -> sessionID
 	spendIdem    map[string]string // tenantID + "\x00" + idempotencyKey -> runID
 	extractScope ScopeExtractor
 }
@@ -58,6 +59,7 @@ func NewMemoryStore(extractScope ScopeExtractor) *MemoryStore {
 		checkpoints:  make(map[string]Checkpoint),
 		spend:        make(map[string]SpendTotals),
 		spendTenants: make(map[string]string),
+		spendSession: make(map[string]string),
 		spendIdem:    make(map[string]string),
 		extractScope: extractScope,
 	}
@@ -509,6 +511,15 @@ func (m *MemoryStore) RecordSpend(ctx context.Context, delta SpendDelta, maxBudg
 			m.spendTenants[delta.RunID] = tenantID
 		}
 	}
+	sessID := delta.SessionID
+	if sessID == "" {
+		if r, exists := m.runs[delta.RunID]; exists {
+			sessID = r.SessionID
+		}
+	}
+	if m.spendSession[delta.RunID] == "" && sessID != "" {
+		m.spendSession[delta.RunID] = sessID
+	}
 	if delta.IdempotencyKey != "" {
 		m.spendIdem[tenantID+"\x00"+delta.IdempotencyKey] = delta.RunID
 	}
@@ -536,6 +547,41 @@ func (m *MemoryStore) GetSpend(ctx context.Context, runID string) (*SpendTotals,
 		return nil, ErrNotFound
 	}
 	return &tot, nil
+}
+
+func (m *MemoryStore) GetSessionSpend(ctx context.Context, sessionID string) (*SpendTotals, error) {
+	scope, err := m.resolveScope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if sessionID == "" {
+		return nil, ErrNotFound
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	var agg SpendTotals
+	found := false
+	for runID, sessID := range m.spendSession {
+		if sessID != sessionID || !m.visible(scope, m.spendTenants[runID]) {
+			continue
+		}
+		tot, ok := m.spend[runID]
+		if !ok {
+			continue
+		}
+		found = true
+		agg.TotalCostUSD += tot.TotalCostUSD
+		agg.PromptTokens += tot.PromptTokens
+		agg.CompletionTokens += tot.CompletionTokens
+		if tot.UpdatedAt.After(agg.UpdatedAt) {
+			agg.UpdatedAt = tot.UpdatedAt
+		}
+	}
+	if !found {
+		return nil, ErrNotFound
+	}
+	return &agg, nil
 }
 
 func cloneRun(r Run) Run {

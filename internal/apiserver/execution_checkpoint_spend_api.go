@@ -233,11 +233,24 @@ func (s *Server) getExecutionSpend(w http.ResponseWriter, r *http.Request, calle
 	}
 
 	pctx := s.executionScopeForRun(r.Context(), name)
-	totals, err := s.execStore.GetSpend(pctx, name)
+	sessionID := r.URL.Query().Get("sessionId")
+	var (
+		totals *execution.SpendTotals
+		err    error
+	)
+	if sessionID != "" {
+		totals, err = s.execStore.GetSessionSpend(pctx, sessionID)
+	} else {
+		totals, err = s.execStore.GetSpend(pctx, name)
+	}
 	if err != nil {
 		if errors.Is(err, execution.ErrNotFound) {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(spendTotalsResponse{RunID: name})
+			resp := spendTotalsResponse{}
+			if sessionID == "" {
+				resp.RunID = name
+			}
+			_ = json.NewEncoder(w).Encode(resp)
 			return
 		}
 		http.Error(w, fmt.Sprintf("loading spend: %v", err), http.StatusInternalServerError)

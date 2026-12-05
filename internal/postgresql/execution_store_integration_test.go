@@ -21,6 +21,7 @@ import (
 	"database/sql"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/heddles/agent-orca/internal/execution"
 )
@@ -201,5 +202,62 @@ func verifyExecutionStorePhase2RLS(
 	}
 	if _, err := execStore.GetSpend(ctxB, runID); !errors.Is(err, execution.ErrNotFound) {
 		t.Fatalf("Tenant B GetSpend err = %v, want ErrNotFound", err)
+	}
+
+	// 8. Session spend roll-up across distinct runs and checkpoint TTL retention.
+	run2, err := execStore.CreateRun(ctxA, execution.CreateRunParams{
+		Namespace:      "ns-a",
+		AgentName:      "agent-a",
+		Source:         execution.RunSourceDeploymentAPI,
+		DeploymentName: "deploy-a",
+		SessionID:      "sess-rls-1",
+	})
+	if err != nil {
+		t.Fatalf("CreateRun run2: %v", err)
+	}
+	if _, err := execStore.RecordSpend(ctxA, execution.SpendDelta{
+		RunID:          run2.ID,
+		SessionID:      "sess-rls-1",
+		CostUSD:        0.25,
+		PromptTokens:   40,
+		IdempotencyKey: "sp-idem-run2",
+	}, 1.00); err != nil {
+		t.Fatalf("RecordSpend run2: %v", err)
+	}
+	sessTot, err := execStore.GetSessionSpend(ctxA, "sess-rls-1")
+	if err != nil || sessTot.TotalCostUSD < 0.74 || sessTot.TotalCostUSD > 0.76 || sessTot.PromptTokens != 140 {
+		t.Fatalf("GetSessionSpend = (%+v, %v), want cost ~0.75, promptTokens 140", sessTot, err)
+	}
+	if _, err := execStore.GetSessionSpend(ctxB, "sess-rls-1"); !errors.Is(err, execution.ErrNotFound) {
+		t.Fatalf("Tenant B GetSessionSpend err = %v, want ErrNotFound", err)
+	}
+
+	cp2, err := execStore.SaveCheckpoint(ctxA, execution.Checkpoint{
+		RunID:         run2.ID,
+		SessionID:     "sess-rls-1",
+		MessagesZstd:  []byte("compressed-v2"),
+		ContextTokens: 84,
+	})
+	if err != nil || cp2.Version != 2 {
+		t.Fatalf("SaveCheckpoint cp2 = (%+v, %v), want version 2", cp2, err)
+	}
+	oldTime := time.Now().UTC().Add(-10 * 24 * time.Hour)
+	if err := store.scoped(ctxPlat, func(tx dbtx, _ string) error {
+		_, err := tx.ExecContext(ctxPlat, `UPDATE run_checkpoints SET created_at = $1 WHERE id = $2`, oldTime, cp.ID)
+		return err
+	}); err != nil {
+		t.Fatalf("backdate checkpoint: %v", err)
+	}
+	cutoff := time.Now().UTC().Add(-7 * 24 * time.Hour)
+	if _, err := store.PruneCheckpointsBefore(ctxA, cutoff); !errors.Is(err, ErrNoTenantScope) {
+		t.Fatalf("tenant PruneCheckpointsBefore err = %v, want ErrNoTenantScope", err)
+	}
+	pruned, err := store.PruneCheckpointsBefore(ctxPlat, cutoff)
+	if err != nil || pruned != 1 {
+		t.Fatalf("PruneCheckpointsBefore = (%d, %v), want (1, nil)", pruned, err)
+	}
+	latestAfter, err := execStore.LoadLatestCheckpoint(ctxA, "sess-rls-1")
+	if err != nil || latestAfter.ID != cp2.ID {
+		t.Fatalf("LoadLatestCheckpoint after prune = (%+v, %v), want %q", latestAfter, err, cp2.ID)
 	}
 }

@@ -821,6 +821,16 @@ func main() {
 			}
 			setupLog.Info("Archived-run retention on: output and trace of older runs are emptied", "days", days)
 		}
+		if days := checkpointsRetentionDaysFromEnv(); days > 0 {
+			retention := time.Duration(days) * 24 * time.Hour
+			if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+				return pgStore.AsPlatform().RunCheckpointsRetention(ctx, retention, postgresql.CheckpointsRetentionInterval)
+			})); err != nil {
+				setupLog.Error(err, "Unable to schedule checkpoint retention")
+				os.Exit(1)
+			}
+			setupLog.Info("Checkpoint retention on: older execution checkpoints are pruned", "days", days)
+		}
 	}
 	// Filesystem relay (issue #34): carries ACP fs/* requests from agent pods to
 	// the workstation-side bridge. Requires the redis-backed shared state; with
@@ -1242,6 +1252,15 @@ func archivedRunsRetentionDaysFromEnv() int {
 		return n
 	}
 	return 0
+}
+
+// checkpointsRetentionDaysFromEnv is how long execution checkpoints keep their
+// compressed payloads (CHECKPOINTS_RETENTION_DAYS; default 7, 0 turns pruning off).
+func checkpointsRetentionDaysFromEnv() int {
+	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv("CHECKPOINTS_RETENTION_DAYS"))); err == nil && n >= 0 {
+		return n
+	}
+	return 7
 }
 
 // connectionIdleExpiryFromEnv is how long a per-user MCP connection may go unused

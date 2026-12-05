@@ -309,4 +309,30 @@ func TestMemoryStore_CheckpointsAndSpend(t *testing.T) {
 	if _, err := store.GetSpend(ctxB, "run-1"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Tenant B GetSpend err = %v, want ErrNotFound", err)
 	}
+
+	// Session spend rolls up distinct child runs under the same session while enforcing tenancy.
+	if _, err := store.RecordSpend(ctxA, SpendDelta{
+		RunID:            "run-2",
+		SessionID:        "sess-cp",
+		CostUSD:          0.60,
+		PromptTokens:     200,
+		CompletionTokens: 75,
+		IdempotencyKey:   "call-run-2",
+	}, 1.00); err != nil {
+		t.Fatalf("RecordSpend run-2 = %v", err)
+	}
+	sessSpend, err := store.GetSessionSpend(ctxA, "sess-cp")
+	if err != nil {
+		t.Fatalf("GetSessionSpend = %v", err)
+	}
+	if sessSpend.TotalCostUSD < 0.99 || sessSpend.TotalCostUSD > 1.01 ||
+		sessSpend.PromptTokens != 300 || sessSpend.CompletionTokens != 125 {
+		t.Fatalf("GetSessionSpend = %+v, want cost ~1.00, tokens 300/125", sessSpend)
+	}
+	if _, err := store.GetSessionSpend(ctxB, "sess-cp"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Tenant B GetSessionSpend err = %v, want ErrNotFound", err)
+	}
+	if _, err := store.GetSessionSpend(ctxA, ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("empty session GetSessionSpend err = %v, want ErrNotFound", err)
+	}
 }

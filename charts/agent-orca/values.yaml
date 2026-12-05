@@ -561,11 +561,19 @@ database:
   passwordSecret:
     name: "postgres-app"
     key: "password"
+  # Maximum open/idle PostgreSQL connections per operator/router process
+  # (POSTGRES_MAX_OPEN_CONNS). Keep total connections across replicas below
+  # PostgreSQL max_connections.
+  maxOpenConns: 25
   # Days an archived run keeps its output and execution trace. After that the
   # leader operator empties them (ARCHIVED_RUNS_RETENTION_DAYS) and keeps the
   # summary row, so cost totals and the history list are unchanged. 0 keeps
   # everything for ever. Cluster-wide: there is no per-tenant setting.
   archivedRunsRetentionDays: 0
+  # Days execution checkpoints (run_checkpoints, including compressed message
+  # payloads) are retained before the leader operator prunes older rows
+  # (CHECKPOINTS_RETENTION_DAYS). 0 disables checkpoint pruning.
+  checkpointsRetentionDays: 7
   # A finished run is archived to this database before its AgentRun is deleted
   # (docs/run-archival.md). When the database stays unreachable the deletion waits
   # this long (ARCHIVE_DELETE_GRACE), then goes ahead without an archive and says
