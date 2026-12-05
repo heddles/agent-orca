@@ -74,13 +74,13 @@ func TestPhase2_RedisFlushDoesNotLoseCheckpointsOrSpendBudget(t *testing.T) {
 				parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/agentrun/"), "/")
 				ns, name, action := parts[0], parts[1], parts[2]
 				switch {
-				case r.Method == http.MethodPost && action == "checkpoint":
+				case r.Method == http.MethodPost && action == agentRunActionCheckpoint:
 					srv.saveExecutionCheckpoint(w, r, caller, ns, name)
-				case r.Method == http.MethodGet && action == "checkpoint":
+				case r.Method == http.MethodGet && action == agentRunActionCheckpoint:
 					srv.loadExecutionCheckpoint(w, r, caller, ns, name)
-				case r.Method == http.MethodPost && action == "spend":
+				case r.Method == http.MethodPost && action == agentRunActionSpend:
 					srv.recordExecutionSpend(w, r, caller, ns, name)
-				case r.Method == http.MethodGet && action == "spend":
+				case r.Method == http.MethodGet && action == agentRunActionSpend:
 					srv.getExecutionSpend(w, r, caller, ns, name)
 				default:
 					http.NotFound(w, r)

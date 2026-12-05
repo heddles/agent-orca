@@ -97,10 +97,9 @@ func (o *OperatorDurableStore) bearerToken() (string, error) {
 // runIDFromKey extracts the run name from a state key like "agentorca/runs/<run>/state"
 // (or tenant-prefixed "t:<tid>:agentorca/runs/<run>/state"), falling back to cfg.RunName.
 func (o *OperatorDurableStore) runIDFromKey(key string) string {
-	if idx := strings.Index(key, "agentorca/runs/"); idx >= 0 {
-		rest := key[idx+len("agentorca/runs/"):]
-		if slash := strings.Index(rest, "/"); slash > 0 {
-			return rest[:slash]
+	if _, rest, ok := strings.Cut(key, "agentorca/runs/"); ok {
+		if runID, _, hasSlash := strings.Cut(rest, "/"); hasSlash && runID != "" {
+			return runID
 		}
 		if rest != "" {
 			return rest
