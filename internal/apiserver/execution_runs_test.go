@@ -69,7 +69,7 @@ func TestPhase1_100ChatTurnsCreateZeroAgentRunCRDs(t *testing.T) {
 
 	const sessionID = "sess-100-turns"
 	var lastRunID string
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		body := fmt.Sprintf(`{"input":"turn %d","sessionId":%q}`, i, sessionID)
 		req := httptest.NewRequest(http.MethodPost, "/api/deployments/default/chat-bot/execute", strings.NewReader(body))
 		rec := httptest.NewRecorder()

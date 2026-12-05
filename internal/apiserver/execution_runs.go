@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -127,14 +128,10 @@ func (s *UIServer) startExecutionChatTurn(
 			PriorRunRef: priorRunRef,
 		},
 	}
-	for k, v := range labels {
-		synthetic.Labels[k] = v
-	}
+	maps.Copy(synthetic.Labels, labels)
 	if len(annotations) > 0 {
 		synthetic.Annotations = make(map[string]string, len(annotations))
-		for k, v := range annotations {
-			synthetic.Annotations[k] = v
-		}
+		maps.Copy(synthetic.Annotations, annotations)
 	}
 	if execRun.TenantID != "" {
 		synthetic.Labels[tenancy.LabelTenantID] = execRun.TenantID
@@ -216,6 +213,102 @@ func (s *UIServer) claimWarmPodForExecution(ctx context.Context, namespace, depl
 	return "", nil
 }
 
+func emitExecutionTerminalSSE(w http.ResponseWriter, flusher http.Flusher, run *execution.Run) bool {
+	switch run.Status {
+	case execution.RunStatusSucceeded:
+		writeSSE(w, map[string]any{
+			"type":   "finalOutput",
+			"output": string(run.OutputPayload),
+		})
+		flusher.Flush()
+		return true
+	case execution.RunStatusFailed, execution.RunStatusCancelled:
+		msg := run.StatusMessage
+		if msg == "" {
+			msg = string(run.Status)
+		}
+		writeSSE(w, map[string]any{
+			"type":    "error",
+			"message": msg,
+		})
+		flusher.Flush()
+		return true
+	case execution.RunStatusWaitingForInput:
+		writeSSE(w, map[string]any{
+			"type":     "clarify",
+			"question": run.StatusMessage,
+		})
+		flusher.Flush()
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *UIServer) pollExecutionTerminal(ctx context.Context, runID string, interval time.Duration, terminalRun chan<- *execution.Run, cancel context.CancelFunc) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			cur, err := s.execStore.GetRun(pgScope(ctx), runID)
+			if err != nil {
+				continue
+			}
+			if cur.Status.IsTerminal() || cur.Status == execution.RunStatusWaitingForInput {
+				select {
+				case terminalRun <- cur:
+				default:
+				}
+				cancel()
+				return
+			}
+		}
+	}
+}
+
+func (s *UIServer) streamExecutionFromRedis(ctx context.Context, w http.ResponseWriter, flusher http.Flusher, ns, runID string, owner client.Object, output *strings.Builder) bool {
+	streamKey := fmt.Sprintf("tokens:%s:%s", ns, runID)
+	streamCtx, cancelStream := context.WithCancel(ctx)
+	defer cancelStream()
+
+	terminalRun := make(chan *execution.Run, 1)
+	go s.pollExecutionTerminal(streamCtx, runID, 250*time.Millisecond, terminalRun, cancelStream)
+
+	tokenCh, streamErr := runState(s.store, owner).TailTokens(streamCtx, streamKey)
+	if streamErr == nil {
+		for token := range tokenCh {
+			if len(token) > 1 && token[0] == '\x00' {
+				var evt map[string]any
+				if json.Unmarshal([]byte(token[1:]), &evt) == nil {
+					writeSSE(w, evt)
+					flusher.Flush()
+					continue
+				}
+			}
+			output.WriteString(token)
+			writeSSE(w, map[string]any{
+				"type":  "token",
+				"token": token,
+			})
+			flusher.Flush()
+		}
+	}
+
+	select {
+	case final := <-terminalRun:
+		if len(final.OutputPayload) == 0 && output.Len() > 0 {
+			final.OutputPayload = []byte(output.String())
+		}
+		emitExecutionTerminalSSE(w, flusher, final)
+		return true
+	default:
+		return false
+	}
+}
+
 // streamExecutionRun streams tokens from Redis and polls ExecutionStore until
 // the run reaches a terminal or WaitingForInput state, without touching etcd.
 func (s *UIServer) streamExecutionRun(w http.ResponseWriter, r *http.Request, ns, runID string, owner client.Object) {
@@ -248,102 +341,13 @@ func (s *UIServer) streamExecutionRun(w http.ResponseWriter, r *http.Request, ns
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 
-	emitExecTerminal := func(run *execution.Run) bool {
-		switch run.Status {
-		case execution.RunStatusSucceeded:
-			writeSSE(w, map[string]any{
-				"type":   "finalOutput",
-				"output": string(run.OutputPayload),
-			})
-			flusher.Flush()
-			return true
-		case execution.RunStatusFailed, execution.RunStatusCancelled:
-			msg := run.StatusMessage
-			if msg == "" {
-				msg = string(run.Status)
-			}
-			writeSSE(w, map[string]any{
-				"type":    "error",
-				"message": msg,
-			})
-			flusher.Flush()
-			return true
-		case execution.RunStatusWaitingForInput:
-			writeSSE(w, map[string]any{
-				"type":     "clarify",
-				"question": run.StatusMessage,
-			})
-			flusher.Flush()
-			return true
-		default:
-			return false
-		}
-	}
-
-	if emitExecTerminal(initial) {
+	if emitExecutionTerminalSSE(w, flusher, initial) {
 		return
 	}
 
 	var output strings.Builder
-	if s.store != nil {
-		streamKey := fmt.Sprintf("tokens:%s:%s", ns, runID)
-		streamCtx, cancelStream := context.WithCancel(ctx)
-		defer cancelStream()
-
-		terminalRun := make(chan *execution.Run, 1)
-		go func() {
-			ticker := time.NewTicker(250 * time.Millisecond)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-streamCtx.Done():
-					return
-				case <-ticker.C:
-					cur, err := s.execStore.GetRun(pgScope(streamCtx), runID)
-					if err != nil {
-						continue
-					}
-					if cur.Status.IsTerminal() || cur.Status == execution.RunStatusWaitingForInput {
-						select {
-						case terminalRun <- cur:
-						default:
-						}
-						cancelStream()
-						return
-					}
-				}
-			}
-		}()
-
-		tokenCh, streamErr := runState(s.store, owner).TailTokens(streamCtx, streamKey)
-		if streamErr == nil {
-			for token := range tokenCh {
-				if len(token) > 1 && token[0] == '\x00' {
-					var evt map[string]any
-					if json.Unmarshal([]byte(token[1:]), &evt) == nil {
-						writeSSE(w, evt)
-						flusher.Flush()
-						continue
-					}
-				}
-				output.WriteString(token)
-				writeSSE(w, map[string]any{
-					"type":  "token",
-					"token": token,
-				})
-				flusher.Flush()
-			}
-		}
-
-		select {
-		case final := <-terminalRun:
-			if len(final.OutputPayload) == 0 && output.Len() > 0 {
-				final.OutputPayload = []byte(output.String())
-			}
-			emitExecTerminal(final)
-			return
-		default:
-		}
+	if s.store != nil && s.streamExecutionFromRedis(ctx, w, flusher, ns, runID, owner, &output) {
+		return
 	}
 
 	// Fallback polling loop when Redis streaming is unavailable or closed early.
@@ -361,7 +365,7 @@ func (s *UIServer) streamExecutionRun(w http.ResponseWriter, r *http.Request, ns
 			if len(cur.OutputPayload) == 0 && output.Len() > 0 {
 				cur.OutputPayload = []byte(output.String())
 			}
-			if emitExecTerminal(cur) {
+			if emitExecutionTerminalSSE(w, flusher, cur) {
 				return
 			}
 		}

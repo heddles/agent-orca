@@ -175,6 +175,11 @@ func TestMemoryStore_TenantIsolationAndLifecycle(t *testing.T) {
 	if err != nil || platRun.ID != run.ID {
 		t.Fatalf("platform GetRun = (%+v, %v)", platRun, err)
 	}
+}
+
+func TestMemoryStore_UpsertCRDRunAndPagination(t *testing.T) {
+	store := NewMemoryStore(extractTestScope)
+	ctxA := withTestScope(context.Background(), "tnt_01960000-0000-7000-8000-000000000001")
 
 	// UpsertCRDRun mirrors declarative CRD runs.
 	crdRun, err := store.UpsertCRDRun(ctxA, Run{
@@ -194,6 +199,17 @@ func TestMemoryStore_TenantIsolationAndLifecycle(t *testing.T) {
 	})
 	if err != nil || crdRun2.Version != 2 || crdRun2.Status != RunStatusSucceeded {
 		t.Fatalf("second UpsertCRDRun = (%+v, %v)", crdRun2, err)
+	}
+
+	// Second run so ListRuns exercises keyset pagination across 2 rows.
+	if _, err := store.CreateRun(ctxA, CreateRunParams{
+		Namespace:      "ns-a",
+		AgentName:      "agent-a",
+		Source:         RunSourceDeploymentAPI,
+		DeploymentName: "deploy-a",
+		SessionID:      "sess-page",
+	}); err != nil {
+		t.Fatalf("CreateRun: %v", err)
 	}
 
 	// Pagination via ListRuns.
