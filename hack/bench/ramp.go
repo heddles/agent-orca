@@ -687,7 +687,7 @@ func renderRampComparison(basePath, candPath string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# agent-orca Breaking-Point A/B Ramp Report (Suites S1 & S3)\n\n")
 	fmt.Fprintf(&b, "- **Baseline (`v0.19.0`):** `%s` (%s)\n", base.Label, base.Timestamp.Format(time.RFC3339))
-	fmt.Fprintf(&b, "- **Candidate (`5877ed2b`):** `%s` (%s)\n\n", cand.Label, cand.Timestamp.Format(time.RFC3339))
+	fmt.Fprintf(&b, "- **Candidate:** `%s` (%s)\n\n", cand.Label, cand.Timestamp.Format(time.RFC3339))
 
 	fmt.Fprintf(&b, "## Breaking-Point Summary\n\n")
 	fmt.Fprintf(&b, "- **%s S1 Break Point:** `%s`\n", base.Label, base.S1BreakPoint)
