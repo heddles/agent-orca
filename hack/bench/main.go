@@ -99,7 +99,7 @@ type BenchmarkReport struct {
 }
 
 func main() {
-	mode := flag.String("mode", "run", "run | compare")
+	mode := flag.String("mode", "run", "run | compare | ramp | compare-ramp")
 	label := flag.String("label", "hardened", "label for this run (e.g. v0.19.0 or feat-89314e00)")
 	uiURL := flag.String("ui-url", "http://127.0.0.1:18083", "operator UI API URL (:8083)")
 	internalURL := flag.String("internal-url", "http://127.0.0.1:18082", "operator Internal API URL (:8082)")
@@ -115,6 +115,10 @@ func main() {
 	directB1 := flag.Bool("direct-b1", false, "run Suite B1 directly via in-process UIServer against live kube-apiserver/Postgres")
 	directPG := flag.Bool("direct-pg", true, "when -direct-b1 is set, enable Postgres ExecutionStore (false simulates v0.19.0 etcd CRD path)")
 	pgDSN := flag.String("pg-dsn", "", "PostgreSQL DSN for -direct-b1 when -direct-pg=true")
+	rampSteps := flag.String("ramp-steps", "20,50,100,200,400", "comma-separated concurrency steps for Suite S1 ramp")
+	rampTurns := flag.Int("ramp-turns", 10, "turns per session in Suite S1 ramp")
+	redisURL := flag.String("redis-url", "", "Redis URL for Suite S3a baseline ramp")
+	tenantID := flag.String("tenant-id", "tnt_01a20bf1-cde6-7466-a037-8066002def33", "Tenant ID for RLS-scoped S3 checkpoints/spend")
 	outPath := flag.String("out", "bench-result.json", "output JSON or Markdown path")
 	baselinePath := flag.String("baseline", "", "baseline JSON for compare mode")
 	candidatePath := flag.String("candidate", "", "candidate JSON for compare mode")
@@ -137,6 +141,22 @@ func main() {
 			fatalf("writing %s: %v", *outPath, err)
 		}
 		fmt.Printf("Wrote A/B comparison report to %s\n", *outPath)
+	case "ramp":
+		rep := runAllRamp(*label, *promURL, *namespace, *deployment, *pgDSN, *redisURL, *tenantID, *rampSteps, *rampTurns, *directPG)
+		raw, _ := json.MarshalIndent(rep, "", "  ")
+		if err := os.WriteFile(*outPath, raw, 0o644); err != nil {
+			fatalf("writing %s: %v", *outPath, err)
+		}
+		fmt.Printf("Wrote ramp results to %s\n", *outPath)
+	case "compare-ramp":
+		if *baselinePath == "" || *candidatePath == "" {
+			fatalf("-baseline and -candidate are required in compare-ramp mode")
+		}
+		md := renderRampComparison(*baselinePath, *candidatePath)
+		if err := os.WriteFile(*outPath, []byte(md), 0o644); err != nil {
+			fatalf("writing %s: %v", *outPath, err)
+		}
+		fmt.Printf("Wrote A/B ramp comparison report to %s\n", *outPath)
 	default:
 		fatalf("unknown -mode %q", *mode)
 	}
