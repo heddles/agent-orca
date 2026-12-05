@@ -1,0 +1,227 @@
+{
+  "label": "v0.19.0",
+  "timestamp": "2026-12-05T03:06:30.091312Z",
+  "s1Steps": [
+    {
+      "concurrency": 20,
+      "turnsPerSession": 10,
+      "totalOps": 200,
+      "stats": {
+        "count": 200,
+        "errors": 0,
+        "p50Ms": 61.25,
+        "p95Ms": 160.81,
+        "p99Ms": 196.91,
+        "maxMs": 197.9,
+        "rps": 227.72,
+        "wallSec": 0.88
+      },
+      "errorRatePct": 0,
+      "crdsCreated": 200,
+      "pgRunsCreated": 0,
+      "promBefore": {
+        "etcdDbBytes": 201916416,
+        "etcdFsyncP99Ms": 15.327846889952156,
+        "etcdLeaderChanges": 0,
+        "apiServerWriteQps": 5.544444444444444,
+        "apiServerTokenReviewQps": 0.033333333333333326,
+        "redisMemBytes": 8936648
+      },
+      "promAfter": {
+        "etcdDbBytes": 201916416,
+        "etcdFsyncP99Ms": 15.323333333333323,
+        "etcdLeaderChanges": 0,
+        "apiServerWriteQps": 5.566666666666666,
+        "apiServerTokenReviewQps": 0.033333333333333326,
+        "redisMemBytes": 8936648
+      },
+      "tripped": false
+    },
+    {
+      "concurrency": 50,
+      "turnsPerSession": 10,
+      "totalOps": 500,
+      "stats": {
+        "count": 500,
+        "errors": 0,
+        "p50Ms": 172.43,
+        "p95Ms": 419.73,
+        "p99Ms": 517.12,
+        "maxMs": 733.2,
+        "rps": 221.43,
+        "wallSec": 2.26
+      },
+      "errorRatePct": 0,
+      "crdsCreated": 500,
+      "pgRunsCreated": 0,
+      "promBefore": {
+        "etcdDbBytes": 201916416,
+        "etcdFsyncP99Ms": 15.323333333333323,
+        "etcdLeaderChanges": 0,
+        "apiServerWriteQps": 5.888888888888888,
+        "apiServerTokenReviewQps": 0.033333333333333326,
+        "redisMemBytes": 8936648
+      },
+      "promAfter": {
+        "etcdDbBytes": 201916416,
+        "etcdFsyncP99Ms": 15.323333333333323,
+        "etcdLeaderChanges": 0,
+        "apiServerWriteQps": 5.888888888888888,
+        "apiServerTokenReviewQps": 0.033333333333333326,
+        "redisMemBytes": 8936648
+      },
+      "tripped": false
+    },
+    {
+      "concurrency": 100,
+      "turnsPerSession": 10,
+      "totalOps": 1000,
+      "stats": {
+        "count": 1000,
+        "errors": 0,
+        "p50Ms": 517.66,
+        "p95Ms": 1156.81,
+        "p99Ms": 1401.61,
+        "maxMs": 1795.42,
+        "rps": 171.52,
+        "wallSec": 5.83
+      },
+      "errorRatePct": 0,
+      "crdsCreated": 1000,
+      "pgRunsCreated": 0,
+      "promBefore": {
+        "etcdDbBytes": 201916416,
+        "etcdFsyncP99Ms": 15.323333333333323,
+        "etcdLeaderChanges": 0,
+        "apiServerWriteQps": 13.601074074074074,
+        "apiServerTokenReviewQps": 0.08888888888888888,
+        "redisMemBytes": 8837304
+      },
+      "promAfter": {
+        "etcdDbBytes": 201916416,
+        "etcdFsyncP99Ms": 15.323333333333323,
+        "etcdLeaderChanges": 0,
+        "apiServerWriteQps": 13.722222222222221,
+        "apiServerTokenReviewQps": 0.08888888888888888,
+        "redisMemBytes": 8837304
+      },
+      "tripped": false
+    },
+    {
+      "concurrency": 200,
+      "turnsPerSession": 10,
+      "totalOps": 2000,
+      "stats": {
+        "count": 2000,
+        "errors": 0,
+        "p50Ms": 1194.97,
+        "p95Ms": 2768.12,
+        "p99Ms": 3652.09,
+        "maxMs": 4618.39,
+        "rps": 132.04,
+        "wallSec": 15.15
+      },
+      "errorRatePct": 0,
+      "crdsCreated": 2000,
+      "pgRunsCreated": 0,
+      "promBefore": {
+        "etcdDbBytes": 201916416,
+        "etcdFsyncP99Ms": 15.052991452991447,
+        "etcdLeaderChanges": 0,
+        "apiServerWriteQps": 13.722222222222221,
+        "apiServerTokenReviewQps": 0.08888888888888888,
+        "redisMemBytes": 8837304
+      },
+      "promAfter": {
+        "etcdDbBytes": 201916416,
+        "etcdFsyncP99Ms": 14.919020408163258,
+        "etcdLeaderChanges": 0,
+        "apiServerWriteQps": 17.288888888888888,
+        "apiServerTokenReviewQps": 0.08888888888888888,
+        "redisMemBytes": 8837304
+      },
+      "tripped": true,
+      "tripReason": "p99 3652.09ms \u003e 2000ms; CRD safety cap reached (2000 \u003e= 2000)"
+    }
+  ],
+  "s1BreakPoint": "c=200 (p99 3652.09ms \u003e 2000ms; CRD safety cap reached (2000 \u003e= 2000))",
+  "s3Payloads": [
+    {
+      "payloadKB": 10,
+      "backend": "redis",
+      "concurrency": 20,
+      "opsPerWorker": 5,
+      "stats": {
+        "count": 100,
+        "errors": 0,
+        "p50Ms": 8.28,
+        "p95Ms": 68.01,
+        "p99Ms": 68.08,
+        "maxMs": 68.08,
+        "rps": 985.51,
+        "wallSec": 0.1
+      },
+      "throughputMBs": 9.62,
+      "storageBytesAfter": 38594080,
+      "tripped": false
+    },
+    {
+      "payloadKB": 100,
+      "backend": "redis",
+      "concurrency": 20,
+      "opsPerWorker": 5,
+      "stats": {
+        "count": 100,
+        "errors": 0,
+        "p50Ms": 22.7,
+        "p95Ms": 52.78,
+        "p99Ms": 53.01,
+        "maxMs": 56.73,
+        "rps": 689.63,
+        "wallSec": 0.15
+      },
+      "throughputMBs": 67.35,
+      "storageBytesAfter": 50445056,
+      "tripped": false
+    },
+    {
+      "payloadKB": 500,
+      "backend": "redis",
+      "concurrency": 20,
+      "opsPerWorker": 5,
+      "stats": {
+        "count": 100,
+        "errors": 0,
+        "p50Ms": 116.5,
+        "p95Ms": 160.4,
+        "p99Ms": 195.93,
+        "maxMs": 237.37,
+        "rps": 154.15,
+        "wallSec": 0.65
+      },
+      "throughputMBs": 75.27,
+      "storageBytesAfter": 99598184,
+      "tripped": false
+    },
+    {
+      "payloadKB": 2048,
+      "backend": "redis",
+      "concurrency": 20,
+      "opsPerWorker": 5,
+      "stats": {
+        "count": 100,
+        "errors": 0,
+        "p50Ms": 1031.57,
+        "p95Ms": 2089.9,
+        "p99Ms": 2102.25,
+        "maxMs": 2102.96,
+        "rps": 15.57,
+        "wallSec": 6.42
+      },
+      "throughputMBs": 31.15,
+      "storageBytesAfter": 351255400,
+      "tripped": false
+    }
+  ],
+  "s3Contention": null
+}
