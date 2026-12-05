@@ -78,10 +78,8 @@ func (s *UIServer) startExecutionChatTurn(
 ) (*agentorcav1alpha1.AgentRun, *chatError) {
 	pctx := pgScope(ctx)
 
-	if _, err := s.execStore.EnsureSession(pctx, sessionID, namespace, deployment.Spec.AgentRef, deploymentName); err != nil {
-		return nil, &chatError{http.StatusInternalServerError, fmt.Sprintf("ensuring session: %v", err)}
-	}
-
+	// CreateRun atomically upserts the session + active_run_id in the same
+	// PostgreSQL transaction, avoiding a second round-trip per chat turn.
 	execRun, err := s.execStore.CreateRun(pctx, execution.CreateRunParams{
 		Namespace:      namespace,
 		AgentName:      deployment.Spec.AgentRef,
@@ -94,8 +92,9 @@ func (s *UIServer) startExecutionChatTurn(
 		return nil, &chatError{http.StatusInternalServerError, fmt.Sprintf("creating execution run: %v", err)}
 	}
 
-	// Best-effort dispatch to an idle warm pod (0 etcd AgentRun objects created).
-	if s.crdClient != nil {
+	// Best-effort dispatch to an idle warm pod only when the deployment actually
+	// runs a warm pool (avoids an unnecessary Pod list against kube-apiserver).
+	if s.crdClient != nil && deployment.Spec.WarmPoolSize > 0 {
 		if podName, claimErr := s.claimWarmPodForExecution(ctx, namespace, deploymentName, execRun.ID, input, priorRunRef); claimErr != nil {
 			slog.Warn("warm pod claim for execution run failed", "run", execRun.ID, "deployment", deploymentName, "err", claimErr)
 		} else if podName != "" {
@@ -269,13 +268,15 @@ func (s *UIServer) pollExecutionTerminal(ctx context.Context, runID string, inte
 	}
 }
 
-func (s *UIServer) streamExecutionFromRedis(ctx context.Context, w http.ResponseWriter, flusher http.Flusher, ns, runID string, owner client.Object, output *strings.Builder) bool {
+func (s *UIServer) streamExecutionFromRedis(ctx, pctx context.Context, w http.ResponseWriter, flusher http.Flusher, ns, runID string, owner client.Object, output *strings.Builder) bool {
 	streamKey := fmt.Sprintf("tokens:%s:%s", ns, runID)
 	streamCtx, cancelStream := context.WithCancel(ctx)
 	defer cancelStream()
 
 	terminalRun := make(chan *execution.Run, 1)
-	go s.pollExecutionTerminal(streamCtx, runID, 250*time.Millisecond, terminalRun, cancelStream)
+	// Safety-net poll widened to 2s because transitionExecutionRun pushes
+	// a terminal sentinel onto the Redis token stream for immediate wake-up.
+	go s.pollExecutionTerminal(streamCtx, runID, 2*time.Second, terminalRun, cancelStream)
 
 	tokenCh, streamErr := runState(s.store, owner).TailTokens(streamCtx, streamKey)
 	if streamErr == nil {
@@ -283,6 +284,16 @@ func (s *UIServer) streamExecutionFromRedis(ctx context.Context, w http.Response
 			if len(token) > 1 && token[0] == '\x00' {
 				var evt map[string]any
 				if json.Unmarshal([]byte(token[1:]), &evt) == nil {
+					if evt["type"] == "__terminal__" {
+						cancelStream()
+						if cur, getErr := s.execStore.GetRun(pctx, runID); getErr == nil {
+							select {
+							case terminalRun <- cur:
+							default:
+							}
+						}
+						break
+					}
 					writeSSE(w, evt)
 					flusher.Flush()
 					continue
@@ -346,7 +357,7 @@ func (s *UIServer) streamExecutionRun(w http.ResponseWriter, r *http.Request, ns
 	}
 
 	var output strings.Builder
-	if s.store != nil && s.streamExecutionFromRedis(ctx, w, flusher, ns, runID, owner, &output) {
+	if s.store != nil && s.streamExecutionFromRedis(ctx, pctx, w, flusher, ns, runID, owner, &output) {
 		return
 	}
 
@@ -401,7 +412,7 @@ func (s *Server) transitionExecutionRun(ctx context.Context, namespace, name str
 			return true, err
 		}
 	}
-	_, err = s.execStore.TransitionRun(pctx, execution.RunTransition{
+	updated, err := s.execStore.TransitionRun(pctx, execution.RunTransition{
 		RunID:           cur.ID,
 		ExpectedVersion: cur.Version,
 		ToStatus:        to,
@@ -410,6 +421,12 @@ func (s *Server) transitionExecutionRun(ctx context.Context, namespace, name str
 	})
 	if err != nil {
 		return true, err
+	}
+	if to.IsTerminal() || to == execution.RunStatusWaitingForInput {
+		if s.store != nil {
+			streamKey := fmt.Sprintf("tokens:%s:%s", namespace, name)
+			_ = scopedStore(s.store, executionRunToCRD(updated)).SaveToken(ctx, streamKey, "\x00"+`{"type":"__terminal__"}`)
+		}
 	}
 	if to.IsTerminal() {
 		s.releaseWarmPodForRun(ctx, namespace, name)

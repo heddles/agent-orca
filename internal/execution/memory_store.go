@@ -133,6 +133,17 @@ func (m *MemoryStore) CreateRun(ctx context.Context, params CreateRunParams) (*R
 			sess.ActiveRunID = id
 			sess.UpdatedAt = now
 			m.sessions[params.SessionID] = sess
+		} else if !ok {
+			m.sessions[params.SessionID] = Session{
+				ID:             params.SessionID,
+				TenantID:       tenantID,
+				Namespace:      params.Namespace,
+				AgentName:      params.AgentName,
+				DeploymentName: params.DeploymentName,
+				ActiveRunID:    id,
+				CreatedAt:      now,
+				UpdatedAt:      now,
+			}
 		}
 	}
 

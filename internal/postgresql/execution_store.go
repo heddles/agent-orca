@@ -117,12 +117,14 @@ func (e *ExecutionStore) CreateRun(ctx context.Context, params execution.CreateR
 
 		if params.SessionID != "" {
 			if _, err := tx.ExecContext(ctx, `
-				UPDATE sessions
-				SET active_run_id = $1, updated_at = now()
-				WHERE id = $2`,
-				created.ID, params.SessionID,
+				INSERT INTO sessions (id, tenant_id, namespace, agent_name, deployment_name, active_run_id)
+				VALUES ($1, $2, $3, $4, $5, $6)
+				ON CONFLICT (id) DO UPDATE SET
+					active_run_id = EXCLUDED.active_run_id,
+					updated_at = now()`,
+				params.SessionID, tenantID, params.Namespace, params.AgentName, params.DeploymentName, created.ID,
 			); err != nil {
-				return fmt.Errorf("updating session active_run_id: %w", err)
+				return fmt.Errorf("upserting session active_run_id: %w", err)
 			}
 		}
 
