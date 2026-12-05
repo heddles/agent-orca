@@ -18,7 +18,7 @@ const groups: { text: string; pages: string[] }[] = [
     pages: [
       'crds', 'agent-images', 'agent-routing', 'decision-models', 'agentworkflow', 'rag', 'context-management',
       'revisions', 'schedules', 'evaluations', 'switchyard-routing',
-      'coder-agent', 'claude-code-subscription',
+      'coder-agent', 'claude-code-subscription', 'agy-cli',
     ],
   },
   {

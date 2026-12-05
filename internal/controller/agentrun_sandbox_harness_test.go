@@ -151,3 +151,87 @@ func TestCheckSandboxProgress_HarnessOutputIsTheResult(t *testing.T) {
 		t.Fatalf("output = %q, want the CLI's answer, not its stream", got.Status.Output)
 	}
 }
+
+const supervisorNoise = "2026-12-01T21:37:47.765Z WARN openshell_sandbox::process: runtime cgroup pids.max is unlimited; configure the compute driver or container runtime to enforce a PID limit\n" +
+	"2026-12-01T21:37:48.010Z WARN openshell_sandbox::network_broker: sandbox network notification denied (tid=91, syscall=49): Permission denied (os error 13)\n"
+
+func TestRecordHarnessEvents_Agy(t *testing.T) {
+	raw, err := os.ReadFile("../openshell/testdata/agy-stream.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw := newStubGateway()
+	run, token := gitRun()
+	agent := gitAgent()
+	agent.Spec.Runtime.Harness = openshell.HarnessAgy
+	r, cl := sandboxReconciler(t, gw, run, token)
+	nop, _ := state.NewStoreFromConfig(state.Config{})
+	store := &traceRecorder{Store: nop, events: map[string][]string{}}
+	r.StateStore = store
+	// The supervisor's lines come first, as in a real sandbox log.
+	gw.logs = supervisorNoise + string(raw)
+
+	r.recordHarnessEvents(context.Background(), run, agent, &osv1.Sandbox{Name: "sb-1"})
+
+	events := store.events["tokens:default:run-1"]
+	if len(events) != 5 { // init, tool_use, tool_result, message, result
+		t.Fatalf("trace events = %d, want 5: %v", len(events), events)
+	}
+	if !strings.Contains(events[1], `"tool":"read_file"`) || !strings.Contains(events[4], `"kind":"result"`) {
+		t.Errorf("events = %v", events)
+	}
+	got := fetchSandboxRun(t, cl, run)
+	if got.Status.HarnessLinesSeen != 14 { // 2 supervisor lines + 12 agy lines
+		t.Fatalf("watermark = %d, want 14", got.Status.HarnessLinesSeen)
+	}
+	// agy reports no model, so there is no routing decision to record.
+	if n := len(got.Status.RoutingDecisions); n != 0 {
+		t.Errorf("routing decisions = %+v, want none", got.Status.RoutingDecisions)
+	}
+}
+
+func TestCheckSandboxProgress_AgyOutputIsOnlyTheAnswer(t *testing.T) {
+	gw := newStubGateway()
+	gw.logs = supervisorNoise +
+		`{"conversation_id":"4659e1bf","status":"SUCCESS","response":"pong\n","duration_seconds":2.9,"num_turns":1,"usage":{"input_tokens":9365,"output_tokens":24,"cache_read_tokens":0}}` + "\n"
+	run := sandboxedRun(t, gw)
+	sb := gw.sandboxes[run.Status.SandboxName]
+	sb.Status.Phase = osv1.SandboxCompleted
+	exit := int32(0)
+	sb.Status.ExitCode = &exit
+	r, cl := sandboxReconciler(t, gw, run)
+	agent := sandboxedAgent()
+	agent.Spec.Runtime.Harness = openshell.HarnessAgy
+
+	if _, err := r.checkProgress(context.Background(), run, agent); err != nil {
+		t.Fatalf("checkProgress: %v", err)
+	}
+
+	got := fetchSandboxRun(t, cl, run)
+	if got.Status.Phase != agentorcav1alpha1.AgentRunPhaseSucceeded {
+		t.Fatalf("phase = %s", got.Status.Phase)
+	}
+	if got.Status.Output != "pong" {
+		t.Fatalf("output = %q, want exactly the answer", got.Status.Output)
+	}
+}
+
+func TestCheckSandboxProgress_NoHarnessDropsSupervisorLines(t *testing.T) {
+	gw := newStubGateway()
+	gw.logs = supervisorNoise + "the agent's own output\n"
+	run := sandboxedRun(t, gw)
+	sb := gw.sandboxes[run.Status.SandboxName]
+	sb.Status.Phase = osv1.SandboxCompleted
+	exit := int32(0)
+	sb.Status.ExitCode = &exit
+	r, cl := sandboxReconciler(t, gw, run)
+
+	if _, err := r.checkProgress(context.Background(), run, sandboxedAgent()); err != nil {
+		t.Fatalf("checkProgress: %v", err)
+	}
+
+	got := fetchSandboxRun(t, cl, run)
+	if strings.Contains(got.Status.Output, "openshell_sandbox") || !strings.Contains(got.Status.Output, "the agent's own output") {
+		t.Fatalf("output = %q, want the agent's output without the supervisor's lines", got.Status.Output)
+	}
+}
