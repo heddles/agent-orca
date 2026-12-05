@@ -56,9 +56,13 @@ func TestControlPlaneServer_BindAndStatus(t *testing.T) {
 	}
 
 	// Valid binding succeeds with 204 and updates status.
+	const (
+		testBindRunID     = "run-1"
+		testBindSessionID = "sess-1"
+	)
 	validBody, _ := json.Marshal(compute.SidecarBinding{
-		RunID:              "run-1",
-		SessionID:          "sess-1",
+		RunID:              testBindRunID,
+		SessionID:          testBindSessionID,
 		TenantID:           "tnt_01960000-0000-7000-8000-000000000001",
 		Namespace:          "ns-a",
 		AgentName:          "bot",
@@ -70,7 +74,7 @@ func TestControlPlaneServer_BindAndStatus(t *testing.T) {
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("valid bind status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if applied.RunID != "run-1" || cp.ActiveBinding().SessionID != "sess-1" {
+	if applied.RunID != testBindRunID || cp.ActiveBinding().SessionID != testBindSessionID {
 		t.Fatalf("binding not applied: applied=%+v active=%+v", applied, cp.ActiveBinding())
 	}
 

@@ -112,13 +112,16 @@ func main() {
 	turns := flag.Int("turns", 10, "turns per session for Suite B1")
 	cpOps := flag.Int("cp-ops", 60, "checkpoint + spend operations for Suite B2")
 	flushRedis := flag.Bool("flush-redis", false, "run FLUSHDB on redis during Suite B2 (only when safe)")
-	directB1 := flag.Bool("direct-b1", false, "run Suite B1 directly via in-process UIServer against live kube-apiserver/Postgres")
-	directPG := flag.Bool("direct-pg", true, "when -direct-b1 is set, enable Postgres ExecutionStore (false simulates v0.19.0 etcd CRD path)")
+	directB1 := flag.Bool("direct-b1", false,
+		"run Suite B1 directly via in-process UIServer against live kube-apiserver/Postgres")
+	directPG := flag.Bool("direct-pg", true,
+		"when -direct-b1 is set, enable Postgres ExecutionStore (false simulates v0.19.0 etcd CRD path)")
 	pgDSN := flag.String("pg-dsn", "", "PostgreSQL DSN for -direct-b1 when -direct-pg=true")
 	rampSteps := flag.String("ramp-steps", "20,50,100,200,400", "comma-separated concurrency steps for Suite S1 ramp")
 	rampTurns := flag.Int("ramp-turns", 10, "turns per session in Suite S1 ramp")
 	redisURL := flag.String("redis-url", "", "Redis URL for Suite S3a baseline ramp")
-	tenantID := flag.String("tenant-id", "tnt_01a20bf1-cde6-7466-a037-8066002def33", "Tenant ID for RLS-scoped S3 checkpoints/spend")
+	tenantID := flag.String("tenant-id", "tnt_01a20bf1-cde6-7466-a037-8066002def33",
+		"Tenant ID for RLS-scoped S3 checkpoints/spend")
 	outPath := flag.String("out", "bench-result.json", "output JSON or Markdown path")
 	baselinePath := flag.String("baseline", "", "baseline JSON for compare mode")
 	candidatePath := flag.String("candidate", "", "candidate JSON for compare mode")
@@ -126,7 +129,11 @@ func main() {
 
 	switch *mode {
 	case "run":
-		rep := runAll(*label, *uiURL, *internalURL, *promURL, *uiToken, *routerToken, *namespace, *deployment, *concurrency, *turns, *cpOps, *flushRedis, *directB1, *directPG, *pgDSN)
+		rep := runAll(
+			*label, *uiURL, *internalURL, *promURL, *uiToken, *routerToken,
+			*namespace, *deployment, *concurrency, *turns, *cpOps, *flushRedis,
+			*directB1, *directPG, *pgDSN,
+		)
 		raw, _ := json.MarshalIndent(rep, "", "  ")
 		if err := os.WriteFile(*outPath, raw, 0o644); err != nil {
 			fatalf("writing %s: %v", *outPath, err)
@@ -142,7 +149,10 @@ func main() {
 		}
 		fmt.Printf("Wrote A/B comparison report to %s\n", *outPath)
 	case "ramp":
-		rep := runAllRamp(*label, *promURL, *namespace, *deployment, *pgDSN, *redisURL, *tenantID, *rampSteps, *rampTurns, *directPG)
+		rep := runAllRamp(
+			*label, *promURL, *namespace, *deployment, *pgDSN, *redisURL,
+			*tenantID, *rampSteps, *rampTurns, *directPG,
+		)
 		raw, _ := json.MarshalIndent(rep, "", "  ")
 		if err := os.WriteFile(*outPath, raw, 0o644); err != nil {
 			fatalf("writing %s: %v", *outPath, err)
@@ -162,7 +172,12 @@ func main() {
 	}
 }
 
-func runAll(label, uiURL, internalURL, promURL, uiToken, routerToken, ns, deploy string, concurrency, turns, cpOps int, flushRedis, directB1, directPG bool, pgDSN string) BenchmarkReport {
+func runAll(
+	label, uiURL, internalURL, promURL, uiToken, routerToken, ns, deploy string,
+	concurrency, turns, cpOps int,
+	flushRedis, directB1, directPG bool,
+	pgDSN string,
+) BenchmarkReport {
 	hc := &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &http.Transport{
@@ -174,7 +189,8 @@ func runAll(label, uiURL, internalURL, promURL, uiToken, routerToken, ns, deploy
 	fmt.Printf("=== [%s] Capturing pre-benchmark Prometheus snapshot ===\n", label)
 	promBefore := queryPromSnapshot(hc, promURL)
 
-	fmt.Printf("=== [%s] Suite B1: High-Churn Interactive Chat (%d sessions x %d turns = %d turns) ===\n", label, concurrency, turns, concurrency*turns)
+	fmt.Printf("=== [%s] Suite B1: High-Churn Interactive Chat (%d sessions x %d turns = %d turns) ===\n",
+		label, concurrency, turns, concurrency*turns)
 	var b1 SuiteB1Result
 	if directB1 {
 		b1 = runDirectSuiteB1(ns, deploy, pgDSN, directPG, concurrency, turns)
@@ -217,13 +233,13 @@ func runSuiteB1(hc *http.Client, uiURL, token, ns, deploy string, concurrency, t
 	)
 
 	start := time.Now()
-	for s := 0; s < concurrency; s++ {
+	for s := range concurrency {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
 			sessionID := fmt.Sprintf("bench-%d-%d", start.UnixNano(), idx)
 			endpoint := fmt.Sprintf("%s/api/deployments/%s/%s/execute", strings.TrimRight(uiURL, "/"), ns, deploy)
-			for t := 0; t < turns; t++ {
+			for t := range turns {
 				payload := fmt.Sprintf(`{"input":"benchmark turn %d","sessionId":%q}`, t, sessionID)
 				req, _ := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(payload))
 				req.Header.Set("Content-Type", "application/json")
@@ -282,7 +298,9 @@ func runSuiteB1(hc *http.Client, uiURL, token, ns, deploy string, concurrency, t
 			n, _ := resp.Body.Read(buf)
 			_ = resp.Body.Close()
 			streamSample = strings.TrimSpace(string(buf[:n]))
-			streamSupported = resp.StatusCode == http.StatusOK && !strings.Contains(streamSample, "placeholder") && !strings.Contains(streamSample, "pending")
+			streamSupported = resp.StatusCode == http.StatusOK &&
+				!strings.Contains(streamSample, "placeholder") &&
+				!strings.Contains(streamSample, "pending")
 		} else {
 			// Context timeout on live open SSE stream (waiting for tokens) proves it is NOT the instant placeholder stub.
 			streamSupported = true
@@ -312,7 +330,8 @@ func runSuiteB2(hc *http.Client, internalURL, routerToken, ns string, ops int, f
 	// Probe whether /checkpoint endpoint exists (v0.19.0 returns 404).
 	blob := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("agent-orca-bench-history-"), 400)) // ~10KB payload
 	probeBody := fmt.Sprintf(`{"runId":%q,"sessionId":%q,"messagesZstd":%q,"contextTokens":1024}`, runID, sessionID, blob)
-	probeReq, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/agentrun/%s/%s/checkpoint", base, ns, runID), strings.NewReader(probeBody))
+	probeURL := fmt.Sprintf("%s/agentrun/%s/%s/checkpoint", base, ns, runID)
+	probeReq, _ := http.NewRequest(http.MethodPost, probeURL, strings.NewReader(probeBody))
 	probeReq.Header.Set("Content-Type", "application/json")
 	probeReq.Header.Set("Authorization", "Bearer "+routerToken)
 	probeResp, err := hc.Do(probeReq)
@@ -330,9 +349,13 @@ func runSuiteB2(hc *http.Client, internalURL, routerToken, ns string, ops int, f
 
 	// 1. Checkpoint Save loop
 	tStart := time.Now()
-	for i := 0; i < ops; i++ {
-		body := fmt.Sprintf(`{"runId":%q,"sessionId":%q,"messagesZstd":%q,"contextTokens":%d}`, runID, sessionID, blob, 1024+i*16)
-		req, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/agentrun/%s/%s/checkpoint", base, ns, runID), strings.NewReader(body))
+	cpURL := fmt.Sprintf("%s/agentrun/%s/%s/checkpoint", base, ns, runID)
+	for i := range ops {
+		body := fmt.Sprintf(
+			`{"runId":%q,"sessionId":%q,"messagesZstd":%q,"contextTokens":%d}`,
+			runID, sessionID, blob, 1024+i*16,
+		)
+		req, _ := http.NewRequest(http.MethodPost, cpURL, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+routerToken)
 		t0 := time.Now()
@@ -353,9 +376,14 @@ func runSuiteB2(hc *http.Client, internalURL, routerToken, ns string, ops int, f
 	// 2. Spend Record loop (atomic + idempotent, maxBudgetUSD = 1.00, 0.01 per op for first 50 ops)
 	tStart = time.Now()
 	budgetOps := min(ops, 50)
-	for i := 0; i < budgetOps; i++ {
-		body := fmt.Sprintf(`{"sessionId":%q,"costUSD":0.01,"promptTokens":100,"completionTokens":50,"provider":"bench","model":"fake","idempotencyKey":"%s:%d","maxBudgetUSD":1.0}`, sessionID, runID, i)
-		req, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/agentrun/%s/%s/spend", base, ns, runID), strings.NewReader(body))
+	spendURL := fmt.Sprintf("%s/agentrun/%s/%s/spend", base, ns, runID)
+	for i := range budgetOps {
+		body := fmt.Sprintf(
+			`{"sessionId":%q,"costUSD":0.01,"promptTokens":100,"completionTokens":50,`+
+				`"provider":"bench","model":"fake","idempotencyKey":"%s:%d","maxBudgetUSD":1.0}`,
+			sessionID, runID, i,
+		)
+		req, _ := http.NewRequest(http.MethodPost, spendURL, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+routerToken)
 		t0 := time.Now()
@@ -374,8 +402,11 @@ func runSuiteB2(hc *http.Client, internalURL, routerToken, ns string, ops int, f
 	spendWall := time.Since(tStart).Seconds()
 
 	// Verify HTTP 402 budget enforcement
-	overBody := fmt.Sprintf(`{"sessionId":%q,"costUSD":5.0,"idempotencyKey":"%s:over","maxBudgetUSD":1.0}`, sessionID, runID)
-	overReq, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/agentrun/%s/%s/spend", base, ns, runID), strings.NewReader(overBody))
+	overBody := fmt.Sprintf(
+		`{"sessionId":%q,"costUSD":5.0,"idempotencyKey":"%s:over","maxBudgetUSD":1.0}`,
+		sessionID, runID,
+	)
+	overReq, _ := http.NewRequest(http.MethodPost, spendURL, strings.NewReader(overBody))
 	overReq.Header.Set("Content-Type", "application/json")
 	overReq.Header.Set("Authorization", "Bearer "+routerToken)
 	overResp, err := hc.Do(overReq)
@@ -389,13 +420,17 @@ func runSuiteB2(hc *http.Client, internalURL, routerToken, ns string, ops int, f
 	// Optional Redis FLUSHDB chaos check
 	survivedFlush := false
 	if flushRedis {
-		_ = exec.Command("kubectl", "exec", "-n", ns, "agent-orca-redis-master-0", "--", "sh", "-c", "redis-cli -a \"$REDIS_PASSWORD\" FLUSHDB").Run()
+		_ = exec.Command(
+			"kubectl", "exec", "-n", ns, "agent-orca-redis-master-0", "--",
+			"sh", "-c", "redis-cli -a \"$REDIS_PASSWORD\" FLUSHDB",
+		).Run()
 	}
 
 	// 3. Checkpoint Load loop (post-flush if enabled)
 	tStart = time.Now()
-	for i := 0; i < ops; i++ {
-		req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/agentrun/%s/%s/checkpoint?sessionId=%s", base, ns, runID, url.QueryEscape(sessionID)), nil)
+	loadURL := fmt.Sprintf("%s/agentrun/%s/%s/checkpoint?sessionId=%s", base, ns, runID, url.QueryEscape(sessionID))
+	for range ops {
+		req, _ := http.NewRequest(http.MethodGet, loadURL, nil)
 		req.Header.Set("Authorization", "Bearer "+routerToken)
 		t0 := time.Now()
 		resp, err := hc.Do(req)
@@ -429,7 +464,7 @@ func runSuiteB4(ns string) SuiteB4Result {
 	var lats []float64
 	errs := 0
 	tStart := time.Now()
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		manifest := fmt.Sprintf(`apiVersion: agentorca.agentorca.io/v1alpha1
 kind: Agent
 metadata:
@@ -502,7 +537,9 @@ func queryPromSnapshot(hc *http.Client, promURL string) PromSnapshot {
 				} `json:"result"`
 			} `json:"data"`
 		}
-		if json.NewDecoder(resp.Body).Decode(&parsed) != nil || len(parsed.Data.Result) == 0 || len(parsed.Data.Result[0].Value) < 2 {
+		if json.NewDecoder(resp.Body).Decode(&parsed) != nil ||
+			len(parsed.Data.Result) == 0 ||
+			len(parsed.Data.Result[0].Value) < 2 {
 			return 0
 		}
 		s, _ := parsed.Data.Result[0].Value[1].(string)
@@ -513,8 +550,10 @@ func queryPromSnapshot(hc *http.Client, promURL string) PromSnapshot {
 		return v
 	}
 	return PromSnapshot{
-		EtcdDBBytes:         q(`max(etcd_mvcc_db_total_size_in_bytes)`),
-		EtcdFsyncP99Ms:      q(`histogram_quantile(0.99, sum(rate(etcd_disk_wal_fsync_duration_seconds_bucket[2m])) by (le)) * 1000`),
+		EtcdDBBytes: q(`max(etcd_mvcc_db_total_size_in_bytes)`),
+		EtcdFsyncP99Ms: q(
+			`histogram_quantile(0.99, sum(rate(etcd_disk_wal_fsync_duration_seconds_bucket[2m])) by (le)) * 1000`,
+		),
 		EtcdLeaderChanges:   q(`sum(increase(etcd_server_leader_changes_seen_total[5m]))`),
 		APIServerWriteQPS:   q(`sum(rate(apiserver_request_total{verb=~"POST|PUT|PATCH"}[2m]))`),
 		APIServerTokenRevPS: q(`sum(rate(apiserver_request_total{resource="tokenreviews"}[2m]))`),
@@ -534,10 +573,7 @@ func computeStats(vals []float64, errs int, wallSec float64) LatencyStats {
 	cp := append([]float64(nil), vals...)
 	sort.Float64s(cp)
 	pct := func(p float64) float64 {
-		idx := int(math.Ceil(p*float64(len(cp)))) - 1
-		if idx < 0 {
-			idx = 0
-		}
+		idx := max(int(math.Ceil(p*float64(len(cp))))-1, 0)
 		if idx >= len(cp) {
 			idx = len(cp) - 1
 		}
@@ -572,13 +608,20 @@ func renderComparison(basePath, candPath string) string {
 
 	fmt.Fprintf(&b, "## Suite B1: High-Churn Interactive Chat (`etcd` Wall vs. PostgreSQL)\n\n")
 	fmt.Fprintf(&b, "| Metric | %s | %s | Delta |\n| :--- | ---: | ---: | ---: |\n", base.Label, cand.Label)
-	fmt.Fprintf(&b, "| Total Turns (Errors) | %d (%d err) | %d (%d err) | — |\n", base.B1.Execute.Count, base.B1.Execute.Errors, cand.B1.Execute.Count, cand.B1.Execute.Errors)
-	fmt.Fprintf(&b, "| Throughput (turns/s) | %.2f | %.2f | %+.2f |\n", base.B1.Execute.RPS, cand.B1.Execute.RPS, cand.B1.Execute.RPS-base.B1.Execute.RPS)
-	fmt.Fprintf(&b, "| Execute p50 (ms) | %.2f | %.2f | %+.2f |\n", base.B1.Execute.P50Ms, cand.B1.Execute.P50Ms, cand.B1.Execute.P50Ms-base.B1.Execute.P50Ms)
-	fmt.Fprintf(&b, "| Execute p95 (ms) | %.2f | %.2f | %+.2f |\n", base.B1.Execute.P95Ms, cand.B1.Execute.P95Ms, cand.B1.Execute.P95Ms-base.B1.Execute.P95Ms)
-	fmt.Fprintf(&b, "| Execute p99 (ms) | %.2f | %.2f | %+.2f |\n", base.B1.Execute.P99Ms, cand.B1.Execute.P99Ms, cand.B1.Execute.P99Ms-base.B1.Execute.P99Ms)
-	fmt.Fprintf(&b, "| **`AgentRun` CRDs created in `etcd`** | **%d** | **%d** | **%+d** |\n", base.B1.CRDsCreated, cand.B1.CRDsCreated, cand.B1.CRDsCreated-base.B1.CRDsCreated)
-	fmt.Fprintf(&b, "| PostgreSQL `runs` rows created | %d | %d | %+d |\n", base.B1.PGRunsCreated, cand.B1.PGRunsCreated, cand.B1.PGRunsCreated-base.B1.PGRunsCreated)
+	fmt.Fprintf(&b, "| Total Turns (Errors) | %d (%d err) | %d (%d err) | — |\n",
+		base.B1.Execute.Count, base.B1.Execute.Errors, cand.B1.Execute.Count, cand.B1.Execute.Errors)
+	fmt.Fprintf(&b, "| Throughput (turns/s) | %.2f | %.2f | %+.2f |\n",
+		base.B1.Execute.RPS, cand.B1.Execute.RPS, cand.B1.Execute.RPS-base.B1.Execute.RPS)
+	fmt.Fprintf(&b, "| Execute p50 (ms) | %.2f | %.2f | %+.2f |\n",
+		base.B1.Execute.P50Ms, cand.B1.Execute.P50Ms, cand.B1.Execute.P50Ms-base.B1.Execute.P50Ms)
+	fmt.Fprintf(&b, "| Execute p95 (ms) | %.2f | %.2f | %+.2f |\n",
+		base.B1.Execute.P95Ms, cand.B1.Execute.P95Ms, cand.B1.Execute.P95Ms-base.B1.Execute.P95Ms)
+	fmt.Fprintf(&b, "| Execute p99 (ms) | %.2f | %.2f | %+.2f |\n",
+		base.B1.Execute.P99Ms, cand.B1.Execute.P99Ms, cand.B1.Execute.P99Ms-base.B1.Execute.P99Ms)
+	fmt.Fprintf(&b, "| **`AgentRun` CRDs created in `etcd`** | **%d** | **%d** | **%+d** |\n",
+		base.B1.CRDsCreated, cand.B1.CRDsCreated, cand.B1.CRDsCreated-base.B1.CRDsCreated)
+	fmt.Fprintf(&b, "| PostgreSQL `runs` rows created | %d | %d | %+d |\n",
+		base.B1.PGRunsCreated, cand.B1.PGRunsCreated, cand.B1.PGRunsCreated-base.B1.PGRunsCreated)
 	fmt.Fprintf(&b, "| `GET .../stream` real SSE | %v | %v | — |\n\n", base.B1.StreamSupported, cand.B1.StreamSupported)
 
 	fmt.Fprintf(&b, "## Suite B2: Durable Checkpoints & Atomic Spend (`:8082` -> PostgreSQL)\n\n")
@@ -598,17 +641,27 @@ func renderComparison(basePath, candPath string) string {
 
 	fmt.Fprintf(&b, "## Suite B4: Webhook Admission Latency\n\n")
 	fmt.Fprintf(&b, "| Metric | %s | %s | Delta |\n| :--- | ---: | ---: | ---: |\n", base.Label, cand.Label)
-	fmt.Fprintf(&b, "| `Agent` Admission p50 (ms) | %.2f | %.2f | %+.2f |\n", base.B4.AdmissionLatency.P50Ms, cand.B4.AdmissionLatency.P50Ms, cand.B4.AdmissionLatency.P50Ms-base.B4.AdmissionLatency.P50Ms)
-	fmt.Fprintf(&b, "| `Agent` Admission p95 (ms) | %.2f | %.2f | %+.2f |\n\n", base.B4.AdmissionLatency.P95Ms, cand.B4.AdmissionLatency.P95Ms, cand.B4.AdmissionLatency.P95Ms-base.B4.AdmissionLatency.P95Ms)
+	fmt.Fprintf(&b, "| `Agent` Admission p50 (ms) | %.2f | %.2f | %+.2f |\n",
+		base.B4.AdmissionLatency.P50Ms, cand.B4.AdmissionLatency.P50Ms,
+		cand.B4.AdmissionLatency.P50Ms-base.B4.AdmissionLatency.P50Ms)
+	fmt.Fprintf(&b, "| `Agent` Admission p95 (ms) | %.2f | %.2f | %+.2f |\n\n",
+		base.B4.AdmissionLatency.P95Ms, cand.B4.AdmissionLatency.P95Ms,
+		cand.B4.AdmissionLatency.P95Ms-base.B4.AdmissionLatency.P95Ms)
 
 	fmt.Fprintf(&b, "## Cluster Golden Signals (Prometheus)\n\n")
 	fmt.Fprintf(&b, "| Signal | %s (After) | %s (After) |\n| :--- | ---: | ---: |\n", base.Label, cand.Label)
-	fmt.Fprintf(&b, "| `etcd` WAL fsync p99 (ms) | %.2f | %.2f |\n", base.PromAfter.EtcdFsyncP99Ms, cand.PromAfter.EtcdFsyncP99Ms)
-	fmt.Fprintf(&b, "| `etcd` DB Size (MB) | %.2f | %.2f |\n", base.PromAfter.EtcdDBBytes/1e6, cand.PromAfter.EtcdDBBytes/1e6)
-	fmt.Fprintf(&b, "| `etcd` Leader Changes (5m) | %.0f | %.0f |\n", base.PromAfter.EtcdLeaderChanges, cand.PromAfter.EtcdLeaderChanges)
-	fmt.Fprintf(&b, "| `kube-apiserver` Write QPS | %.2f | %.2f |\n", base.PromAfter.APIServerWriteQPS, cand.PromAfter.APIServerWriteQPS)
-	fmt.Fprintf(&b, "| `kube-apiserver` TokenReview QPS | %.2f | %.2f |\n", base.PromAfter.APIServerTokenRevPS, cand.PromAfter.APIServerTokenRevPS)
-	fmt.Fprintf(&b, "| Redis Memory Used (MB) | %.2f | %.2f |\n", base.PromAfter.RedisMemBytes/1e6, cand.PromAfter.RedisMemBytes/1e6)
+	fmt.Fprintf(&b, "| `etcd` WAL fsync p99 (ms) | %.2f | %.2f |\n",
+		base.PromAfter.EtcdFsyncP99Ms, cand.PromAfter.EtcdFsyncP99Ms)
+	fmt.Fprintf(&b, "| `etcd` DB Size (MB) | %.2f | %.2f |\n",
+		base.PromAfter.EtcdDBBytes/1e6, cand.PromAfter.EtcdDBBytes/1e6)
+	fmt.Fprintf(&b, "| `etcd` Leader Changes (5m) | %.0f | %.0f |\n",
+		base.PromAfter.EtcdLeaderChanges, cand.PromAfter.EtcdLeaderChanges)
+	fmt.Fprintf(&b, "| `kube-apiserver` Write QPS | %.2f | %.2f |\n",
+		base.PromAfter.APIServerWriteQPS, cand.PromAfter.APIServerWriteQPS)
+	fmt.Fprintf(&b, "| `kube-apiserver` TokenReview QPS | %.2f | %.2f |\n",
+		base.PromAfter.APIServerTokenRevPS, cand.PromAfter.APIServerTokenRevPS)
+	fmt.Fprintf(&b, "| Redis Memory Used (MB) | %.2f | %.2f |\n",
+		base.PromAfter.RedisMemBytes/1e6, cand.PromAfter.RedisMemBytes/1e6)
 
 	return b.String()
 }

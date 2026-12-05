@@ -38,7 +38,8 @@ func TestExecutionStore_RLSIsolationAndLifecycle_Integration(t *testing.T) {
 	ctxPlat := WithPlatform(ctx)
 
 	run := verifyExecutionStorePhase1RLS(t, execStore, appDB, ctx, ctxA, ctxB, ctxPlat, tenantA)
-	verifyExecutionStorePhase2RLS(t, execStore, appDB, ctx, ctxA, ctxB, run.ID)
+	cpID := verifyExecutionStorePhase2RLS(t, execStore, appDB, ctx, ctxA, ctxB, run.ID)
+	verifyExecutionStoreSessionSpendAndRetention(t, store, execStore, ctxA, ctxB, ctxPlat, cpID)
 }
 
 func verifyExecutionStorePhase1RLS(
@@ -162,7 +163,7 @@ func verifyExecutionStorePhase2RLS(
 	appDB *sql.DB,
 	ctx, ctxA, ctxB context.Context,
 	runID string,
-) {
+) string {
 	t.Helper()
 
 	// 7. Phase 2: Checkpoints & atomic idempotent spend with FORCE RLS.
@@ -203,6 +204,17 @@ func verifyExecutionStorePhase2RLS(
 	if _, err := execStore.GetSpend(ctxB, runID); !errors.Is(err, execution.ErrNotFound) {
 		t.Fatalf("Tenant B GetSpend err = %v, want ErrNotFound", err)
 	}
+	return cp.ID
+}
+
+func verifyExecutionStoreSessionSpendAndRetention(
+	t *testing.T,
+	store *Store,
+	execStore *ExecutionStore,
+	ctxA, ctxB, ctxPlat context.Context,
+	oldCPID string,
+) {
+	t.Helper()
 
 	// 8. Session spend roll-up across distinct runs and checkpoint TTL retention.
 	run2, err := execStore.CreateRun(ctxA, execution.CreateRunParams{
@@ -243,7 +255,7 @@ func verifyExecutionStorePhase2RLS(
 	}
 	oldTime := time.Now().UTC().Add(-10 * 24 * time.Hour)
 	if err := store.scoped(ctxPlat, func(tx dbtx, _ string) error {
-		_, err := tx.ExecContext(ctxPlat, `UPDATE run_checkpoints SET created_at = $1 WHERE id = $2`, oldTime, cp.ID)
+		_, err := tx.ExecContext(ctxPlat, `UPDATE run_checkpoints SET created_at = $1 WHERE id = $2`, oldTime, oldCPID)
 		return err
 	}); err != nil {
 		t.Fatalf("backdate checkpoint: %v", err)

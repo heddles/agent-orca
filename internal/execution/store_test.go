@@ -223,7 +223,7 @@ func TestMemoryStore_UpsertCRDRunAndPagination(t *testing.T) {
 	}
 }
 
-func TestMemoryStore_CheckpointsAndSpend(t *testing.T) {
+func TestMemoryStore_Checkpoints(t *testing.T) {
 	store := NewMemoryStore(extractTestScope)
 	ctxA := withTestScope(context.Background(), "tnt_01960000-0000-7000-8000-000000000001")
 	ctxB := withTestScope(context.Background(), "tnt_01960000-0000-7000-8000-000000000002")
@@ -231,9 +231,6 @@ func TestMemoryStore_CheckpointsAndSpend(t *testing.T) {
 	// Unscoped fails closed.
 	if _, err := store.SaveCheckpoint(context.Background(), Checkpoint{RunID: "r1"}); !errors.Is(err, ErrNoTenantScope) {
 		t.Fatalf("unscoped SaveCheckpoint err = %v, want ErrNoTenantScope", err)
-	}
-	if _, err := store.RecordSpend(context.Background(), SpendDelta{RunID: "r1", CostUSD: 1}, 0); !errors.Is(err, ErrNoTenantScope) {
-		t.Fatalf("unscoped RecordSpend err = %v, want ErrNoTenantScope", err)
 	}
 
 	_, _ = store.EnsureSession(ctxA, "sess-cp", "ns-a", "agent-a", "deploy-a")
@@ -271,6 +268,17 @@ func TestMemoryStore_CheckpointsAndSpend(t *testing.T) {
 	}
 	if _, err := store.LoadCheckpointByID(ctxB, cp1.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Tenant B LoadCheckpointByID err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestMemoryStore_SpendAndSessionRollup(t *testing.T) {
+	store := NewMemoryStore(extractTestScope)
+	ctxA := withTestScope(context.Background(), "tnt_01960000-0000-7000-8000-000000000001")
+	ctxB := withTestScope(context.Background(), "tnt_01960000-0000-7000-8000-000000000002")
+
+	// Unscoped fails closed.
+	if _, err := store.RecordSpend(context.Background(), SpendDelta{RunID: "r1", CostUSD: 1}, 0); !errors.Is(err, ErrNoTenantScope) {
+		t.Fatalf("unscoped RecordSpend err = %v, want ErrNoTenantScope", err)
 	}
 
 	// Atomic spend with idempotency and budget enforcement.

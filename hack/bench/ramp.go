@@ -111,7 +111,9 @@ func newCachedDeploymentClient(c client.Client) *cachedDeploymentClient {
 	}
 }
 
-func (c *cachedDeploymentClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+func (c *cachedDeploymentClient) Get(
+	ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption,
+) error {
 	if dep, ok := obj.(*agentorcav1alpha1.AgentDeployment); ok {
 		c.mu.RLock()
 		hit, exists := c.cache[key]
@@ -131,7 +133,10 @@ func (c *cachedDeploymentClient) Get(ctx context.Context, key client.ObjectKey, 
 	return c.Client.Get(ctx, key, obj, opts...)
 }
 
-func runAllRamp(label, promURL, ns, deploy, pgDSN, redisURL, tenantID, stepsCSV string, turnsPerSession int, usePG bool) RampReport {
+func runAllRamp(
+	label, promURL, ns, deploy, pgDSN, redisURL, tenantID, stepsCSV string,
+	turnsPerSession int, usePG bool,
+) RampReport {
 	hc := &http.Client{
 		Timeout: 15 * time.Second,
 		Transport: &http.Transport{
@@ -145,7 +150,7 @@ func runAllRamp(label, promURL, ns, deploy, pgDSN, redisURL, tenantID, stepsCSV 
 	s1Steps, s1Break := runRampS1(hc, promURL, ns, deploy, pgDSN, usePG, steps, turnsPerSession)
 
 	fmt.Printf("=== [%s] Suite S3a: Checkpoint Payload Size Ramp (10KB -> 2MB) ===\n", label)
-	s3Payloads := runRampS3Payloads(hc, promURL, pgDSN, redisURL, tenantID, ns, usePG)
+	s3Payloads := runRampS3Payloads(hc, promURL, pgDSN, redisURL, tenantID, usePG)
 
 	var s3Contention []S3ContentionStep
 	if usePG && pgDSN != "" {
@@ -165,7 +170,7 @@ func runAllRamp(label, promURL, ns, deploy, pgDSN, redisURL, tenantID, stepsCSV 
 
 func parseRampSteps(csv string) []int {
 	var out []int
-	for _, part := range strings.Split(csv, ",") {
+	for part := range strings.SplitSeq(csv, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
@@ -180,7 +185,9 @@ func parseRampSteps(csv string) []int {
 	return out
 }
 
-func runRampS1(hc *http.Client, promURL, ns, deploy, pgDSN string, usePG bool, steps []int, turns int) ([]RampStepResult, string) {
+func runRampS1(
+	hc *http.Client, promURL, ns, deploy, pgDSN string, usePG bool, steps []int, turns int,
+) ([]RampStepResult, string) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
 	_ = agentorcav1alpha1.AddToScheme(scheme)
@@ -222,7 +229,8 @@ func runRampS1(hc *http.Client, promURL, ns, deploy, pgDSN string, usePG bool, s
 	for _, conc := range steps {
 		promBefore := queryPromSnapshot(hc, promURL)
 		if promBefore.EtcdFsyncP99Ms > rampMaxEtcdFsyncP99Ms {
-			reason := fmt.Sprintf("pre-step etcd WAL fsync p99 %.2fms > %.0fms", promBefore.EtcdFsyncP99Ms, rampMaxEtcdFsyncP99Ms)
+			reason := fmt.Sprintf("pre-step etcd WAL fsync p99 %.2fms > %.0fms",
+				promBefore.EtcdFsyncP99Ms, rampMaxEtcdFsyncP99Ms)
 			results = append(results, RampStepResult{
 				Concurrency:     conc,
 				TurnsPerSession: turns,
@@ -246,13 +254,13 @@ func runRampS1(hc *http.Client, promURL, ns, deploy, pgDSN string, usePG bool, s
 		)
 
 		start := time.Now()
-		for s := 0; s < conc; s++ {
+		for s := range conc {
 			wg.Add(1)
 			go func(idx int) {
 				defer wg.Done()
 				sessionID := fmt.Sprintf("ramp-%d-%d-%d", conc, start.UnixNano(), idx)
 				path := fmt.Sprintf("/api/deployments/%s/%s/execute", ns, deploy)
-				for t := 0; t < turns; t++ {
+				for t := range turns {
 					payload := fmt.Sprintf(`{"input":"ramp turn %d","sessionId":%q}`, t, sessionID)
 					req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(payload))
 					req.Header.Set("Content-Type", "application/json")
@@ -299,7 +307,8 @@ func runRampS1(hc *http.Client, promURL, ns, deploy, pgDSN string, usePG bool, s
 			reasons = append(reasons, fmt.Sprintf("p99 %.2fms > %.0fms", stats.P99Ms, rampMaxP99Ms))
 		}
 		if promAfter.EtcdFsyncP99Ms > rampMaxEtcdFsyncP99Ms {
-			reasons = append(reasons, fmt.Sprintf("etcd fsync p99 %.2fms > %.0fms", promAfter.EtcdFsyncP99Ms, rampMaxEtcdFsyncP99Ms))
+			reasons = append(reasons, fmt.Sprintf("etcd fsync p99 %.2fms > %.0fms",
+				promAfter.EtcdFsyncP99Ms, rampMaxEtcdFsyncP99Ms))
 		}
 		if promAfter.EtcdLeaderChanges > 0 {
 			reasons = append(reasons, fmt.Sprintf("etcd leader changes %.0f > 0", promAfter.EtcdLeaderChanges))
@@ -364,14 +373,12 @@ func cleanupDeploymentCRDs(c client.Client, ns, deploy string) {
 	close(ch)
 
 	var wg sync.WaitGroup
-	for w := 0; w < 16; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 16 {
+		wg.Go(func() {
 			for r := range ch {
 				_ = c.Delete(context.Background(), r)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 
@@ -384,7 +391,7 @@ func cleanupDeploymentCRDs(c client.Client, ns, deploy string) {
 	}
 }
 
-func runRampS3Payloads(hc *http.Client, promURL, pgDSN, redisURL, tenantID, ns string, usePG bool) []S3PayloadStep {
+func runRampS3Payloads(hc *http.Client, promURL, pgDSN, redisURL, tenantID string, usePG bool) []S3PayloadStep {
 	sizesKB := []int{10, 100, 500, 2048}
 	const workers = 20
 	const opsPerWorker = 5
@@ -418,13 +425,13 @@ func runRampS3Payloads(hc *http.Client, promURL, pgDSN, redisURL, tenantID, ns s
 				errs int64
 			)
 			start := time.Now()
-			for w := 0; w < workers; w++ {
+			for w := range workers {
 				wg.Add(1)
 				go func(wIdx int) {
 					defer wg.Done()
 					runID := fmt.Sprintf("ramp-s3-%dkb-w%d-%d", kb, wIdx, start.UnixNano())
 					sessID := fmt.Sprintf("ramp-s3-sess-%dkb-w%d", kb, wIdx)
-					for op := 0; op < opsPerWorker; op++ {
+					for range opsPerWorker {
 						t0 := time.Now()
 						_, err := execStore.SaveCheckpoint(ctx, execution.Checkpoint{
 							RunID:         runID,
@@ -514,11 +521,11 @@ func runRampS3Payloads(hc *http.Client, promURL, pgDSN, redisURL, tenantID, ns s
 			errs int64
 		)
 		start := time.Now()
-		for w := 0; w < workers; w++ {
+		for w := range workers {
 			wg.Add(1)
 			go func(wIdx int) {
 				defer wg.Done()
-				for op := 0; op < opsPerWorker; op++ {
+				for op := range opsPerWorker {
 					key := fmt.Sprintf("s3-%dkb-w%d-op%d", kb, wIdx, op)
 					t0 := time.Now()
 					err := store.SaveKV(context.Background(), "bench-ramp", key, payload, 5*time.Minute)
@@ -577,7 +584,7 @@ func runRampS3Contention(pgDSN, tenantID string) []S3ContentionStep {
 
 	writerSteps := []int{1, 10, 25, 50, 100}
 	const opsPerWriter = 5
-	var out []S3ContentionStep
+	out := make([]S3ContentionStep, 0, len(writerSteps)*2)
 
 	for _, mode := range []string{"same_run", "distinct_runs"} {
 		for _, writers := range writerSteps {
@@ -590,7 +597,7 @@ func runRampS3Contention(pgDSN, tenantID string) []S3ContentionStep {
 			)
 			batchID := time.Now().UnixNano()
 			start := time.Now()
-			for w := 0; w < writers; w++ {
+			for w := range writers {
 				wg.Add(1)
 				go func(wIdx int) {
 					defer wg.Done()
@@ -598,7 +605,7 @@ func runRampS3Contention(pgDSN, tenantID string) []S3ContentionStep {
 					if mode == "distinct_runs" {
 						runID = fmt.Sprintf("ramp-spend-w%d-%d-%d", wIdx, writers, batchID)
 					}
-					for op := 0; op < opsPerWriter; op++ {
+					for op := range opsPerWriter {
 						t0 := time.Now()
 						_, err := execStore.RecordSpend(ctx, execution.SpendDelta{
 							RunID:            runID,
@@ -640,7 +647,10 @@ func runRampS3Contention(pgDSN, tenantID string) []S3ContentionStep {
 		}
 	}
 
-	cleanupPGRampData("DELETE FROM run_spend WHERE run_id LIKE 'ramp-spend-%'; DELETE FROM run_spend_events WHERE run_id LIKE 'ramp-spend-%';")
+	cleanupPGRampData(
+		"DELETE FROM run_spend WHERE run_id LIKE 'ramp-spend-%';" +
+			" DELETE FROM run_spend_events WHERE run_id LIKE 'ramp-spend-%';",
+	)
 	return out
 }
 
@@ -659,10 +669,9 @@ func makeDeterministicBytes(n int) []byte {
 func currentRedisUsedBytes(rClient *redis.Client, hc *http.Client, promURL string) int64 {
 	if rClient != nil {
 		if info, err := rClient.Info(context.Background(), "memory").Result(); err == nil {
-			for _, line := range strings.Split(info, "\n") {
+			for line := range strings.SplitSeq(info, "\n") {
 				line = strings.TrimSpace(line)
-				if strings.HasPrefix(line, "used_memory:") {
-					val := strings.TrimPrefix(line, "used_memory:")
+				if val, ok := strings.CutPrefix(line, "used_memory:"); ok {
 					if n, err := strconv.ParseInt(strings.TrimSpace(val), 10, 64); err == nil {
 						return n
 					}
@@ -695,7 +704,8 @@ func renderRampComparison(basePath, candPath string) string {
 
 	fmt.Fprintf(&b, "## Suite S1: Step-Load Concurrency Ramp (`20 -> 50 -> 100 -> 200 -> 400`)\n\n")
 	fmt.Fprintf(&b, "### %s (`etcd` CRD path)\n\n", base.Label)
-	fmt.Fprintf(&b, "| Concurrency | Turns | Throughput (rps) | p50 (ms) | p95 (ms) | p99 (ms) | Err %% | CRDs Created | `etcd` fsync p99 (ms) | Tripped |\n")
+	fmt.Fprintf(&b, "| Concurrency | Turns | Throughput (rps) | p50 (ms) | p95 (ms) | p99 (ms) | "+
+		"Err %% | CRDs Created | `etcd` fsync p99 (ms) | Tripped |\n")
 	fmt.Fprintf(&b, "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |\n")
 	for _, s := range base.S1Steps {
 		fmt.Fprintf(&b, "| %d | %d | %.2f | %.2f | %.2f | %.2f | %.2f%% | %d | %.2f | %v %s |\n",
@@ -704,7 +714,8 @@ func renderRampComparison(basePath, candPath string) string {
 	}
 
 	fmt.Fprintf(&b, "\n### %s (PostgreSQL `ExecutionStore`)\n\n", cand.Label)
-	fmt.Fprintf(&b, "| Concurrency | Turns | Throughput (rps) | p50 (ms) | p95 (ms) | p99 (ms) | Err %% | CRDs Created | PG Runs | `etcd` fsync p99 (ms) | Tripped |\n")
+	fmt.Fprintf(&b, "| Concurrency | Turns | Throughput (rps) | p50 (ms) | p95 (ms) | p99 (ms) | "+
+		"Err %% | CRDs Created | PG Runs | `etcd` fsync p99 (ms) | Tripped |\n")
 	fmt.Fprintf(&b, "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |\n")
 	for _, s := range cand.S1Steps {
 		fmt.Fprintf(&b, "| %d | %d | %.2f | %.2f | %.2f | %.2f | %.2f%% | %d | %d | %.2f | %v %s |\n",
@@ -713,7 +724,8 @@ func renderRampComparison(basePath, candPath string) string {
 	}
 
 	fmt.Fprintf(&b, "\n## Suite S3a: Checkpoint Payload Ramp (`10 KB -> 2 MB`, 20 workers × 5 saves)\n\n")
-	fmt.Fprintf(&b, "| Payload | Backend | Ops | Throughput (rps) | Bandwidth (MB/s) | p50 (ms) | p95 (ms) | p99 (ms) | Footprint (MB) | Tripped |\n")
+	fmt.Fprintf(&b, "| Payload | Backend | Ops | Throughput (rps) | Bandwidth (MB/s) | "+
+		"p50 (ms) | p95 (ms) | p99 (ms) | Footprint (MB) | Tripped |\n")
 	fmt.Fprintf(&b, "| ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |\n")
 	for _, s := range base.S3Payloads {
 		fmt.Fprintf(&b, "| %d KB | %s (%s) | %d | %.2f | %.2f | %.2f | %.2f | %.2f | %.2f | %v %s |\n",
@@ -732,7 +744,8 @@ func renderRampComparison(basePath, candPath string) string {
 		fmt.Fprintf(&b, "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
 		for _, s := range cand.S3Contention {
 			fmt.Fprintf(&b, "| %s | %d | %d | %.2f | %.2f | %.2f | %.2f | %d | %d |\n",
-				s.Mode, s.Writers, s.Stats.Count, s.Stats.RPS, s.Stats.P50Ms, s.Stats.P95Ms, s.Stats.P99Ms, s.Stats.Errors, s.Deadlocks)
+				s.Mode, s.Writers, s.Stats.Count, s.Stats.RPS, s.Stats.P50Ms, s.Stats.P95Ms, s.Stats.P99Ms,
+				s.Stats.Errors, s.Deadlocks)
 		}
 	}
 

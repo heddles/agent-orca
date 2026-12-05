@@ -80,13 +80,13 @@ func runDirectSuiteB1(ns, deploy, pgDSN string, usePG bool, concurrency, turns i
 	)
 
 	start := time.Now()
-	for s := 0; s < concurrency; s++ {
+	for s := range concurrency {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
 			sessionID := fmt.Sprintf("bench-%d-%d", start.UnixNano(), idx)
 			path := fmt.Sprintf("/api/deployments/%s/%s/execute", ns, deploy)
-			for t := 0; t < turns; t++ {
+			for t := range turns {
 				payload := fmt.Sprintf(`{"input":"benchmark turn %d","sessionId":%q}`, t, sessionID)
 				req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(payload))
 				req.Header.Set("Content-Type", "application/json")
