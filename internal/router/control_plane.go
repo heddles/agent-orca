@@ -137,3 +137,28 @@ func NewControlPlaneTLSConfig(certPath, keyPath, clientCAPath string) (*tls.Conf
 		ClientAuth:   tls.RequireAndVerifyClientCert,
 	}, nil
 }
+
+// ControlPlaneTLSConfigFromEnv reads optional control-plane mTLS settings from
+// environment variables (CONTROL_PLANE_ADDR, CONTROL_PLANE_TLS_CERT,
+// CONTROL_PLANE_TLS_KEY, CONTROL_PLANE_CLIENT_CA). Returns enabled=false when
+// no TLS cert/key/CA is configured.
+func ControlPlaneTLSConfigFromEnv() (addr string, tlsCfg *tls.Config, enabled bool, err error) {
+	certPath := os.Getenv("CONTROL_PLANE_TLS_CERT")
+	keyPath := os.Getenv("CONTROL_PLANE_TLS_KEY")
+	caPath := os.Getenv("CONTROL_PLANE_CLIENT_CA")
+	if certPath == "" && keyPath == "" && caPath == "" {
+		return "", nil, false, nil
+	}
+	if certPath == "" || keyPath == "" || caPath == "" {
+		return "", nil, false, fmt.Errorf("CONTROL_PLANE_TLS_CERT, CONTROL_PLANE_TLS_KEY, and CONTROL_PLANE_CLIENT_CA must all be set")
+	}
+	addr = os.Getenv("CONTROL_PLANE_ADDR")
+	if addr == "" {
+		addr = fmt.Sprintf(":%d", compute.DefaultControlPort)
+	}
+	tlsCfg, err = NewControlPlaneTLSConfig(certPath, keyPath, caPath)
+	if err != nil {
+		return "", nil, false, err
+	}
+	return addr, tlsCfg, true, nil
+}

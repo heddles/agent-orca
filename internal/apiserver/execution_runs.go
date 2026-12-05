@@ -35,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
+	"github.com/heddles/agent-orca/internal/compute"
 	"github.com/heddles/agent-orca/internal/execution"
 	"github.com/heddles/agent-orca/internal/postgresql"
 	"github.com/heddles/agent-orca/internal/router"
@@ -64,6 +65,20 @@ func (s *Server) WithExecutionStore(store execution.ExecutionStore) *Server {
 // NewUIServer automatically uses pgStore.ExecutionStore() when pgStore is non-nil).
 func (s *UIServer) WithExecutionStore(store execution.ExecutionStore) *UIServer {
 	s.execStore = store
+	return s
+}
+
+// WithCompute attaches a ComputeBackend and IdleReclaimer to UIServer so claimed
+// warm-pod allocations are tracked and reclaimed after idleTimeout while
+// PostgreSQL retains full session checkpoints and spend totals.
+func (s *UIServer) WithCompute(
+	backend compute.ComputeBackend,
+	reclaimer *compute.IdleReclaimer,
+	idleTimeout time.Duration,
+) *UIServer {
+	s.computeBackend = backend
+	s.idleReclaimer = reclaimer
+	s.idleTimeout = idleTimeout
 	return s
 }
 
@@ -98,6 +113,9 @@ func (s *UIServer) startExecutionChatTurn(
 		if podName, claimErr := s.claimWarmPodForExecution(ctx, namespace, deploymentName, execRun.ID, input, priorRunRef); claimErr != nil {
 			slog.Warn("warm pod claim for execution run failed", "run", execRun.ID, "deployment", deploymentName, "err", claimErr)
 		} else if podName != "" {
+			if s.idleReclaimer != nil && s.computeBackend != nil && sessionID != "" && s.idleTimeout > 0 {
+				s.idleReclaimer.Track(sessionID, namespace+"/"+podName, s.computeBackend, s.idleTimeout)
+			}
 			if _, trErr := s.execStore.TransitionRun(pctx, execution.RunTransition{
 				RunID:           execRun.ID,
 				ExpectedVersion: execRun.Version,

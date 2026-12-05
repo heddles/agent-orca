@@ -36,4 +36,36 @@ spec:
           annotations:
             summary: A run was deleted without being archived
             description: A run's deletion waited out the archive grace period while PostgreSQL was unreachable, so its answer and trace are gone.
+    - name: agent-orca-hardening
+      rules:
+        - alert: AgentOrcaEgressPolicyViolations
+          expr: increase(agentorca_egress_policy_violations_total[5m]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: Agent workload triggered an egress policy violation
+            description: >-
+              {{ "{{ $value }}" }} egress policy violation(s) recorded in the last 5m.
+              Inspect TenantConfig.spec.egress.allowedHosts and SandboxClass.spec.allowedHosts
+              before enforcing EGRESS_POLICY_MODE=enforce.
+        - alert: AgentOrcaPostgresPoolSaturated
+          expr: (go_sql_in_use_connections / clamp_min(go_sql_max_open_connections, 1)) > 0.85
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Operator PostgreSQL connection pool is above 85% utilization
+            description: >-
+              PostgreSQL connection pool utilization has exceeded 85% for 5 minutes.
+              Increase database.maxOpenConns or place CNPG PgBouncer (Pooler) in front of PostgreSQL.
+        - alert: AgentOrcaRedisMemoryHigh
+          expr: (redis_memory_used_bytes / clamp_min(redis_memory_max_bytes, 1)) > 0.85
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Redis memory usage is above 85% of maxmemory
+            description: >-
+              Redis memory has exceeded 85% of maxmemory for 5 minutes.
+              Confirm durable checkpoints/spend are routed to PostgreSQL and consider external HA Redis.
 {{- end }}

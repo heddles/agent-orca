@@ -63,6 +63,10 @@ operator:
   # Egress hardening rollout mode: "audit" (log & count port-443/6443 egress
   # violations) or "enforce" (block direct 443/6443/169.254.169.254 egress).
   egressPolicyMode: audit
+  # Idle compute reclamation (IDLE_RECLAIM_TIMEOUT / IDLE_RECLAIM_INTERVAL).
+  # Reclaims idle warm-pod allocations while PostgreSQL retains full checkpoints.
+  idleReclaimTimeout: "15m"
+  idleReclaimInterval: "30s"
   # Platform catalog namespaces, PLATFORM_NAMESPACES: where the platform team
   # keeps shared objects such as agent templates. In them, objects labelled
   # agentorca.io/scope=platform are readable by every tenant, whatever its

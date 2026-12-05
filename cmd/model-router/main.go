@@ -40,6 +40,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/heddles/agent-orca/internal/compute"
 	"github.com/heddles/agent-orca/internal/executor"
 	"github.com/heddles/agent-orca/internal/redact"
 	"github.com/heddles/agent-orca/internal/router"
@@ -211,6 +212,33 @@ func main() { //nolint:gocyclo
 		warmServer = &http.Server{Addr: ":9090", Handler: warmMux, ReadHeaderTimeout: 10 * time.Second}
 	}
 
+	var controlPlaneServer *http.Server
+	if cpAddr, cpTLS, cpEnabled, cpErr := router.ControlPlaneTLSConfigFromEnv(); cpErr != nil {
+		slog.Error("failed to configure control-plane mTLS server", "err", cpErr)
+		os.Exit(1)
+	} else if cpEnabled {
+		cpSrv := router.NewControlPlaneServer(func(b compute.SidecarBinding) error {
+			r.ClaimRun(router.WarmRunInput{RunName: b.RunID})
+			bindExecutor(b.RunID)
+			if cfg.WarmMode {
+				select {
+				case warmClaimCh <- struct{}{}:
+				default:
+					slog.Warn("warm pod still busy; mTLS bind signal dropped", "run", b.RunID)
+				}
+			}
+			slog.Info("sidecar bound via mTLS control plane",
+				"run", b.RunID, "session", b.SessionID, "tenant", b.TenantID)
+			return nil
+		})
+		controlPlaneServer = &http.Server{
+			Addr:              cpAddr,
+			Handler:           cpSrv.Handler(),
+			TLSConfig:         cpTLS,
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+	}
+
 	// OpenAI-compatible API (used by most frameworks).
 	openAIMux := http.NewServeMux()
 	openAIMux.HandleFunc("/v1/chat/completions", r.HandleChatCompletions)
@@ -249,6 +277,14 @@ func main() { //nolint:gocyclo
 			slog.Info("model-router warm-mode management endpoint listening", "addr", ":9090")
 			if err := warmServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 				slog.Error("warm server error", "err", err)
+			}
+		}()
+	}
+	if controlPlaneServer != nil {
+		go func() {
+			slog.Info("model-router mTLS control-plane endpoint listening", "addr", controlPlaneServer.Addr)
+			if err := controlPlaneServer.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
+				slog.Error("control-plane server error", "err", err)
 			}
 		}()
 	}
@@ -306,6 +342,9 @@ func main() { //nolint:gocyclo
 	_ = geminiServer.Shutdown(shutdownCtx)
 	if warmServer != nil {
 		_ = warmServer.Shutdown(shutdownCtx)
+	}
+	if controlPlaneServer != nil {
+		_ = controlPlaneServer.Shutdown(shutdownCtx)
 	}
 	_ = metricsSrv.Shutdown(shutdownCtx)
 }

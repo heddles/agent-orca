@@ -55,6 +55,7 @@ import (
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/acpfs"
 	"github.com/heddles/agent-orca/internal/apiserver"
+	"github.com/heddles/agent-orca/internal/compute"
 	"github.com/heddles/agent-orca/internal/connections"
 	"github.com/heddles/agent-orca/internal/controller"
 	"github.com/heddles/agent-orca/internal/dispatch"
@@ -925,6 +926,10 @@ func main() {
 	}
 	uiAPI := apiserver.NewUIServer(k8sClient, mgr.GetClient(), stateConfig.Backend != "", stateStore, uiAuthEnabled, externalAuth, pgStore, alertManager) //nolint:lll
 	uiAPI.SetDispatcher(dispatcher)
+	if err := wireComputeReclaimer(mgr, uiAPI); err != nil {
+		setupLog.Error(err, "Unable to wire compute idle reclaimer")
+		os.Exit(1)
+	}
 	uiAPI.SetOwnership(ownershipDetect, tenancy.HandoffTTLFromEnv())
 	uiAPI.SetScheduleMinInterval(scheduleMinInterval)
 	uiAPI.SetRevisionsKeep(apiserver.RevisionsKeepFromEnv())
@@ -1029,6 +1034,56 @@ func main() {
 		setupLog.Error(err, "Failed to run manager")
 		os.Exit(1)
 	}
+}
+
+// wireComputeReclaimer attaches a DeploymentBackend and IdleReclaimer to uiAPI
+// and registers the periodic idle-reclamation loop on mgr. When control-plane
+// mTLS env vars are configured, the backend uses an mTLS HTTPBinder.
+func wireComputeReclaimer(mgr ctrl.Manager, uiAPI *apiserver.UIServer) error {
+	var binder compute.Binder
+	certPath := os.Getenv("CONTROL_PLANE_TLS_CERT")
+	keyPath := os.Getenv("CONTROL_PLANE_TLS_KEY")
+	caPath := os.Getenv("CONTROL_PLANE_CLIENT_CA")
+	if certPath != "" || keyPath != "" || caPath != "" {
+		if certPath == "" || keyPath == "" || caPath == "" {
+			return fmt.Errorf("CONTROL_PLANE_TLS_CERT, CONTROL_PLANE_TLS_KEY, and CONTROL_PLANE_CLIENT_CA must all be set")
+		}
+		hc, err := compute.NewControlPlaneHTTPClient(certPath, keyPath, caPath)
+		if err != nil {
+			return err
+		}
+		binder = compute.HTTPBinder(hc)
+	}
+
+	idleTimeout := 15 * time.Minute
+	if raw := strings.TrimSpace(os.Getenv("IDLE_RECLAIM_TIMEOUT")); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return fmt.Errorf("invalid IDLE_RECLAIM_TIMEOUT %q: %w", raw, err)
+		}
+		idleTimeout = d
+	}
+	reclaimInterval := 30 * time.Second
+	if raw := strings.TrimSpace(os.Getenv("IDLE_RECLAIM_INTERVAL")); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return fmt.Errorf("invalid IDLE_RECLAIM_INTERVAL %q: %w", raw, err)
+		}
+		reclaimInterval = d
+	}
+
+	backend := &compute.DeploymentBackend{
+		Client: mgr.GetClient(),
+		Binder: binder,
+	}
+	reclaimer := compute.NewIdleReclaimer()
+	uiAPI.WithCompute(backend, reclaimer, idleTimeout)
+	if idleTimeout <= 0 {
+		return nil
+	}
+	return mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+		return reclaimer.Run(ctx, reclaimInterval)
+	}))
 }
 
 // listenAndServeOptionalTLS starts the server with TLS if certFile and keyFile are

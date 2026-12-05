@@ -44,6 +44,7 @@ import (
 
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/checkpoint"
+	"github.com/heddles/agent-orca/internal/compute"
 	"github.com/heddles/agent-orca/internal/connections"
 	"github.com/heddles/agent-orca/internal/execution"
 	"github.com/heddles/agent-orca/internal/inbound"
@@ -94,6 +95,11 @@ type UIServer struct {
 	pgStore *postgresql.Store
 	// execStore is the optional PostgreSQL-backed ExecutionStore for runs and sessions.
 	execStore execution.ExecutionStore
+	// computeBackend and idleReclaimer track claimed warm-pod allocations so
+	// idle sessions reclaim compute while PostgreSQL keeps durable checkpoints.
+	computeBackend compute.ComputeBackend
+	idleReclaimer  *compute.IdleReclaimer
+	idleTimeout    time.Duration
 	// inboundPublicURL is where channels reach us (SetInboundPublicURL).
 	inboundPublicURL string
 	// inboundKeys seals channel credentials entered in the UI; nil when the

@@ -119,7 +119,45 @@ single `run_id` (`same_run`):
 | **`distinct_runs`** | 50 (250) | 256.00 rps · p50 158.38 · p99 458.88 ms · 0 deadlocks | **795.93 rps** · p50 44.10 · **p99 107.22 ms** · 0 deadlocks | **3.11× rps** (4.28× lower p99) |
 | **`distinct_runs`** | 100 (500) | 276.44 rps · p50 195.16 · p99 1,123.17 ms · 0 deadlocks | **693.11 rps** · p50 101.91 · **p99 368.19 ms** · 0 deadlocks | **2.51× rps** (3.05× lower p99) |
 
-Collapsing `RecordSpend` from 5 separate round trips (`SELECT` idempotency -> `INSERT DO NOTHING` -> `SELECT FOR UPDATE` -> `INSERT` event -> `UPDATE` -> `UPDATE runs`) into one atomic CTE slashed row lock hold time nearly 3× on hot rows (`same_run`), while child-run isolation + `GetSessionSpend` (`?sessionId=...`) unlocks **644–796 rps** with zero deadlocks.
+Collapsing `RecordSpend` from 5 separate round trips (`SELECT` idempotency -> `INSERT DO NOTHING` -> `SELECT FOR UPDATE` -> `INSERT` event -> `UPDATE` -> `UPDATE runs`) into one atomic CTE slashed row lock hold time nearly 3× on hot rows (`same_run`), while child-run isolation + `GetSessionSpend` (`?sessionId=...`) unlocks **644–841 rps** with zero deadlocks.
+
+### Extended Breaking-Point Suites (S4, S5, S6 — Phase 5 Wiring)
+
+Captured on homelab (`phase5-stress`, [`stress-phase5.json`](../hack/bench/results/stress-phase5.json), plus regression ramp [`ramp-phase5.json`](../hack/bench/results/ramp-phase5.json) confirming `541.25 rps` @ `c=200` / `840.65 rps` `RecordSpend` with zero regressions):
+
+#### Suite S4: mTLS `/v1/bind` & `IdleReclaimer` Churn
+
+![Suite S4 mTLS Bind and IdleReclaimer Churn](./benchmarks/s4-mtls-bind.svg)
+
+| Mode | Concurrency | Throughput (binds/s) | p50 (ms) | p99 (ms) | Error % | Pods Reclaimed | Status |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| `mtls_pooled` | 10 | 12,586.53 | 0.15 | 3.26 | 0.00% | 50 / 50 | PASS |
+| `mtls_pooled` | 50 | 30,672.18 | 0.48 | 5.72 | 0.00% | 250 / 250 | PASS |
+| `mtls_pooled` | 100 | **123,437.74** | **0.73** | **0.96** | **0.00%** | 500 / 500 | PASS |
+| `mtls_pooled` | 250 | 28,151.21 | 4.63 | 27.27 | 16.40% | 1,045 | **TRIPPED** (single-pod listen backlog) |
+| `mtls_cold_handshake` | 100 | **16,369.36** | **4.38** | **12.15** | **0.00%** | 500 / 500 | PASS |
+| `mtls_cold_handshake` | 250 | 15,389.48 | 7.44 | 43.77 | 24.96% | 938 | **TRIPPED** (single-pod TLS accept queue) |
+
+- **Takeaway:** Even full TLS 1.3 mutual-auth handshakes sustain **16,369 binds/sec** at `c=100` (`p99 12.15 ms`, `0%` errors) against a single sidecar `:9444` listener before OS listen-backlog saturation at `c=250`. Because each warm pod has its own IP/listener in cluster deployments, mTLS `/v1/bind` is not a cluster bottleneck.
+
+#### Suite S5: High-Fanout Live SSE Streaming (`GET .../stream`)
+
+![Suite S5 High-Fanout Live SSE Streaming](./benchmarks/s5-sse-fanout.svg)
+
+| Simultaneous Streams | Completion Throughput (streams/s) | TTFT p99 (ms) | Completion p99 (ms) | Error % | Redis Used Memory | Status |
+| ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| **25** | 54.65 | 93.25 | 222.00 | 0.00% | 35.6 MB | PASS |
+| **100** | **156.76** | **222.54** | **309.27** | **0.00%** | 40.4 MB | PASS |
+| **250** | 51.17 | 2,776.82 | 4,237.26 | 0.00% | 39.2 MB | PASS (pool queueing knee) |
+| **500** | 96.56 | 1,058.63 | 3,815.03 | **0.00%** | **40.8 MB** | PASS |
+
+- **Takeaway:** Zero dropped streams (`0.00%` error rate) and flat Redis memory (`35.6 → 40.8 MB`) all the way to **500 simultaneous live SSE streams**. Latency shows a clear knee between `c=100` (`309 ms` p99) and `c=250` (`4,237 ms` p99) where `go-redis` blocking `XREAD` connections and 2s PG safety-net `GetRun` polls begin queueing on the single-replica connection pools — confirming that scaling past ~200 concurrent streams per operator replica benefits from horizontal operator replicas + CNPG PgBouncer.
+
+#### Suite S6: Chaos Recovery Under Load (Redis Eviction + Pod Reclamation)
+
+- Seeded **50** active sessions with 32 KB PostgreSQL checkpoints, `$0.05` atomic spend each (`$2.50` total), Redis ephemeral cache entries, and tracked `IdleReclaimer` allocations.
+- Simultaneously purged all **50** `bench-chaos` Redis keys and triggered `IdleReclaimer.ReapOnce` (**50 / 50** pods reclaimed).
+- **Result:** **50 / 50 (100%)** checkpoints recovered intact from PostgreSQL, **`$2.50 / $2.50` (0.00% drift)** exact session spend preserved, **`255.91 ms` p99 recovery latency**.
 
 ### Functional & Admission Verification (Suites B1, B2, B4)
 
