@@ -181,14 +181,7 @@ func (v *AgentValidator) validateTenantSandboxRequirement(ctx context.Context, a
 		if !tc.Spec.RequireSandbox {
 			continue
 		}
-		claimed := false
-		for _, ns := range tc.Spec.AllowedNamespaces {
-			if ns == agent.Namespace {
-				claimed = true
-				break
-			}
-		}
-		if !claimed {
+		if !slices.Contains(tc.Spec.AllowedNamespaces, agent.Namespace) {
 			continue
 		}
 		if agent.Spec.Runtime.Sandbox == nil || agent.Spec.Runtime.Sandbox.ClassRef == "" {
