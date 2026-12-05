@@ -38,6 +38,7 @@ COPY internal/evals/graders/ internal/evals/graders/
 COPY internal/evals/judge/ internal/evals/judge/
 COPY internal/evals/redact/ internal/evals/redact/
 COPY internal/evals/runner/ internal/evals/runner/
+COPY internal/execution/ internal/execution/
 COPY internal/executor/ internal/executor/
 COPY internal/framework/ internal/framework/
 COPY internal/githubapp/ internal/githubapp/

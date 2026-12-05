@@ -62,6 +62,7 @@ import (
 	"github.com/heddles/agent-orca/internal/dispatch/providerdecider"
 	"github.com/heddles/agent-orca/internal/evals/judge"
 	evalrunner "github.com/heddles/agent-orca/internal/evals/runner"
+	"github.com/heddles/agent-orca/internal/execution"
 	"github.com/heddles/agent-orca/internal/githubapp"
 	"github.com/heddles/agent-orca/internal/inbound"
 	inboundemail "github.com/heddles/agent-orca/internal/inbound/email"
@@ -567,8 +568,10 @@ func main() {
 	// A nil *Store in the interface would not be nil: leave the archive unset
 	// when there is no database.
 	var runArchive controller.RunArchiveStore
+	var execStore execution.ExecutionStore
 	if platformStore := pgStore.AsPlatform(); platformStore != nil {
 		runArchive = platformStore
+		execStore = platformStore.ExecutionStore()
 	}
 	if err := (&controller.AgentRunReconciler{
 		Client:                     mgr.GetClient(),
@@ -581,6 +584,7 @@ func main() {
 		StateStore:                 stateStore,
 		CloudProvider:              cloudProvider,
 		PostgresStore:              runArchive,
+		ExecutionStore:             execStore,
 		ArchiveDeleteGrace:         archiveDeleteGraceFromEnv(),
 		TokenReviewerClusterRole:   os.Getenv("TOKEN_REVIEWER_CLUSTER_ROLE"),
 		OperatorAPIURL:             os.Getenv("OPERATOR_API_URL"),
@@ -767,6 +771,7 @@ func main() {
 		// Routing telemetry: one row per LLM call, posted by each run's router.
 		internalAPI.WithRoutingStore(pgStore.AsPlatform())
 		internalAPI.WithShadowStore(pgStore.AsPlatform())
+		internalAPI.WithExecutionStore(pgStore.AsPlatform().ExecutionStore())
 		// Rows archived before tenant IDs existed are attributed by the namespace
 		// binding of their TenantConfig (migration 0009 already used the registry).
 		// Unattributable rows are logged and stay visible to the platform only.

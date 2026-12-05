@@ -57,6 +57,7 @@ import (
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/agentrefs"
 	"github.com/heddles/agent-orca/internal/egress"
+	"github.com/heddles/agent-orca/internal/execution"
 	"github.com/heddles/agent-orca/internal/githubapp"
 	"github.com/heddles/agent-orca/internal/mcp"
 	"github.com/heddles/agent-orca/internal/openshell"
@@ -95,6 +96,9 @@ type AgentRunReconciler struct {
 	// terminal-phase AgentRuns are snapshotted here for long-term retention
 	// and historical querying by the UI.
 	PostgresStore RunArchiveStore
+	// ExecutionStore is the optional PostgreSQL execution store. When non-nil,
+	// declarative AgentRun CRDs are mirrored into the unified runs table via UpsertCRDRun.
+	ExecutionStore execution.ExecutionStore
 	// ArchiveDeleteGrace is how long a finished run that cannot be archived holds
 	// its deletion before it is deleted without an archive. 0 is 24 hours.
 	ArchiveDeleteGrace time.Duration
