@@ -1,4 +1,4 @@
-{{- if .Values.redis.enabled }}
+{{- if and .Values.redis.enabled (ne .Values.redis.bundled false) }}
 {{- $secretName := .Values.redis.auth.existingSecret | default (printf "%s-redis" (include "agent-orca.fullname" .)) }}
 {{- $passwordKey := .Values.redis.auth.existingSecretPasswordKey | default "redis-password" }}
 ---

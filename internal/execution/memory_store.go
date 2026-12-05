@@ -40,6 +40,10 @@ type MemoryStore struct {
 	mu           sync.RWMutex
 	runs         map[string]Run
 	sessions     map[string]Session
+	checkpoints  map[string]Checkpoint
+	spend        map[string]SpendTotals
+	spendTenants map[string]string
+	spendIdem    map[string]string // tenantID + "\x00" + idempotencyKey -> runID
 	extractScope ScopeExtractor
 }
 
@@ -51,6 +55,10 @@ func NewMemoryStore(extractScope ScopeExtractor) *MemoryStore {
 	return &MemoryStore{
 		runs:         make(map[string]Run),
 		sessions:     make(map[string]Session),
+		checkpoints:  make(map[string]Checkpoint),
+		spend:        make(map[string]SpendTotals),
+		spendTenants: make(map[string]string),
+		spendIdem:    make(map[string]string),
 		extractScope: extractScope,
 	}
 }
@@ -350,24 +358,173 @@ func (m *MemoryStore) GetSession(ctx context.Context, sessionID string) (*Sessio
 	return &sess, nil
 }
 
-func (m *MemoryStore) SaveCheckpoint(context.Context, Checkpoint) (*Checkpoint, error) {
-	return nil, ErrNotImplemented
+func (m *MemoryStore) SaveCheckpoint(ctx context.Context, cp Checkpoint) (*Checkpoint, error) {
+	scope, err := m.resolveScope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tenantID := scope
+	if scope == platformScope {
+		tenantID = cp.TenantID
+	} else if cp.TenantID != "" && cp.TenantID != scope {
+		return nil, ErrConflict
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if cp.ID == "" {
+		cp.ID = "cp-" + uuid.NewString()
+	}
+	cp.TenantID = tenantID
+	if cp.Version <= 0 {
+		var maxVer int64
+		for _, existing := range m.checkpoints {
+			if existing.TenantID == tenantID && ((cp.SessionID != "" && existing.SessionID == cp.SessionID) || (cp.SessionID == "" && existing.RunID == cp.RunID)) {
+				if existing.Version > maxVer {
+					maxVer = existing.Version
+				}
+			}
+		}
+		cp.Version = maxVer + 1
+	}
+	cp.CreatedAt = time.Now().UTC()
+	cp.MessagesZstd = slices.Clone(cp.MessagesZstd)
+	m.checkpoints[cp.ID] = cp
+
+	if cp.SessionID != "" {
+		if sess, ok := m.sessions[cp.SessionID]; ok && m.visible(scope, sess.TenantID) {
+			sess.LatestCheckpointID = cp.ID
+			sess.UpdatedAt = cp.CreatedAt
+			m.sessions[cp.SessionID] = sess
+		}
+	}
+
+	out := cp
+	out.MessagesZstd = slices.Clone(cp.MessagesZstd)
+	return &out, nil
 }
 
-func (m *MemoryStore) LoadLatestCheckpoint(context.Context, string) (*Checkpoint, error) {
-	return nil, ErrNotImplemented
+func (m *MemoryStore) LoadLatestCheckpoint(ctx context.Context, sessionID string) (*Checkpoint, error) {
+	scope, err := m.resolveScope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	var latest *Checkpoint
+	for _, cp := range m.checkpoints {
+		if !m.visible(scope, cp.TenantID) {
+			continue
+		}
+		if cp.SessionID != sessionID && cp.RunID != sessionID {
+			continue
+		}
+		if latest == nil || cp.Version > latest.Version || (cp.Version == latest.Version && cp.CreatedAt.After(latest.CreatedAt)) {
+			c := cp
+			latest = &c
+		}
+	}
+	if latest == nil {
+		return nil, ErrNotFound
+	}
+	latest.MessagesZstd = slices.Clone(latest.MessagesZstd)
+	return latest, nil
 }
 
-func (m *MemoryStore) LoadCheckpointByID(context.Context, string) (*Checkpoint, error) {
-	return nil, ErrNotImplemented
+func (m *MemoryStore) LoadCheckpointByID(ctx context.Context, checkpointID string) (*Checkpoint, error) {
+	scope, err := m.resolveScope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	cp, ok := m.checkpoints[checkpointID]
+	if !ok || !m.visible(scope, cp.TenantID) {
+		return nil, ErrNotFound
+	}
+	cp.MessagesZstd = slices.Clone(cp.MessagesZstd)
+	return &cp, nil
 }
 
-func (m *MemoryStore) RecordSpend(context.Context, SpendDelta, float64) (*SpendTotals, error) {
-	return nil, ErrNotImplemented
+func (m *MemoryStore) RecordSpend(ctx context.Context, delta SpendDelta, maxBudgetUSD float64) (*SpendTotals, error) {
+	scope, err := m.resolveScope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if delta.RunID == "" {
+		return nil, fmt.Errorf("execution: runID is required for RecordSpend")
+	}
+	tenantID := scope
+	if scope == platformScope {
+		tenantID = ""
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if existingTenant, ok := m.spendTenants[delta.RunID]; ok && !m.visible(scope, existingTenant) {
+		return nil, ErrNotFound
+	}
+
+	if delta.IdempotencyKey != "" {
+		idemKey := tenantID + "\x00" + delta.IdempotencyKey
+		if _, seen := m.spendIdem[idemKey]; seen {
+			tot := m.spend[delta.RunID]
+			return &tot, nil
+		}
+	}
+
+	cur := m.spend[delta.RunID]
+	if cur.RunID == "" {
+		cur.RunID = delta.RunID
+	}
+	if maxBudgetUSD > 0 && cur.TotalCostUSD+delta.CostUSD > maxBudgetUSD {
+		return nil, ErrBudgetExceeded
+	}
+
+	now := time.Now().UTC()
+	cur.TotalCostUSD += delta.CostUSD
+	cur.PromptTokens += delta.PromptTokens
+	cur.CompletionTokens += delta.CompletionTokens
+	cur.UpdatedAt = now
+	m.spend[delta.RunID] = cur
+	if _, ok := m.spendTenants[delta.RunID]; !ok {
+		if r, exists := m.runs[delta.RunID]; exists && r.TenantID != "" {
+			m.spendTenants[delta.RunID] = r.TenantID
+		} else {
+			m.spendTenants[delta.RunID] = tenantID
+		}
+	}
+	if delta.IdempotencyKey != "" {
+		m.spendIdem[tenantID+"\x00"+delta.IdempotencyKey] = delta.RunID
+	}
+	if r, exists := m.runs[delta.RunID]; exists && m.visible(scope, r.TenantID) {
+		r.CostUSD = cur.TotalCostUSD
+		r.UpdatedAt = now
+		m.runs[delta.RunID] = r
+	}
+	return &cur, nil
 }
 
-func (m *MemoryStore) GetSpend(context.Context, string) (*SpendTotals, error) {
-	return nil, ErrNotImplemented
+func (m *MemoryStore) GetSpend(ctx context.Context, runID string) (*SpendTotals, error) {
+	scope, err := m.resolveScope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	tot, ok := m.spend[runID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	if !m.visible(scope, m.spendTenants[runID]) {
+		return nil, ErrNotFound
+	}
+	return &tot, nil
 }
 
 func cloneRun(r Run) Run {

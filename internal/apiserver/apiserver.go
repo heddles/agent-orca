@@ -58,6 +58,11 @@ import (
 	"github.com/heddles/agent-orca/internal/tenancy"
 )
 
+const (
+	agentRunActionCheckpoint = "checkpoint"
+	agentRunActionSpend      = "spend"
+)
+
 // Server handles the operator's internal API for agent-to-agent communication.
 type Server struct {
 	k8s       kubernetes.Interface
@@ -158,6 +163,14 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) { //noli
 		s.reportBudget(w, r, caller, namespace, parts[1])
 	case r.Method == http.MethodGet && len(parts) == 3 && parts[2] == "budget":
 		s.getBudget(w, r, caller, namespace, parts[1])
+	case r.Method == http.MethodPost && len(parts) == 3 && parts[2] == agentRunActionCheckpoint:
+		s.saveExecutionCheckpoint(w, r, caller, namespace, parts[1])
+	case r.Method == http.MethodGet && len(parts) == 3 && parts[2] == agentRunActionCheckpoint:
+		s.loadExecutionCheckpoint(w, r, caller, namespace, parts[1])
+	case r.Method == http.MethodPost && len(parts) == 3 && parts[2] == agentRunActionSpend:
+		s.recordExecutionSpend(w, r, caller, namespace, parts[1])
+	case r.Method == http.MethodGet && len(parts) == 3 && parts[2] == agentRunActionSpend:
+		s.getExecutionSpend(w, r, caller, namespace, parts[1])
 	case r.Method == http.MethodPost && len(parts) == 3 && parts[2] == "propose-step":
 		s.proposeWorkflowStep(w, r, namespace, parts[1])
 	case r.Method == http.MethodPost && len(parts) == 3 && parts[2] == "done":

@@ -53,7 +53,7 @@ graph LR
   and runs tool calls.
 - **Knowledge bases.** A `KnowledgeBase` deploys Qdrant. Kubernetes Jobs using
   the MCP ingester image extract, chunk and embed documents. See [RAG](rag.md).
-- **PostgreSQL.** Stores active execution sessions and runs (`sessions`, `runs`, with `FORCE` RLS), finished run archives, and approvals. Declarative `AgentRun` CRDs are mirrored into `runs` so API-backed and CRD-backed runs share one history. See
+- **PostgreSQL.** Stores active execution sessions and runs (`sessions`, `runs`), durable conversation checkpoints and atomic idempotent spend ledgers (`run_checkpoints`, `run_spend`, `run_spend_events`, all with `FORCE` RLS), finished run archives, and approvals. Declarative `AgentRun` CRDs are mirrored into `runs` so API-backed and CRD-backed runs share one history. See
   [Run archival](run-archival.md).
 - **Hindsight.** Optional long-term memory, with one bank per agent. See
   [Hindsight authentication](hindsight-auth.md).

@@ -154,7 +154,8 @@ spec:
             - name: CLOUD_PROVIDER_OVERRIDE
               value: {{ .Values.cloudProvider | quote }}
             {{- end }}
-            {{- if .Values.redis.enabled }}
+            {{- $redisBundled := and .Values.redis.enabled (ne .Values.redis.bundled false) }}
+            {{- if $redisBundled }}
             - name: STATE_BACKEND
               value: "redis"
             - name: REDIS_PASSWORD
@@ -165,13 +166,22 @@ spec:
             - name: REDIS_URL
               value: "redis://:$(REDIS_PASSWORD)@{{ include "agent-orca.fullname" . }}-redis-master.{{ .Release.Namespace }}.svc.cluster.local:6379"
             {{- else }}
-            {{- if .Values.agentState.backend }}
+            {{- $extRedisURL := .Values.redis.url | default .Values.agentState.redis.url }}
+            {{- $extRedisSecret := .Values.redis.existingSecret | default .Values.redis.auth.existingSecret }}
+            {{- if or .Values.agentState.backend $extRedisURL }}
             - name: STATE_BACKEND
-              value: {{ .Values.agentState.backend | quote }}
+              value: {{ .Values.agentState.backend | default "redis" | quote }}
             {{- end }}
-            {{- if .Values.agentState.redis.url }}
+            {{- if $extRedisSecret }}
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $extRedisSecret | quote }}
+                  key: {{ .Values.redis.existingSecretKey | default .Values.redis.auth.existingSecretPasswordKey | default "redis-password" | quote }}
+            {{- end }}
+            {{- if $extRedisURL }}
             - name: REDIS_URL
-              value: {{ .Values.agentState.redis.url | quote }}
+              value: {{ $extRedisURL | quote }}
             {{- end }}
             {{- end }}
             {{- if .Values.database.enabled }}

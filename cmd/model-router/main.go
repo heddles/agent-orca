@@ -70,6 +70,20 @@ func main() { //nolint:gocyclo
 	// Keys live under the run's tenant prefix (a no-op for unlabelled runs).
 	store = state.ForTenant(store, cfg.TenantID)
 
+	// Phase 2 scale hardening: route durable checkpoints and spend through the
+	// operator Internal API (:8082 -> PostgreSQL ExecutionStore), restricting
+	// Redis strictly to ephemeral token streaming and cancellation.
+	if os.Getenv(state.DurableStateViaOperatorEnv) == "true" && cfg.OperatorAPIURL != "" && cfg.RunNamespace != "" {
+		store = state.NewOperatorDurableStore(store, state.OperatorDurableConfig{
+			OperatorAPIURL: cfg.OperatorAPIURL,
+			SATokenFile:    cfg.SATokenFile,
+			Namespace:      cfg.RunNamespace,
+			RunName:        cfg.RunName,
+		})
+		slog.Info("durable checkpoints and spend routed via operator internal API",
+			"operatorAPI", cfg.OperatorAPIURL, "namespace", cfg.RunNamespace)
+	}
+
 	// Warm pods: layer a local-disk L1 cache (the disk-backed emptyDir mounted by
 	// the operator) on top of the durable Redis store so checkpoint reads are
 	// local-first (faster warm resume, no Redis round-trip) and the pod can still

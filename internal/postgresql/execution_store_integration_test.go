@@ -18,6 +18,7 @@ package postgresql
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 
@@ -34,6 +35,19 @@ func TestExecutionStore_RLSIsolationAndLifecycle_Integration(t *testing.T) {
 	ctxA := WithTenant(ctx, tenantA)
 	ctxB := WithTenant(ctx, tenantB)
 	ctxPlat := WithPlatform(ctx)
+
+	run := verifyExecutionStorePhase1RLS(t, execStore, appDB, ctx, ctxA, ctxB, ctxPlat, tenantA)
+	verifyExecutionStorePhase2RLS(t, execStore, appDB, ctx, ctxA, ctxB, run.ID)
+}
+
+func verifyExecutionStorePhase1RLS(
+	t *testing.T,
+	execStore *ExecutionStore,
+	appDB *sql.DB,
+	ctx, ctxA, ctxB, ctxPlat context.Context,
+	tenantA string,
+) *execution.Run {
+	t.Helper()
 
 	// 1. Unscoped calls fail closed with ErrNoTenantScope (matching both packages).
 	_, err := execStore.CreateRun(ctx, execution.CreateRunParams{
@@ -137,5 +151,55 @@ func TestExecutionStore_RLSIsolationAndLifecycle_Integration(t *testing.T) {
 	list, err := execStore.ListRuns(ctxA, execution.RunFilter{Limit: 10})
 	if err != nil || len(list.Items) != 2 {
 		t.Fatalf("ListRuns = (%+v, %v), want 2 items", list, err)
+	}
+	return run
+}
+
+func verifyExecutionStorePhase2RLS(
+	t *testing.T,
+	execStore *ExecutionStore,
+	appDB *sql.DB,
+	ctx, ctxA, ctxB context.Context,
+	runID string,
+) {
+	t.Helper()
+
+	// 7. Phase 2: Checkpoints & atomic idempotent spend with FORCE RLS.
+	cp, err := execStore.SaveCheckpoint(ctxA, execution.Checkpoint{
+		RunID:         runID,
+		SessionID:     "sess-rls-1",
+		MessagesZstd:  []byte("compressed-bytes"),
+		ContextTokens: 42,
+	})
+	if err != nil || cp.Version != 1 {
+		t.Fatalf("SaveCheckpoint = (%+v, %v)", cp, err)
+	}
+	if _, err := execStore.LoadLatestCheckpoint(ctxB, "sess-rls-1"); !errors.Is(err, execution.ErrNotFound) {
+		t.Fatalf("Tenant B LoadLatestCheckpoint err = %v, want ErrNotFound", err)
+	}
+	var rawCount int
+	if err := appDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM run_checkpoints`).Scan(&rawCount); err != nil || rawCount != 0 {
+		t.Fatalf("unscoped raw SELECT run_checkpoints = (%d, %v), want 0", rawCount, err)
+	}
+
+	tot, err := execStore.RecordSpend(ctxA, execution.SpendDelta{
+		RunID:          runID,
+		SessionID:      "sess-rls-1",
+		CostUSD:        0.50,
+		PromptTokens:   100,
+		IdempotencyKey: "sp-idem-1",
+	}, 1.00)
+	if err != nil || tot.TotalCostUSD < 0.49 || tot.TotalCostUSD > 0.51 {
+		t.Fatalf("RecordSpend = (%+v, %v)", tot, err)
+	}
+	if _, err := execStore.RecordSpend(ctxA, execution.SpendDelta{
+		RunID:          runID,
+		CostUSD:        0.75,
+		IdempotencyKey: "sp-idem-2",
+	}, 1.00); !errors.Is(err, execution.ErrBudgetExceeded) {
+		t.Fatalf("budget breach err = %v, want ErrBudgetExceeded", err)
+	}
+	if _, err := execStore.GetSpend(ctxB, runID); !errors.Is(err, execution.ErrNotFound) {
+		t.Fatalf("Tenant B GetSpend err = %v, want ErrNotFound", err)
 	}
 }

@@ -222,3 +222,91 @@ func TestMemoryStore_UpsertCRDRunAndPagination(t *testing.T) {
 		t.Fatalf("page2 = (%+v, %v)", page2, err)
 	}
 }
+
+func TestMemoryStore_CheckpointsAndSpend(t *testing.T) {
+	store := NewMemoryStore(extractTestScope)
+	ctxA := withTestScope(context.Background(), "tnt_01960000-0000-7000-8000-000000000001")
+	ctxB := withTestScope(context.Background(), "tnt_01960000-0000-7000-8000-000000000002")
+
+	// Unscoped fails closed.
+	if _, err := store.SaveCheckpoint(context.Background(), Checkpoint{RunID: "r1"}); !errors.Is(err, ErrNoTenantScope) {
+		t.Fatalf("unscoped SaveCheckpoint err = %v, want ErrNoTenantScope", err)
+	}
+	if _, err := store.RecordSpend(context.Background(), SpendDelta{RunID: "r1", CostUSD: 1}, 0); !errors.Is(err, ErrNoTenantScope) {
+		t.Fatalf("unscoped RecordSpend err = %v, want ErrNoTenantScope", err)
+	}
+
+	_, _ = store.EnsureSession(ctxA, "sess-cp", "ns-a", "agent-a", "deploy-a")
+	cp1, err := store.SaveCheckpoint(ctxA, Checkpoint{
+		RunID:         "run-1",
+		SessionID:     "sess-cp",
+		MessagesZstd:  []byte("zstd-v1"),
+		ContextTokens: 120,
+	})
+	if err != nil || cp1.Version != 1 {
+		t.Fatalf("SaveCheckpoint v1 = (%+v, %v)", cp1, err)
+	}
+	cp2, err := store.SaveCheckpoint(ctxA, Checkpoint{
+		RunID:              "run-1",
+		SessionID:          "sess-cp",
+		ParentCheckpointID: cp1.ID,
+		MessagesZstd:       []byte("zstd-v2"),
+		SummaryText:        "compacted",
+		ContextTokens:      250,
+	})
+	if err != nil || cp2.Version != 2 || cp2.ParentCheckpointID != cp1.ID {
+		t.Fatalf("SaveCheckpoint v2 = (%+v, %v)", cp2, err)
+	}
+
+	latest, err := store.LoadLatestCheckpoint(ctxA, "sess-cp")
+	if err != nil || latest.ID != cp2.ID || string(latest.MessagesZstd) != "zstd-v2" {
+		t.Fatalf("LoadLatestCheckpoint = (%+v, %v)", latest, err)
+	}
+	byID, err := store.LoadCheckpointByID(ctxA, cp1.ID)
+	if err != nil || string(byID.MessagesZstd) != "zstd-v1" {
+		t.Fatalf("LoadCheckpointByID = (%+v, %v)", byID, err)
+	}
+	if _, err := store.LoadLatestCheckpoint(ctxB, "sess-cp"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Tenant B LoadLatestCheckpoint err = %v, want ErrNotFound", err)
+	}
+	if _, err := store.LoadCheckpointByID(ctxB, cp1.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Tenant B LoadCheckpointByID err = %v, want ErrNotFound", err)
+	}
+
+	// Atomic spend with idempotency and budget enforcement.
+	tot1, err := store.RecordSpend(ctxA, SpendDelta{
+		RunID:            "run-1",
+		SessionID:        "sess-cp",
+		CostUSD:          0.40,
+		PromptTokens:     100,
+		CompletionTokens: 50,
+		IdempotencyKey:   "call-1",
+	}, 1.00)
+	if err != nil || tot1.TotalCostUSD < 0.39 || tot1.TotalCostUSD > 0.41 {
+		t.Fatalf("RecordSpend 1 = (%+v, %v)", tot1, err)
+	}
+	// Duplicate idempotency key does NOT double-charge.
+	totDup, err := store.RecordSpend(ctxA, SpendDelta{
+		RunID:          "run-1",
+		CostUSD:        0.40,
+		IdempotencyKey: "call-1",
+	}, 1.00)
+	if err != nil || totDup.TotalCostUSD != tot1.TotalCostUSD {
+		t.Fatalf("idempotent RecordSpend = (%+v, %v), want %v", totDup, err, tot1.TotalCostUSD)
+	}
+	// Breaching budget returns ErrBudgetExceeded without mutating totals.
+	if _, err := store.RecordSpend(ctxA, SpendDelta{
+		RunID:          "run-1",
+		CostUSD:        0.75,
+		IdempotencyKey: "call-2",
+	}, 1.00); !errors.Is(err, ErrBudgetExceeded) {
+		t.Fatalf("budget breach err = %v, want ErrBudgetExceeded", err)
+	}
+	gotSpend, err := store.GetSpend(ctxA, "run-1")
+	if err != nil || gotSpend.TotalCostUSD != tot1.TotalCostUSD {
+		t.Fatalf("GetSpend after breach = (%+v, %v), want unchanged %v", gotSpend, err, tot1.TotalCostUSD)
+	}
+	if _, err := store.GetSpend(ctxB, "run-1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Tenant B GetSpend err = %v, want ErrNotFound", err)
+	}
+}
