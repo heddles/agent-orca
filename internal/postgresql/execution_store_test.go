@@ -120,10 +120,35 @@ func TestExecutionStore_Phase2UnscopedFailsClosedWithoutDB(t *testing.T) {
 		{"LoadCheckpointByID", func() error { _, err := es.LoadCheckpointByID(ctx, "c1"); return err }()},
 		{"RecordSpend", func() error { _, err := es.RecordSpend(ctx, execution.SpendDelta{RunID: "r1"}, 1); return err }()},
 		{"GetSpend", func() error { _, err := es.GetSpend(ctx, "r1"); return err }()},
+		{"GetSessionSpend", func() error { _, err := es.GetSessionSpend(ctx, "s1"); return err }()},
 	}
 	for _, tc := range checks {
 		if !errors.Is(tc.err, execution.ErrNoTenantScope) || !errors.Is(tc.err, ErrNoTenantScope) {
 			t.Errorf("%s unscoped err = %v, want execution.ErrNoTenantScope & postgresql.ErrNoTenantScope", tc.name, tc.err)
 		}
+	}
+}
+
+func TestMaxOpenConnsFromEnv(t *testing.T) {
+	tests := []struct {
+		name string
+		val  string
+		want int
+	}{
+		{name: "unset defaults to 25", val: "", want: DefaultMaxOpenConns},
+		{name: "valid custom pool size", val: "45", want: 45},
+		{name: "whitespace trimmed", val: " 80 ", want: 80},
+		{name: "zero falls back to default", val: "0", want: DefaultMaxOpenConns},
+		{name: "negative falls back to default", val: "-5", want: DefaultMaxOpenConns},
+		{name: "non-numeric falls back to default", val: "abc", want: DefaultMaxOpenConns},
+		{name: "clamps above maxAllowedOpenConns", val: "9999", want: maxAllowedOpenConns},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(MaxOpenConnsEnv, tc.val)
+			if got := maxOpenConnsFromEnv(); got != tc.want {
+				t.Errorf("maxOpenConnsFromEnv(%q) = %d, want %d", tc.val, got, tc.want)
+			}
+		})
 	}
 }

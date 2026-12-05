@@ -223,7 +223,7 @@ func TestMemoryStore_UpsertCRDRunAndPagination(t *testing.T) {
 	}
 }
 
-func TestMemoryStore_CheckpointsAndSpend(t *testing.T) {
+func TestMemoryStore_Checkpoints(t *testing.T) {
 	store := NewMemoryStore(extractTestScope)
 	ctxA := withTestScope(context.Background(), "tnt_01960000-0000-7000-8000-000000000001")
 	ctxB := withTestScope(context.Background(), "tnt_01960000-0000-7000-8000-000000000002")
@@ -231,9 +231,6 @@ func TestMemoryStore_CheckpointsAndSpend(t *testing.T) {
 	// Unscoped fails closed.
 	if _, err := store.SaveCheckpoint(context.Background(), Checkpoint{RunID: "r1"}); !errors.Is(err, ErrNoTenantScope) {
 		t.Fatalf("unscoped SaveCheckpoint err = %v, want ErrNoTenantScope", err)
-	}
-	if _, err := store.RecordSpend(context.Background(), SpendDelta{RunID: "r1", CostUSD: 1}, 0); !errors.Is(err, ErrNoTenantScope) {
-		t.Fatalf("unscoped RecordSpend err = %v, want ErrNoTenantScope", err)
 	}
 
 	_, _ = store.EnsureSession(ctxA, "sess-cp", "ns-a", "agent-a", "deploy-a")
@@ -272,6 +269,17 @@ func TestMemoryStore_CheckpointsAndSpend(t *testing.T) {
 	if _, err := store.LoadCheckpointByID(ctxB, cp1.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Tenant B LoadCheckpointByID err = %v, want ErrNotFound", err)
 	}
+}
+
+func TestMemoryStore_SpendAndSessionRollup(t *testing.T) {
+	store := NewMemoryStore(extractTestScope)
+	ctxA := withTestScope(context.Background(), "tnt_01960000-0000-7000-8000-000000000001")
+	ctxB := withTestScope(context.Background(), "tnt_01960000-0000-7000-8000-000000000002")
+
+	// Unscoped fails closed.
+	if _, err := store.RecordSpend(context.Background(), SpendDelta{RunID: "r1", CostUSD: 1}, 0); !errors.Is(err, ErrNoTenantScope) {
+		t.Fatalf("unscoped RecordSpend err = %v, want ErrNoTenantScope", err)
+	}
 
 	// Atomic spend with idempotency and budget enforcement.
 	tot1, err := store.RecordSpend(ctxA, SpendDelta{
@@ -308,5 +316,31 @@ func TestMemoryStore_CheckpointsAndSpend(t *testing.T) {
 	}
 	if _, err := store.GetSpend(ctxB, "run-1"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Tenant B GetSpend err = %v, want ErrNotFound", err)
+	}
+
+	// Session spend rolls up distinct child runs under the same session while enforcing tenancy.
+	if _, err := store.RecordSpend(ctxA, SpendDelta{
+		RunID:            "run-2",
+		SessionID:        "sess-cp",
+		CostUSD:          0.60,
+		PromptTokens:     200,
+		CompletionTokens: 75,
+		IdempotencyKey:   "call-run-2",
+	}, 1.00); err != nil {
+		t.Fatalf("RecordSpend run-2 = %v", err)
+	}
+	sessSpend, err := store.GetSessionSpend(ctxA, "sess-cp")
+	if err != nil {
+		t.Fatalf("GetSessionSpend = %v", err)
+	}
+	if sessSpend.TotalCostUSD < 0.99 || sessSpend.TotalCostUSD > 1.01 ||
+		sessSpend.PromptTokens != 300 || sessSpend.CompletionTokens != 125 {
+		t.Fatalf("GetSessionSpend = %+v, want cost ~1.00, tokens 300/125", sessSpend)
+	}
+	if _, err := store.GetSessionSpend(ctxB, "sess-cp"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Tenant B GetSessionSpend err = %v, want ErrNotFound", err)
+	}
+	if _, err := store.GetSessionSpend(ctxA, ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("empty session GetSessionSpend err = %v, want ErrNotFound", err)
 	}
 }

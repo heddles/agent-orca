@@ -1,0 +1,423 @@
+{
+  "label": "6bcbf8cf-45conn",
+  "timestamp": "2026-12-05T03:51:16.607587Z",
+  "s1Steps": [
+    {
+      "concurrency": 20,
+      "turnsPerSession": 10,
+      "totalOps": 200,
+      "stats": {
+        "count": 200,
+        "errors": 0,
+        "p50Ms": 76.94,
+        "p95Ms": 223.88,
+        "p99Ms": 238.05,
+        "maxMs": 238.24,
+        "rps": 210.74,
+        "wallSec": 0.95
+      },
+      "errorRatePct": 0,
+      "crdsCreated": 0,
+      "pgRunsCreated": 200,
+      "promBefore": {
+        "etcdDbBytes": 201916416,
+        "etcdFsyncP99Ms": 15.223917525773189,
+        "etcdLeaderChanges": 0,
+        "apiServerWriteQps": 6.255555555555555,
+        "apiServerTokenReviewQps": 0.05555555555555555,
+        "redisMemBytes": 10021576
+      },
+      "promAfter": {
+        "etcdDbBytes": 201916416,
+        "etcdFsyncP99Ms": 15.223917525773189,
+        "etcdLeaderChanges": 0,
+        "apiServerWriteQps": 6.255555555555555,
+        "apiServerTokenReviewQps": 0.05555555555555555,
+        "redisMemBytes": 10021576
+      },
+      "tripped": false
+    },
+    {
+      "concurrency": 50,
+      "turnsPerSession": 10,
+      "totalOps": 500,
+      "stats": {
+        "count": 500,
+        "errors": 0,
+        "p50Ms": 97.58,
+        "p95Ms": 178.26,
+        "p99Ms": 196.04,
+        "maxMs": 200.23,
+        "rps": 456.24,
+        "wallSec": 1.1
+      },
+      "errorRatePct": 0,
+      "crdsCreated": 0,
+      "pgRunsCreated": 500,
+      "promBefore": {
+        "etcdDbBytes": 201916416,
+        "etcdFsyncP99Ms": 15.223917525773189,
+        "etcdLeaderChanges": 0,
+        "apiServerWriteQps": 6.255555555555555,
+        "apiServerTokenReviewQps": 0.05555555555555555,
+        "redisMemBytes": 10021576
+      },
+      "promAfter": {
+        "etcdDbBytes": 201916416,
+        "etcdFsyncP99Ms": 15.223917525773189,
+        "etcdLeaderChanges": 0,
+        "apiServerWriteQps": 6.255555555555555,
+        "apiServerTokenReviewQps": 0.05555555555555555,
+        "redisMemBytes": 10021576
+      },
+      "tripped": false
+    },
+    {
+      "concurrency": 100,
+      "turnsPerSession": 10,
+      "totalOps": 1000,
+      "stats": {
+        "count": 1000,
+        "errors": 0,
+        "p50Ms": 192.52,
+        "p95Ms": 366.52,
+        "p99Ms": 466.98,
+        "maxMs": 579.53,
+        "rps": 425.9,
+        "wallSec": 2.35
+      },
+      "errorRatePct": 0,
+      "crdsCreated": 0,
+      "pgRunsCreated": 1000,
+      "promBefore": {
+        "etcdDbBytes": 201916416,
+        "etcdFsyncP99Ms": 15.223917525773189,
+        "etcdLeaderChanges": 0,
+        "apiServerWriteQps": 6.255555555555555,
+        "apiServerTokenReviewQps": 0.05555555555555555,
+        "redisMemBytes": 10021576
+      },
+      "promAfter": {
+        "etcdDbBytes": 201916416,
+        "etcdFsyncP99Ms": 15.269690721649493,
+        "etcdLeaderChanges": 0,
+        "apiServerWriteQps": 6.255555555555555,
+        "apiServerTokenReviewQps": 0.05555555555555555,
+        "redisMemBytes": 10021576
+      },
+      "tripped": false
+    },
+    {
+      "concurrency": 200,
+      "turnsPerSession": 10,
+      "totalOps": 2000,
+      "stats": {
+        "count": 2000,
+        "errors": 0,
+        "p50Ms": 287.86,
+        "p95Ms": 740.01,
+        "p99Ms": 999.21,
+        "maxMs": 1507.61,
+        "rps": 518.41,
+        "wallSec": 3.86
+      },
+      "errorRatePct": 0,
+      "crdsCreated": 0,
+      "pgRunsCreated": 2000,
+      "promBefore": {
+        "etcdDbBytes": 201916416,
+        "etcdFsyncP99Ms": 15.269690721649493,
+        "etcdLeaderChanges": 0,
+        "apiServerWriteQps": 6.255555555555555,
+        "apiServerTokenReviewQps": 0.05555555555555555,
+        "redisMemBytes": 10021576
+      },
+      "promAfter": {
+        "etcdDbBytes": 201916416,
+        "etcdFsyncP99Ms": 15.282436548223355,
+        "etcdLeaderChanges": 0,
+        "apiServerWriteQps": 6.255555555555555,
+        "apiServerTokenReviewQps": 0.05555555555555555,
+        "redisMemBytes": 10021576
+      },
+      "tripped": false
+    },
+    {
+      "concurrency": 400,
+      "turnsPerSession": 10,
+      "totalOps": 4000,
+      "stats": {
+        "count": 4000,
+        "errors": 0,
+        "p50Ms": 553.62,
+        "p95Ms": 1476.68,
+        "p99Ms": 2038.88,
+        "maxMs": 3393.2,
+        "rps": 528.31,
+        "wallSec": 7.57
+      },
+      "errorRatePct": 0,
+      "crdsCreated": 0,
+      "pgRunsCreated": 4000,
+      "promBefore": {
+        "etcdDbBytes": 201916416,
+        "etcdFsyncP99Ms": 15.282436548223355,
+        "etcdLeaderChanges": 0,
+        "apiServerWriteQps": 6.255555555555555,
+        "apiServerTokenReviewQps": 0.05555555555555555,
+        "redisMemBytes": 10021576
+      },
+      "promAfter": {
+        "etcdDbBytes": 201916416,
+        "etcdFsyncP99Ms": 15.305615763546797,
+        "etcdLeaderChanges": 0,
+        "apiServerWriteQps": 6.377777777777777,
+        "apiServerTokenReviewQps": 0.05555555555555555,
+        "redisMemBytes": 10021576
+      },
+      "tripped": true,
+      "tripReason": "p99 2038.88ms \u003e 2000ms"
+    }
+  ],
+  "s1BreakPoint": "c=400 (p99 2038.88ms \u003e 2000ms)",
+  "s3Payloads": [
+    {
+      "payloadKB": 10,
+      "backend": "postgres",
+      "concurrency": 20,
+      "opsPerWorker": 5,
+      "stats": {
+        "count": 100,
+        "errors": 0,
+        "p50Ms": 47.6,
+        "p95Ms": 108.21,
+        "p99Ms": 108.48,
+        "maxMs": 108.52,
+        "rps": 330.95,
+        "wallSec": 0.3
+      },
+      "throughputMBs": 3.23,
+      "storageBytesAfter": 9445376,
+      "tripped": false
+    },
+    {
+      "payloadKB": 100,
+      "backend": "postgres",
+      "concurrency": 20,
+      "opsPerWorker": 5,
+      "stats": {
+        "count": 100,
+        "errors": 0,
+        "p50Ms": 69.5,
+        "p95Ms": 87.11,
+        "p99Ms": 89.72,
+        "maxMs": 91.28,
+        "rps": 263.17,
+        "wallSec": 0.38
+      },
+      "throughputMBs": 25.7,
+      "storageBytesAfter": 20045824,
+      "tripped": false
+    },
+    {
+      "payloadKB": 500,
+      "backend": "postgres",
+      "concurrency": 20,
+      "opsPerWorker": 5,
+      "stats": {
+        "count": 100,
+        "errors": 0,
+        "p50Ms": 139.01,
+        "p95Ms": 335.97,
+        "p99Ms": 377.97,
+        "maxMs": 399.11,
+        "rps": 114.03,
+        "wallSec": 0.88
+      },
+      "throughputMBs": 55.68,
+      "storageBytesAfter": 72622080,
+      "tripped": false
+    },
+    {
+      "payloadKB": 2048,
+      "backend": "postgres",
+      "concurrency": 20,
+      "opsPerWorker": 5,
+      "stats": {
+        "count": 100,
+        "errors": 0,
+        "p50Ms": 418.87,
+        "p95Ms": 853.57,
+        "p99Ms": 876.87,
+        "maxMs": 877.07,
+        "rps": 41.89,
+        "wallSec": 2.39
+      },
+      "throughputMBs": 83.78,
+      "storageBytesAfter": 287997952,
+      "tripped": false
+    }
+  ],
+  "s3Contention": [
+    {
+      "writers": 1,
+      "mode": "same_run",
+      "opsPerWorker": 5,
+      "stats": {
+        "count": 5,
+        "errors": 0,
+        "p50Ms": 34.52,
+        "p95Ms": 67.67,
+        "p99Ms": 67.67,
+        "maxMs": 67.67,
+        "rps": 25.08,
+        "wallSec": 0.2
+      },
+      "deadlocks": 0
+    },
+    {
+      "writers": 10,
+      "mode": "same_run",
+      "opsPerWorker": 5,
+      "stats": {
+        "count": 50,
+        "errors": 0,
+        "p50Ms": 88.97,
+        "p95Ms": 206.38,
+        "p99Ms": 415.75,
+        "maxMs": 415.75,
+        "rps": 81.3,
+        "wallSec": 0.62
+      },
+      "deadlocks": 0
+    },
+    {
+      "writers": 25,
+      "mode": "same_run",
+      "opsPerWorker": 5,
+      "stats": {
+        "count": 125,
+        "errors": 0,
+        "p50Ms": 154.86,
+        "p95Ms": 709.09,
+        "p99Ms": 997.3,
+        "maxMs": 1019.03,
+        "rps": 85.28,
+        "wallSec": 1.47
+      },
+      "deadlocks": 0
+    },
+    {
+      "writers": 50,
+      "mode": "same_run",
+      "opsPerWorker": 5,
+      "stats": {
+        "count": 250,
+        "errors": 0,
+        "p50Ms": 257.47,
+        "p95Ms": 1447.76,
+        "p99Ms": 2104.58,
+        "maxMs": 2317.37,
+        "rps": 83.5,
+        "wallSec": 2.99
+      },
+      "deadlocks": 0
+    },
+    {
+      "writers": 100,
+      "mode": "same_run",
+      "opsPerWorker": 5,
+      "stats": {
+        "count": 500,
+        "errors": 0,
+        "p50Ms": 773.27,
+        "p95Ms": 2185.89,
+        "p99Ms": 2783.12,
+        "maxMs": 4217.46,
+        "rps": 88.1,
+        "wallSec": 5.68
+      },
+      "deadlocks": 0
+    },
+    {
+      "writers": 1,
+      "mode": "distinct_runs",
+      "opsPerWorker": 5,
+      "stats": {
+        "count": 5,
+        "errors": 0,
+        "p50Ms": 27.65,
+        "p95Ms": 30.57,
+        "p99Ms": 30.57,
+        "maxMs": 30.57,
+        "rps": 34.92,
+        "wallSec": 0.14
+      },
+      "deadlocks": 0
+    },
+    {
+      "writers": 10,
+      "mode": "distinct_runs",
+      "opsPerWorker": 5,
+      "stats": {
+        "count": 50,
+        "errors": 0,
+        "p50Ms": 52.13,
+        "p95Ms": 105.92,
+        "p99Ms": 108.59,
+        "maxMs": 108.59,
+        "rps": 172.13,
+        "wallSec": 0.29
+      },
+      "deadlocks": 0
+    },
+    {
+      "writers": 25,
+      "mode": "distinct_runs",
+      "opsPerWorker": 5,
+      "stats": {
+        "count": 125,
+        "errors": 0,
+        "p50Ms": 38.88,
+        "p95Ms": 44.06,
+        "p99Ms": 45.05,
+        "maxMs": 46.17,
+        "rps": 644.33,
+        "wallSec": 0.19
+      },
+      "deadlocks": 0
+    },
+    {
+      "writers": 50,
+      "mode": "distinct_runs",
+      "opsPerWorker": 5,
+      "stats": {
+        "count": 250,
+        "errors": 0,
+        "p50Ms": 44.1,
+        "p95Ms": 79.52,
+        "p99Ms": 107.22,
+        "maxMs": 107.92,
+        "rps": 795.93,
+        "wallSec": 0.31
+      },
+      "deadlocks": 0
+    },
+    {
+      "writers": 100,
+      "mode": "distinct_runs",
+      "opsPerWorker": 5,
+      "stats": {
+        "count": 500,
+        "errors": 0,
+        "p50Ms": 101.91,
+        "p95Ms": 246.69,
+        "p99Ms": 368.19,
+        "maxMs": 440.5,
+        "rps": 693.11,
+        "wallSec": 0.72
+      },
+      "deadlocks": 0
+    }
+  ]
+}

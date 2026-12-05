@@ -46,7 +46,7 @@ const groups: { text: string; pages: string[] }[] = [
   {
     text: 'Operations',
     pages: [
-      'observability', 'cost-tracking', 'run-budgets', 'rate-limiting',
+      'observability', 'benchmarks', 'cost-tracking', 'run-budgets', 'rate-limiting',
       'run-archival', 'gitops-coexistence', 'upgrading-qdrant',
       'upgrading-v0.13',
     ],

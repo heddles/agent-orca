@@ -211,6 +211,7 @@ type ExecutionStore interface {
 	// Returns ErrBudgetExceeded without mutating totals when the cap would be breached.
 	RecordSpend(ctx context.Context, delta SpendDelta, maxBudgetUSD float64) (*SpendTotals, error)
 	GetSpend(ctx context.Context, runID string) (*SpendTotals, error)
+	GetSessionSpend(ctx context.Context, sessionID string) (*SpendTotals, error)
 }
 
 type runCursor struct {

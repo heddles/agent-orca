@@ -28,6 +28,7 @@ package apiserver
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -35,6 +36,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/heddles/agent-orca/internal/state"
@@ -92,6 +94,9 @@ type Server struct {
 	mcpTokens mcpTokenBroker
 	// execStore backs Postgres execution runs that have no AgentRun CRD in etcd.
 	execStore execution.ExecutionStore
+	// tokenCache caches positive TokenReview outcomes keyed by SHA-256(token)
+	// for tokenReviewCacheTTL to prevent TokenReview QPS spikes on :8082.
+	tokenCache sync.Map
 }
 
 // New creates a new API server.
@@ -1348,8 +1353,27 @@ func embeddingBaseURL(litellmModel string) string {
 	}
 }
 
+const tokenReviewCacheTTL = 30 * time.Second
+
+type cachedTokenReview struct {
+	username  string
+	expiresAt time.Time
+}
+
 // validateToken performs a TokenReview to verify the caller is a legitimate agent pod SA.
+// Positive outcomes are cached for 30s keyed by SHA-256(token) to keep kube-apiserver
+// TokenReview QPS low under high-frequency /checkpoint and /spend traffic.
 func (s *Server) validateToken(ctx context.Context, token string) (string, error) {
+	key := sha256.Sum256([]byte(token))
+	now := time.Now()
+	if v, ok := s.tokenCache.Load(key); ok {
+		entry := v.(cachedTokenReview)
+		if now.Before(entry.expiresAt) {
+			return entry.username, nil
+		}
+		s.tokenCache.Delete(key)
+	}
+
 	tr := &authv1.TokenReview{
 		Spec: authv1.TokenReviewSpec{
 			Token:     token,
@@ -1363,6 +1387,10 @@ func (s *Server) validateToken(ctx context.Context, token string) (string, error
 	if !result.Status.Authenticated {
 		return "", fmt.Errorf("token not authenticated")
 	}
+	s.tokenCache.Store(key, cachedTokenReview{
+		username:  result.Status.User.Username,
+		expiresAt: now.Add(tokenReviewCacheTTL),
+	})
 	return result.Status.User.Username, nil
 }
 

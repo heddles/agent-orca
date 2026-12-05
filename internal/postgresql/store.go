@@ -27,6 +27,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -157,13 +159,41 @@ type Store struct {
 // The DSN format follows the pgx connection string syntax:
 //
 //	postgresql://user:password@host:5432/dbname?sslmode=require
+const (
+	// DefaultMaxOpenConns is the default PostgreSQL connection pool cap used when
+	// POSTGRES_MAX_OPEN_CONNS is unset or invalid.
+	DefaultMaxOpenConns = 25
+	// MaxOpenConnsEnv configures the PostgreSQL connection pool size (both max
+	// open and max idle connections).
+	MaxOpenConnsEnv     = "POSTGRES_MAX_OPEN_CONNS"
+	maxAllowedOpenConns = 500
+)
+
+func maxOpenConnsFromEnv() int {
+	raw := strings.TrimSpace(os.Getenv(MaxOpenConnsEnv))
+	if raw == "" {
+		return DefaultMaxOpenConns
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		slog.Warn("Invalid POSTGRES_MAX_OPEN_CONNS value; using default", "value", raw, "default", DefaultMaxOpenConns)
+		return DefaultMaxOpenConns
+	}
+	if n > maxAllowedOpenConns {
+		slog.Warn("POSTGRES_MAX_OPEN_CONNS exceeds ceiling; clamping", "requested", n, "max", maxAllowedOpenConns)
+		return maxAllowedOpenConns
+	}
+	return n
+}
+
 func NewStore(dsn string) (*Store, error) {
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("opening postgres connection: %w", err)
 	}
-	db.SetMaxOpenConns(25)
-	db.SetMaxIdleConns(25)
+	maxConns := maxOpenConnsFromEnv()
+	db.SetMaxOpenConns(maxConns)
+	db.SetMaxIdleConns(maxConns)
 	db.SetConnMaxLifetime(5 * time.Minute)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -173,7 +203,7 @@ func NewStore(dsn string) (*Store, error) {
 		return nil, fmt.Errorf("pinging postgres: %w", err)
 	}
 
-	slog.Info("PostgreSQL archival store connected", "maxOpenConns", 25)
+	slog.Info("PostgreSQL archival store connected", "maxOpenConns", maxConns)
 	return &Store{db: db}, nil
 }
 

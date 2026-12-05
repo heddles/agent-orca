@@ -150,4 +150,27 @@ func TestPhase2_RedisFlushDoesNotLoseCheckpointsOrSpendBudget(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("cross-namespace checkpoint load status = %d, want 403", rec.Code)
 	}
+
+	// Session spend roll-up query (?sessionId=...) aggregates child runs under the same session.
+	if _, err := execStore.RecordSpend(ctxA, execution.SpendDelta{
+		RunID:          "child-run-1",
+		SessionID:      "sess-p2",
+		CostUSD:        0.35,
+		IdempotencyKey: "child-1",
+	}, 1.00); err != nil {
+		t.Fatalf("RecordSpend child-run-1: %v", err)
+	}
+	sessRec := httptest.NewRecorder()
+	sessReq := httptest.NewRequest(http.MethodGet, "/agentrun/ns-a/"+run.ID+"/spend?sessionId=sess-p2", nil)
+	srv.getExecutionSpend(sessRec, sessReq, caller, "ns-a", run.ID)
+	if sessRec.Code != http.StatusOK {
+		t.Fatalf("session spend GET status = %d, want 200", sessRec.Code)
+	}
+	var sessResp spendTotalsResponse
+	if err := json.Unmarshal(sessRec.Body.Bytes(), &sessResp); err != nil {
+		t.Fatalf("decode session spend: %v", err)
+	}
+	if sessResp.TotalCostUSD < 0.99 || sessResp.TotalCostUSD > 1.01 {
+		t.Fatalf("session spend totalCostUsd = %v, want ~1.00", sessResp.TotalCostUSD)
+	}
 }

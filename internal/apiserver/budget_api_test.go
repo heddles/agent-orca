@@ -173,6 +173,7 @@ func TestGetBudget(t *testing.T) {
 func TestBudgetRoutesThroughTokenReview(t *testing.T) {
 	s, _ := budgetServer(t, budgetRun(&agentorcav1alpha1.RunBudget{MaxUSD: "2.00"}))
 	user := routerSA
+	tok := "tok-team-a"
 	s.k8s.(*k8sfake.Clientset).PrependReactor("create", "tokenreviews", func(clienttesting.Action) (bool, runtime.Object, error) {
 		return true, &authv1.TokenReview{Status: authv1.TokenReviewStatus{
 			Authenticated: true, User: authv1.UserInfo{Username: user},
@@ -181,7 +182,7 @@ func TestBudgetRoutesThroughTokenReview(t *testing.T) {
 
 	call := func(method, path, body string) int {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer tok")
+		req.Header.Set("Authorization", "Bearer "+tok)
 		rec := httptest.NewRecorder()
 		s.handleAgentRun(rec, req)
 		return rec.Code
@@ -193,8 +194,61 @@ func TestBudgetRoutesThroughTokenReview(t *testing.T) {
 		t.Errorf("GET: %d", code)
 	}
 	user = "system:serviceaccount:team-b:agentorca-agent-coder"
+	tok = "tok-team-b"
 	if code := call(http.MethodGet, "/agentrun/team-a/run-1/budget", ""); code != http.StatusForbidden {
 		t.Errorf("GET from another namespace's router: %d, want 403", code)
+	}
+}
+
+func TestValidateTokenCache(t *testing.T) {
+	s, _ := budgetServer(t, budgetRun(&agentorcav1alpha1.RunBudget{MaxUSD: "2.00"}))
+	const otherSA = "system:serviceaccount:team-b:agentorca-agent-coder"
+	var calls int
+	s.k8s.(*k8sfake.Clientset).PrependReactor("create", "tokenreviews", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		calls++
+		tr := action.(clienttesting.CreateAction).GetObject().(*authv1.TokenReview)
+		switch tr.Spec.Token {
+		case "tok-a":
+			return true, &authv1.TokenReview{Status: authv1.TokenReviewStatus{
+				Authenticated: true, User: authv1.UserInfo{Username: routerSA},
+			}}, nil
+		case "tok-b":
+			return true, &authv1.TokenReview{Status: authv1.TokenReviewStatus{
+				Authenticated: true, User: authv1.UserInfo{Username: otherSA},
+			}}, nil
+		default:
+			return true, &authv1.TokenReview{Status: authv1.TokenReviewStatus{
+				Authenticated: false,
+			}}, nil
+		}
+	})
+
+	ctx := context.Background()
+	for i := range 2 {
+		got, err := s.validateToken(ctx, "tok-a")
+		if err != nil || got != routerSA {
+			t.Fatalf("call %d validateToken(tok-a) = (%q, %v), want (%q, nil)", i+1, got, err, routerSA)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("TokenReview calls after cached tok-a = %d, want 1", calls)
+	}
+
+	got, err := s.validateToken(ctx, "tok-b")
+	if err != nil || got != otherSA {
+		t.Fatalf("validateToken(tok-b) = (%q, %v), want (%q, nil)", got, err, otherSA)
+	}
+	if calls != 2 {
+		t.Fatalf("TokenReview calls after distinct tok-b = %d, want 2", calls)
+	}
+
+	for i := range 2 {
+		if _, err := s.validateToken(ctx, "tok-bad"); err == nil {
+			t.Fatalf("call %d validateToken(tok-bad) unexpected nil error", i+1)
+		}
+	}
+	if calls != 4 {
+		t.Fatalf("TokenReview calls after unauthenticated retries = %d, want 4", calls)
 	}
 }
 
