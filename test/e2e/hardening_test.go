@@ -98,7 +98,7 @@ spec:
 	})
 
 	It("executes deployment chat runs in PostgreSQL without creating AgentRun CRDs in etcd", func() {
-		cleanupPF := portForward(ns, "svc/agent-orca-operator", uiLocalPort, 8083)
+		cleanupPF := portForward(ns, "svc/agent-orca-internal-api", uiLocalPort, 8083)
 		defer cleanupPF()
 
 		beforeOut, err := utils.Run(exec.Command(
@@ -147,7 +147,7 @@ spec:
 		if routerToken == "" {
 			Skip("requires E2E_ROUTER_TOKEN (projected SA token with audience agentorca/model-router)")
 		}
-		cleanupPF := portForward(ns, "svc/agent-orca-operator", intLocalPort, 8082)
+		cleanupPF := portForward(ns, "svc/agent-orca-internal-api", intLocalPort, 8082)
 		defer cleanupPF()
 
 		hc := &http.Client{Timeout: 15 * time.Second}
