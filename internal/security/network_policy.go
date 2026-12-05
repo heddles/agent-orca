@@ -113,12 +113,19 @@ func BuildNetworkPolicy(
 	// Build egress rules.
 	var egressRules []networkingv1.NetworkPolicyEgressRule
 
-	// Allow egress to the Kubernetes API server on port 443 and 6443.
-	// Required for the model-router sidecar to perform TokenReview calls.
-	egressRules = append(egressRules,
-		egressToPort(443),
-		egressToPort(6443),
-	)
+	// In enforce/strict egress mode, block direct port-443, port-6443, and cloud
+	// metadata (169.254.169.254/32) egress from combined agent pods so untrusted
+	// agent containers cannot exfiltrate data directly over HTTPS or reach the
+	// kube-apiserver; outbound traffic must traverse split-pod model-router or
+	// OpenShell with L7 hostname allowlisting.
+	if !o.isStrictEgress() {
+		RecordEgressViolation("direct-443-6443-egress", namespace, run.Name,
+			"port-only 443/6443 egress permitted in audit mode; enable EGRESS_POLICY_MODE=enforce with splitPod/sandbox")
+		egressRules = append(egressRules,
+			egressToPort(443),
+			egressToPort(6443),
+		)
+	}
 
 	// Allow egress to tool-specific endpoints.
 	for _, rule := range toolEgressRules {
@@ -206,9 +213,16 @@ func BuildRouterPodNetworkPolicy(
 	name := "agentorca-router-" + run.Name
 	safeRunName := SafeLabelValue(run.Name)
 
-	// Egress rules identical to combined-pod policy.
+	// Egress rules for the router-only pod (split-pod topology).
 	var egressRules []networkingv1.NetworkPolicyEgressRule
-	egressRules = append(egressRules, egressToPort(443), egressToPort(6443))
+	if o.isStrictEgress() {
+		egressRules = append(egressRules,
+			egressToPortNoMetadata(443),
+			egressToPortNoMetadata(6443),
+		)
+	} else {
+		egressRules = append(egressRules, egressToPort(443), egressToPort(6443))
+	}
 	for _, rule := range toolEgressRules {
 		egressRules = append(egressRules, toolEgressRule(rule, runTenantID(run)))
 	}

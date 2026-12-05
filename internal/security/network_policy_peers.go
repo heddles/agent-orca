@@ -61,7 +61,44 @@ const (
 type PolicyOption func(*policyOptions)
 
 type policyOptions struct {
-	redisURL string
+	redisURL     string
+	strictEgress *bool
+}
+
+// WithStrictEgress overrides the process-wide EGRESS_POLICY_MODE for this
+// NetworkPolicy build. When true, direct port-443/6443 egress is removed from
+// combined agent pods and cloud metadata (169.254.169.254/32) is excluded.
+func WithStrictEgress(strict bool) PolicyOption {
+	return func(o *policyOptions) {
+		o.strictEgress = &strict
+	}
+}
+
+func (o policyOptions) isStrictEgress() bool {
+	if o.strictEgress != nil {
+		return *o.strictEgress
+	}
+	return EgressPolicyEnforcing()
+}
+
+// egressToPortNoMetadata allows TCP egress to port on external IPs while
+// explicitly blocking cloud instance metadata (169.254.169.254/32).
+func egressToPortNoMetadata(port int32) networkingv1.NetworkPolicyEgressRule {
+	p := intstr.FromInt32(port)
+	proto := corev1Protocol("TCP")
+	return networkingv1.NetworkPolicyEgressRule{
+		To: []networkingv1.NetworkPolicyPeer{
+			{
+				IPBlock: &networkingv1.IPBlock{
+					CIDR:   "0.0.0.0/0",
+					Except: []string{CloudMetadataCIDR},
+				},
+			},
+		},
+		Ports: []networkingv1.NetworkPolicyPort{
+			{Protocol: &proto, Port: &p},
+		},
+	}
 }
 
 // WithRedisURL gives the state store's URL, so the Redis egress rule selects the
