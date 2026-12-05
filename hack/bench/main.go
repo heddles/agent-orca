@@ -99,7 +99,7 @@ type BenchmarkReport struct {
 }
 
 func main() {
-	mode := flag.String("mode", "run", "run | compare | ramp | compare-ramp")
+	mode := flag.String("mode", "run", "run | compare | ramp | compare-ramp | stress")
 	label := flag.String("label", "hardened", "label for this run (e.g. v0.19.0 or feat-89314e00)")
 	uiURL := flag.String("ui-url", "http://127.0.0.1:18083", "operator UI API URL (:8083)")
 	internalURL := flag.String("internal-url", "http://127.0.0.1:18082", "operator Internal API URL (:8082)")
@@ -167,6 +167,13 @@ func main() {
 			fatalf("writing %s: %v", *outPath, err)
 		}
 		fmt.Printf("Wrote A/B ramp comparison report to %s\n", *outPath)
+	case "stress":
+		rep := runAllStress(*label, *promURL, *namespace, *deployment, *pgDSN, *redisURL, *tenantID)
+		raw, _ := json.MarshalIndent(rep, "", "  ")
+		if err := os.WriteFile(*outPath, raw, 0o644); err != nil {
+			fatalf("writing %s: %v", *outPath, err)
+		}
+		fmt.Printf("Wrote stress results to %s\n", *outPath)
 	default:
 		fatalf("unknown -mode %q", *mode)
 	}

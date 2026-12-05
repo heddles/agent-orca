@@ -1,0 +1,282 @@
+{
+  "label": "phase5-stress",
+  "timestamp": "2026-12-05T15:59:39.539225Z",
+  "s4Bind": [
+    {
+      "mode": "mtls_pooled",
+      "concurrency": 10,
+      "opsPerWorker": 5,
+      "bindStats": {
+        "count": 50,
+        "errors": 0,
+        "p50Ms": 0.15,
+        "p95Ms": 3.25,
+        "p99Ms": 3.26,
+        "maxMs": 3.26,
+        "rps": 12586.53,
+        "wallSec": 0
+      },
+      "reclaimedPods": 50,
+      "errorRatePct": 0,
+      "tripped": false
+    },
+    {
+      "mode": "mtls_pooled",
+      "concurrency": 50,
+      "opsPerWorker": 5,
+      "bindStats": {
+        "count": 250,
+        "errors": 0,
+        "p50Ms": 0.48,
+        "p95Ms": 4.73,
+        "p99Ms": 5.72,
+        "maxMs": 7.25,
+        "rps": 30672.18,
+        "wallSec": 0.01
+      },
+      "reclaimedPods": 250,
+      "errorRatePct": 0,
+      "tripped": false
+    },
+    {
+      "mode": "mtls_pooled",
+      "concurrency": 100,
+      "opsPerWorker": 5,
+      "bindStats": {
+        "count": 500,
+        "errors": 0,
+        "p50Ms": 0.73,
+        "p95Ms": 0.89,
+        "p99Ms": 0.96,
+        "maxMs": 1.02,
+        "rps": 123437.74,
+        "wallSec": 0
+      },
+      "reclaimedPods": 500,
+      "errorRatePct": 0,
+      "tripped": false
+    },
+    {
+      "mode": "mtls_pooled",
+      "concurrency": 250,
+      "opsPerWorker": 5,
+      "bindStats": {
+        "count": 1045,
+        "errors": 205,
+        "p50Ms": 4.63,
+        "p95Ms": 21.33,
+        "p99Ms": 27.27,
+        "maxMs": 35.03,
+        "rps": 28151.21,
+        "wallSec": 0.04
+      },
+      "reclaimedPods": 1045,
+      "errorRatePct": 16.4,
+      "tripped": true,
+      "tripReason": "err 16.40% \u003e 5.0%"
+    },
+    {
+      "mode": "mtls_cold_handshake",
+      "concurrency": 10,
+      "opsPerWorker": 5,
+      "bindStats": {
+        "count": 50,
+        "errors": 0,
+        "p50Ms": 0.83,
+        "p95Ms": 0.94,
+        "p99Ms": 0.97,
+        "maxMs": 0.97,
+        "rps": 11529.37,
+        "wallSec": 0
+      },
+      "reclaimedPods": 50,
+      "errorRatePct": 0,
+      "tripped": false
+    },
+    {
+      "mode": "mtls_cold_handshake",
+      "concurrency": 50,
+      "opsPerWorker": 5,
+      "bindStats": {
+        "count": 250,
+        "errors": 0,
+        "p50Ms": 2.38,
+        "p95Ms": 4.46,
+        "p99Ms": 5.17,
+        "maxMs": 5.47,
+        "rps": 17135.02,
+        "wallSec": 0.01
+      },
+      "reclaimedPods": 250,
+      "errorRatePct": 0,
+      "tripped": false
+    },
+    {
+      "mode": "mtls_cold_handshake",
+      "concurrency": 100,
+      "opsPerWorker": 5,
+      "bindStats": {
+        "count": 500,
+        "errors": 0,
+        "p50Ms": 4.38,
+        "p95Ms": 10.13,
+        "p99Ms": 12.15,
+        "maxMs": 13.44,
+        "rps": 16369.36,
+        "wallSec": 0.03
+      },
+      "reclaimedPods": 500,
+      "errorRatePct": 0,
+      "tripped": false
+    },
+    {
+      "mode": "mtls_cold_handshake",
+      "concurrency": 250,
+      "opsPerWorker": 5,
+      "bindStats": {
+        "count": 938,
+        "errors": 312,
+        "p50Ms": 7.44,
+        "p95Ms": 29.87,
+        "p99Ms": 43.77,
+        "maxMs": 49.79,
+        "rps": 15389.48,
+        "wallSec": 0.06
+      },
+      "reclaimedPods": 938,
+      "errorRatePct": 24.96,
+      "tripped": true,
+      "tripReason": "err 24.96% \u003e 5.0%"
+    }
+  ],
+  "s5SSE": [
+    {
+      "concurrency": 25,
+      "completeStats": {
+        "count": 25,
+        "errors": 0,
+        "p50Ms": 211.71,
+        "p95Ms": 220.91,
+        "p99Ms": 222,
+        "maxMs": 222,
+        "rps": 54.65,
+        "wallSec": 0.46
+      },
+      "ttftStats": {
+        "count": 25,
+        "errors": 0,
+        "p50Ms": 86.47,
+        "p95Ms": 91.24,
+        "p99Ms": 93.25,
+        "maxMs": 93.25,
+        "rps": 54.65,
+        "wallSec": 0.46
+      },
+      "tokensReceived": 125,
+      "errorRatePct": 0,
+      "redisMemAfter": 37324616,
+      "tripped": false
+    },
+    {
+      "concurrency": 100,
+      "completeStats": {
+        "count": 100,
+        "errors": 0,
+        "p50Ms": 272.44,
+        "p95Ms": 304.58,
+        "p99Ms": 309.27,
+        "maxMs": 331.21,
+        "rps": 156.76,
+        "wallSec": 0.64
+      },
+      "ttftStats": {
+        "count": 100,
+        "errors": 0,
+        "p50Ms": 116.18,
+        "p95Ms": 188.97,
+        "p99Ms": 222.54,
+        "maxMs": 231.9,
+        "rps": 156.76,
+        "wallSec": 0.64
+      },
+      "tokensReceived": 495,
+      "errorRatePct": 0,
+      "redisMemAfter": 42319248,
+      "tripped": false
+    },
+    {
+      "concurrency": 250,
+      "completeStats": {
+        "count": 250,
+        "errors": 0,
+        "p50Ms": 4045.31,
+        "p95Ms": 4183.9,
+        "p99Ms": 4237.26,
+        "maxMs": 4299.15,
+        "rps": 51.17,
+        "wallSec": 4.89
+      },
+      "ttftStats": {
+        "count": 250,
+        "errors": 0,
+        "p50Ms": 168.99,
+        "p95Ms": 501.35,
+        "p99Ms": 2776.82,
+        "maxMs": 2779.19,
+        "rps": 51.17,
+        "wallSec": 4.89
+      },
+      "tokensReceived": 1170,
+      "errorRatePct": 0,
+      "redisMemAfter": 41084504,
+      "tripped": false
+    },
+    {
+      "concurrency": 500,
+      "completeStats": {
+        "count": 500,
+        "errors": 0,
+        "p50Ms": 1071.78,
+        "p95Ms": 3799.38,
+        "p99Ms": 3815.03,
+        "maxMs": 3851.28,
+        "rps": 96.56,
+        "wallSec": 5.18
+      },
+      "ttftStats": {
+        "count": 500,
+        "errors": 0,
+        "p50Ms": 318,
+        "p95Ms": 819.99,
+        "p99Ms": 1058.63,
+        "maxMs": 1199.76,
+        "rps": 96.56,
+        "wallSec": 5.18
+      },
+      "tokensReceived": 1970,
+      "errorRatePct": 0,
+      "redisMemAfter": 42805856,
+      "tripped": false
+    }
+  ],
+  "s5BreakPoint": "none (all SSE fanout steps passed)",
+  "s6Chaos": {
+    "sessionsTotal": 50,
+    "checkpointsSaved": 50,
+    "checkpointsSurvived": 50,
+    "spendExpectedUSD": 2.5,
+    "spendActualUSD": 2.5,
+    "podsReclaimed": 50,
+    "recoveryStats": {
+      "count": 50,
+      "errors": 0,
+      "p50Ms": 226.28,
+      "p95Ms": 249.46,
+      "p99Ms": 255.91,
+      "maxMs": 255.91,
+      "rps": 194.4,
+      "wallSec": 0.26
+    },
+    "redisKeysPurged": 50
+  }
+}

@@ -93,6 +93,10 @@ spec:
               value: {{ .Values.operator.tenantIsolationMode | default "audit" | quote }}
             - name: EGRESS_POLICY_MODE
               value: {{ .Values.operator.egressPolicyMode | default "audit" | quote }}
+            - name: IDLE_RECLAIM_TIMEOUT
+              value: {{ .Values.operator.idleReclaimTimeout | default "15m" | quote }}
+            - name: IDLE_RECLAIM_INTERVAL
+              value: {{ .Values.operator.idleReclaimInterval | default "30s" | quote }}
             - name: PLATFORM_NAMESPACES
               value: {{ join "," (.Values.operator.platformNamespaces | default (list .Release.Namespace)) | quote }}
             - name: ALLOW_LEGACY_TENANT_TOKENS

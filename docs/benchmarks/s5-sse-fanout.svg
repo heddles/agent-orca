@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 470" width="1120" height="470" role="img">
+  <rect x="0.5" y="0.5" width="1119.0" height="469.0" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0" rx="12.0" />
+  <text x="28.0" y="34.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="18.0" font-weight="700" fill="#0f172a" text-anchor="start">Suite S5: High-Fanout Live SSE Streaming Ramp (Redis + PostgreSQL)</text>
+  <text x="28.0" y="54.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="12.0" font-weight="400" fill="#475569" text-anchor="start">Simultaneous GET /api/deployments/.../stream subscribers receiving live token bursts + __terminal__ wake-ups (0.00% errors)</text>
+  <line x1="28.0" y1="74.0" x2="50.0" y2="74.0" stroke="#d97706" stroke-width="2.8" />
+  <circle cx="39.0" cy="74.0" r="4.0" fill="#d97706" stroke="#ffffff" stroke-width="1.5" />
+  <text x="56.0" y="78.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="12.0" font-weight="500" fill="#0f172a" text-anchor="start">Completion p99 (ms)</text>
+  <line x1="207.1" y1="74.0" x2="229.1" y2="74.0" stroke="#0284c7" stroke-width="2.8" />
+  <circle cx="218.1" cy="74.0" r="4.0" fill="#0284c7" stroke="#ffffff" stroke-width="1.5" />
+  <text x="235.1" y="78.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="12.0" font-weight="500" fill="#0f172a" text-anchor="start">TTFT p99 (ms)</text>
+  <line x1="344.8" y1="74.0" x2="366.8" y2="74.0" stroke="#ef4444" stroke-width="2.0" stroke-dasharray="5 3" />
+  <text x="372.8" y="78.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="12.0" font-weight="500" fill="#0f172a" text-anchor="start">5,000 ms SSE SLA</text>
+  <text x="312.0" y="106.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#0f172a" text-anchor="middle">TTFT &amp; End-to-End Completion p99 Latency (ms)</text>
+  <line x1="84.0" y1="398.0" x2="540.0" y2="398.0" stroke="#e2e8f0" stroke-width="1.0" />
+  <text x="76.0" y="402.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="400" fill="#475569" text-anchor="end">0</text>
+  <line x1="84.0" y1="347.1" x2="540.0" y2="347.1" stroke="#e2e8f0" stroke-width="1.0" />
+  <text x="76.0" y="351.1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="400" fill="#475569" text-anchor="end">1,000</text>
+  <line x1="84.0" y1="296.2" x2="540.0" y2="296.2" stroke="#e2e8f0" stroke-width="1.0" />
+  <text x="76.0" y="300.2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="400" fill="#475569" text-anchor="end">2,000</text>
+  <line x1="84.0" y1="245.3" x2="540.0" y2="245.3" stroke="#e2e8f0" stroke-width="1.0" />
+  <text x="76.0" y="249.3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="400" fill="#475569" text-anchor="end">3,000</text>
+  <line x1="84.0" y1="194.4" x2="540.0" y2="194.4" stroke="#e2e8f0" stroke-width="1.0" />
+  <text x="76.0" y="198.4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="400" fill="#475569" text-anchor="end">4,000</text>
+  <line x1="84.0" y1="143.5" x2="540.0" y2="143.5" stroke="#e2e8f0" stroke-width="1.0" />
+  <text x="76.0" y="147.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="400" fill="#475569" text-anchor="end">5,000</text>
+  <line x1="84.0" y1="398.0" x2="540.0" y2="398.0" stroke="#94a3b8" stroke-width="1.4" />
+  <line x1="84.0" y1="118.0" x2="84.0" y2="398.0" stroke="#94a3b8" stroke-width="1.4" />
+  <text x="32.0" y="258.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#475569" text-anchor="middle" transform="rotate(-90.0 32.0 258.0)">Latency (ms)</text>
+  <line x1="84.0" y1="143.5" x2="540.0" y2="143.5" stroke="#ef4444" stroke-width="1.8" stroke-dasharray="6 4" />
+  <text x="92.0" y="137.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#ef4444" text-anchor="start">5,000 ms SSE SLA</text>
+  <text x="116.0" y="418.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="600" fill="#475569" text-anchor="middle">c=25</text>
+  <text x="246.7" y="418.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="600" fill="#475569" text-anchor="middle">c=100</text>
+  <text x="377.3" y="418.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="600" fill="#475569" text-anchor="middle">c=250</text>
+  <text x="508.0" y="418.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="600" fill="#475569" text-anchor="middle">c=500</text>
+  <text x="312.0" y="440.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#475569" text-anchor="middle">Simultaneous Open SSE Streams</text>
+  <polyline fill="none" stroke="#d97706" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" points="116.0,386.7 246.7,382.3 377.3,182.3 508.0,203.8" />
+  <polyline fill="none" stroke="#0284c7" stroke-width="3.0" stroke-linecap="round" stroke-linejoin="round" points="116.0,393.3 246.7,386.7 377.3,256.6 508.0,344.1" />
+  <circle cx="116.0" cy="386.7" r="4.5" fill="#d97706" stroke="#ffffff" stroke-width="1.5" />
+  <circle cx="116.0" cy="393.3" r="5.0" fill="#0284c7" stroke="#ffffff" stroke-width="1.5" />
+  <text x="116.0" y="375.7" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="10.0" font-weight="700" fill="#d97706" text-anchor="middle">222</text>
+  <text x="116.0" y="392.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="10.0" font-weight="700" fill="#0284c7" text-anchor="middle">93</text>
+  <circle cx="246.7" cy="382.3" r="4.5" fill="#d97706" stroke="#ffffff" stroke-width="1.5" />
+  <circle cx="246.7" cy="386.7" r="5.0" fill="#0284c7" stroke="#ffffff" stroke-width="1.5" />
+  <text x="246.7" y="371.3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="10.0" font-weight="700" fill="#d97706" text-anchor="middle">309</text>
+  <text x="246.7" y="392.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="10.0" font-weight="700" fill="#0284c7" text-anchor="middle">223</text>
+  <circle cx="377.3" cy="182.3" r="4.5" fill="#d97706" stroke="#ffffff" stroke-width="1.5" />
+  <circle cx="377.3" cy="256.6" r="5.0" fill="#0284c7" stroke="#ffffff" stroke-width="1.5" />
+  <text x="377.3" y="171.3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="10.0" font-weight="700" fill="#d97706" text-anchor="middle">4,237</text>
+  <text x="377.3" y="273.6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="10.0" font-weight="700" fill="#0284c7" text-anchor="middle">2,777</text>
+  <circle cx="508.0" cy="203.8" r="4.5" fill="#d97706" stroke="#ffffff" stroke-width="1.5" />
+  <circle cx="508.0" cy="344.1" r="5.0" fill="#0284c7" stroke="#ffffff" stroke-width="1.5" />
+  <text x="508.0" y="192.8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="10.0" font-weight="700" fill="#d97706" text-anchor="middle">3,815</text>
+  <text x="508.0" y="361.1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="10.0" font-weight="700" fill="#0284c7" text-anchor="middle">1,059</text>
+  <text x="858.0" y="106.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#0f172a" text-anchor="middle">Redis Memory Footprint Under SSE Fanout (MB)</text>
+  <line x1="630.0" y1="398.0" x2="1086.0" y2="398.0" stroke="#e2e8f0" stroke-width="1.0" />
+  <text x="622.0" y="402.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="400" fill="#475569" text-anchor="end">0 MB</text>
+  <line x1="630.0" y1="328.0" x2="1086.0" y2="328.0" stroke="#e2e8f0" stroke-width="1.0" />
+  <text x="622.0" y="332.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="400" fill="#475569" text-anchor="end">15 MB</text>
+  <line x1="630.0" y1="258.0" x2="1086.0" y2="258.0" stroke="#e2e8f0" stroke-width="1.0" />
+  <text x="622.0" y="262.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="400" fill="#475569" text-anchor="end">30 MB</text>
+  <line x1="630.0" y1="188.0" x2="1086.0" y2="188.0" stroke="#e2e8f0" stroke-width="1.0" />
+  <text x="622.0" y="192.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="400" fill="#475569" text-anchor="end">45 MB</text>
+  <line x1="630.0" y1="118.0" x2="1086.0" y2="118.0" stroke="#e2e8f0" stroke-width="1.0" />
+  <text x="622.0" y="122.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="400" fill="#475569" text-anchor="end">60 MB</text>
+  <line x1="630.0" y1="398.0" x2="1086.0" y2="398.0" stroke="#94a3b8" stroke-width="1.4" />
+  <line x1="630.0" y1="118.0" x2="630.0" y2="398.0" stroke="#94a3b8" stroke-width="1.4" />
+  <text x="578.0" y="258.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#475569" text-anchor="middle" transform="rotate(-90.0 578.0 258.0)">Redis Used Memory (MB)</text>
+  <text x="662.0" y="418.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="600" fill="#475569" text-anchor="middle">c=25</text>
+  <text x="792.7" y="418.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="600" fill="#475569" text-anchor="middle">c=100</text>
+  <text x="923.3" y="418.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="600" fill="#475569" text-anchor="middle">c=250</text>
+  <text x="1054.0" y="418.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="600" fill="#475569" text-anchor="middle">c=500</text>
+  <text x="858.0" y="440.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#475569" text-anchor="middle">Simultaneous Open SSE Streams (0.00% Errors)</text>
+  <polyline fill="none" stroke="#0284c7" stroke-width="3.0" stroke-linecap="round" stroke-linejoin="round" points="662.0,231.9 792.7,209.7 923.3,215.2 1054.0,207.5" />
+  <circle cx="662.0" cy="231.9" r="5.0" fill="#0284c7" stroke="#ffffff" stroke-width="1.5" />
+  <text x="662.0" y="220.9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#0284c7" text-anchor="middle">35.6 MB</text>
+  <circle cx="792.7" cy="209.7" r="5.0" fill="#0284c7" stroke="#ffffff" stroke-width="1.5" />
+  <text x="792.7" y="198.7" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#0284c7" text-anchor="middle">40.4 MB</text>
+  <circle cx="923.3" cy="215.2" r="5.0" fill="#0284c7" stroke="#ffffff" stroke-width="1.5" />
+  <text x="923.3" y="204.2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#0284c7" text-anchor="middle">39.2 MB</text>
+  <circle cx="1054.0" cy="207.5" r="5.0" fill="#0284c7" stroke="#ffffff" stroke-width="1.5" />
+  <text x="1054.0" y="196.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#0284c7" text-anchor="middle">40.8 MB</text>
+</svg>

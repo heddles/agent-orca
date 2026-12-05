@@ -18,9 +18,22 @@ package compute
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 )
+
+var computeReclaimedTotal = prometheus.NewCounter(prometheus.CounterOpts{
+	Name: "agentorca_compute_reclaimed_total",
+	Help: "Idle compute allocations reclaimed by IdleReclaimer.",
+})
+
+func init() {
+	ctrlmetrics.Registry.MustRegister(computeReclaimedTotal)
+}
 
 type trackedAllocation struct {
 	allocID    string
@@ -88,5 +101,34 @@ func (r *IdleReclaimer) ReapOnce(ctx context.Context) int {
 			reclaimed++
 		}
 	}
+	if reclaimed > 0 {
+		computeReclaimedTotal.Add(float64(reclaimed))
+	}
 	return reclaimed
+}
+
+// ActiveCount returns the number of currently tracked session allocations.
+func (r *IdleReclaimer) ActiveCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.entries)
+}
+
+// Run ticks ReapOnce every interval until ctx is cancelled.
+func (r *IdleReclaimer) Run(ctx context.Context, interval time.Duration) error {
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			if n := r.ReapOnce(ctx); n > 0 {
+				slog.Info("reclaimed idle compute allocations", "count", n)
+			}
+		}
+	}
 }

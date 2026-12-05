@@ -570,11 +570,159 @@ def build_s3b_contention_chart(hard: dict, tuned: dict) -> str:
     return svg.render()
 
 
+def build_s4_mtls_chart(stress: dict) -> str:
+    svg = start_card(
+        1120,
+        470,
+        "Suite S4: mTLS /v1/bind & IdleReclaimer Churn Ramp",
+        "TLS 1.3 mutual-auth sidecar binding (pooled keep-alive vs. cold handshake per bind) + immediate reclamation",
+    )
+    draw_legend(
+        svg,
+        28,
+        78,
+        [
+            ("mTLS pooled keep-alive", COLOR_TUNED, "line"),
+            ("mTLS cold handshake per bind", COLOR_HARD, "line"),
+            ("5% error circuit breaker", COLOR_SLA, "dash"),
+        ],
+    )
+
+    concs = [10, 50, 100, 250]
+    by_mc = lambda m: {s["concurrency"]: s for s in stress["s4Bind"] if s["mode"] == m}
+    mp, mc = by_mc("mtls_pooled"), by_mc("mtls_cold_handshake")
+
+    left = Box(84, 118, 456, 280)
+    svg.text(left.x + left.w / 2, left.y - 12, "mTLS Bind Throughput (k ops/sec — higher is better)", size=13, weight="700", fill=COLOR_SLATE, anchor="middle")
+    draw_grid(svg, left, 140.0, [0, 35, 70, 105, 140], lambda v: f"{int(v)}k", "Throughput (k binds/s)")
+    for i, c in enumerate(concs):
+        px = map_x_cat(left, i, len(concs))
+        svg.text(px, left.y + left.h + 20, f"c={c}", size=11, weight="600", fill=COLOR_MUTED, anchor="middle")
+    svg.text(left.x + left.w / 2, left.y + left.h + 42, "Concurrent Workers Against Single Pod :9444", size=11.5, weight="600", fill=COLOR_MUTED, anchor="middle")
+
+    pts_p = [(map_x_cat(left, i, len(concs)), map_y(left, mp[c]["bindStats"]["rps"] / 1000.0, 140.0)) for i, c in enumerate(concs) if c in mp]
+    pts_c = [(map_x_cat(left, i, len(concs)), map_y(left, mc[c]["bindStats"]["rps"] / 1000.0, 140.0)) for i, c in enumerate(concs) if c in mc]
+    svg.polyline(pts_p, stroke=COLOR_TUNED, stroke_width=3.0)
+    svg.polyline(pts_c, stroke=COLOR_HARD, stroke_width=2.6)
+
+    for i, c in enumerate(concs):
+        px = map_x_cat(left, i, len(concs))
+        if c in mp:
+            v = mp[c]["bindStats"]["rps"] / 1000.0
+            py = map_y(left, v, 140.0)
+            svg.circle(px, py, 5.0, fill=COLOR_TUNED)
+            lbl = f"{v:.1f}k (TRIP)" if mp[c]["tripped"] else f"{v:.1f}k"
+            svg.text(px, py - 11, lbl, size=10.5, weight="700", fill=COLOR_TUNED, anchor="middle")
+        if c in mc:
+            v = mc[c]["bindStats"]["rps"] / 1000.0
+            py = map_y(left, v, 140.0)
+            svg.circle(px, py, 4.5, fill=COLOR_HARD)
+            lbl = f"{v:.1f}k (TRIP)" if mc[c]["tripped"] else f"{v:.1f}k"
+            svg.text(px, py + 17, lbl, size=10, weight="600", fill=COLOR_HARD, anchor="middle")
+
+    right = Box(630, 118, 456, 280)
+    svg.text(right.x + right.w / 2, right.y - 12, "Bind Tail p99 Latency (ms — lower is better)", size=13, weight="700", fill=COLOR_SLATE, anchor="middle")
+    draw_grid(svg, right, 50.0, [0, 10, 20, 30, 40, 50], lambda v: f"{int(v)}", "p99 Latency (ms)")
+    for i, c in enumerate(concs):
+        px = map_x_cat(right, i, len(concs))
+        svg.text(px, right.y + right.h + 20, f"c={c}", size=11, weight="600", fill=COLOR_MUTED, anchor="middle")
+    svg.text(right.x + right.w / 2, right.y + right.h + 42, "Concurrent Workers Against Single Pod :9444", size=11.5, weight="600", fill=COLOR_MUTED, anchor="middle")
+
+    pts_pr = [(map_x_cat(right, i, len(concs)), map_y(right, mp[c]["bindStats"]["p99Ms"], 50.0)) for i, c in enumerate(concs) if c in mp]
+    pts_cr = [(map_x_cat(right, i, len(concs)), map_y(right, mc[c]["bindStats"]["p99Ms"], 50.0)) for i, c in enumerate(concs) if c in mc]
+    svg.polyline(pts_pr, stroke=COLOR_TUNED, stroke_width=3.0)
+    svg.polyline(pts_cr, stroke=COLOR_HARD, stroke_width=2.6)
+
+    for i, c in enumerate(concs):
+        px = map_x_cat(right, i, len(concs))
+        if c in mp:
+            v = mp[c]["bindStats"]["p99Ms"]
+            py = map_y(right, v, 50.0)
+            svg.circle(px, py, 5.0, fill=COLOR_TUNED)
+            svg.text(px, min(py + 16, right.y + right.h - 6), f"{v:.1f}ms", size=10.5, weight="700", fill=COLOR_TUNED, anchor="middle")
+        if c in mc:
+            v = mc[c]["bindStats"]["p99Ms"]
+            py = map_y(right, v, 50.0)
+            svg.circle(px, py, 4.5, fill=COLOR_HARD)
+            svg.text(px, py - 11, f"{v:.1f}ms", size=10, weight="600", fill=COLOR_HARD, anchor="middle")
+
+    return svg.render()
+
+
+def build_s5_sse_chart(stress: dict) -> str:
+    svg = start_card(
+        1120,
+        470,
+        "Suite S5: High-Fanout Live SSE Streaming Ramp (Redis + PostgreSQL)",
+        "Simultaneous GET /api/deployments/.../stream subscribers receiving live token bursts + __terminal__ wake-ups (0.00% errors)",
+    )
+    draw_legend(
+        svg,
+        28,
+        78,
+        [
+            ("Completion p99 (ms)", COLOR_HARD, "line"),
+            ("TTFT p99 (ms)", COLOR_TUNED, "line"),
+            ("5,000 ms SSE SLA", COLOR_SLA, "dash"),
+        ],
+    )
+
+    steps = stress["s5SSE"]
+    concs = [s["concurrency"] for s in steps]
+
+    left = Box(84, 118, 456, 280)
+    svg.text(left.x + left.w / 2, left.y - 12, "TTFT & End-to-End Completion p99 Latency (ms)", size=13, weight="700", fill=COLOR_SLATE, anchor="middle")
+    y_max = 5500.0
+    draw_grid(svg, left, y_max, [0, 1000, 2000, 3000, 4000, 5000], lambda v: f"{int(v):,}", "Latency (ms)")
+    sla_y = map_y(left, 5000.0, y_max)
+    svg.line(left.x, sla_y, left.x + left.w, sla_y, stroke=COLOR_SLA, stroke_width=1.8, dash="6 4")
+    svg.text(left.x + 8, sla_y - 6, "5,000 ms SSE SLA", size=10.5, weight="700", fill=COLOR_SLA)
+    for i, c in enumerate(concs):
+        px = map_x_cat(left, i, len(concs))
+        svg.text(px, left.y + left.h + 20, f"c={c}", size=11, weight="600", fill=COLOR_MUTED, anchor="middle")
+    svg.text(left.x + left.w / 2, left.y + left.h + 42, "Simultaneous Open SSE Streams", size=11.5, weight="600", fill=COLOR_MUTED, anchor="middle")
+
+    pts_comp = [(map_x_cat(left, i, len(concs)), map_y(left, s["completeStats"]["p99Ms"], y_max)) for i, s in enumerate(steps)]
+    pts_ttft = [(map_x_cat(left, i, len(concs)), map_y(left, s["ttftStats"]["p99Ms"], y_max)) for i, s in enumerate(steps)]
+    svg.polyline(pts_comp, stroke=COLOR_HARD, stroke_width=2.8)
+    svg.polyline(pts_ttft, stroke=COLOR_TUNED, stroke_width=3.0)
+
+    for i, s in enumerate(steps):
+        px = map_x_cat(left, i, len(concs))
+        cv = s["completeStats"]["p99Ms"]
+        tv = s["ttftStats"]["p99Ms"]
+        cy, ty = map_y(left, cv, y_max), map_y(left, tv, y_max)
+        svg.circle(px, cy, 4.5, fill=COLOR_HARD)
+        svg.circle(px, ty, 5.0, fill=COLOR_TUNED)
+        svg.text(px, cy - 11, f"{cv:,.0f}", size=10, weight="700", fill=COLOR_HARD, anchor="middle")
+        svg.text(px, min(ty + 17, left.y + left.h - 6), f"{tv:,.0f}", size=10, weight="700", fill=COLOR_TUNED, anchor="middle")
+
+    right = Box(630, 118, 456, 280)
+    svg.text(right.x + right.w / 2, right.y - 12, "Redis Memory Footprint Under SSE Fanout (MB)", size=13, weight="700", fill=COLOR_SLATE, anchor="middle")
+    draw_grid(svg, right, 60.0, [0, 15, 30, 45, 60], lambda v: f"{int(v)} MB", "Redis Used Memory (MB)")
+    for i, c in enumerate(concs):
+        px = map_x_cat(right, i, len(concs))
+        svg.text(px, right.y + right.h + 20, f"c={c}", size=11, weight="600", fill=COLOR_MUTED, anchor="middle")
+    svg.text(right.x + right.w / 2, right.y + right.h + 42, "Simultaneous Open SSE Streams (0.00% Errors)", size=11.5, weight="600", fill=COLOR_MUTED, anchor="middle")
+
+    pts_m = [(map_x_cat(right, i, len(concs)), map_y(right, s["redisMemAfter"] / (1024 * 1024), 60.0)) for i, s in enumerate(steps)]
+    svg.polyline(pts_m, stroke=COLOR_TUNED, stroke_width=3.0)
+    for i, s in enumerate(steps):
+        px = map_x_cat(right, i, len(concs))
+        mb = s["redisMemAfter"] / (1024 * 1024)
+        py = map_y(right, mb, 60.0)
+        svg.circle(px, py, 5.0, fill=COLOR_TUNED)
+        svg.text(px, py - 11, f"{mb:.1f} MB", size=10.5, weight="700", fill=COLOR_TUNED, anchor="middle")
+
+    return svg.render()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate SVG benchmark charts.")
     parser.add_argument("--v0190", default="hack/bench/results/ramp-v0190.json")
     parser.add_argument("--hardened", default="hack/bench/results/ramp-5877ed2b.json")
     parser.add_argument("--tuned", default="hack/bench/results/ramp-6bcbf8cf-45conn.json")
+    parser.add_argument("--stress", default="hack/bench/results/stress-phase5.json")
     parser.add_argument("--out-dir", default="docs/benchmarks")
     args = parser.parse_args()
 
@@ -591,6 +739,12 @@ def main() -> None:
         "s3a-checkpoint-payload.svg": build_s3a_payload_chart(v0190, hard, tuned),
         "s3b-spend-contention.svg": build_s3b_contention_chart(hard, tuned),
     }
+    stress_path = Path(args.stress)
+    if stress_path.exists():
+        stress = json.loads(stress_path.read_text())
+        charts["s4-mtls-bind.svg"] = build_s4_mtls_chart(stress)
+        charts["s5-sse-fanout.svg"] = build_s5_sse_chart(stress)
+
     for name, content in charts.items():
         path = out / name
         path.write_text(content, encoding="utf-8")
