@@ -129,6 +129,11 @@ type AgentSpec struct {
 	// `agentorca.io/dispatch: "false"` is never picked.
 	// +optional
 	Routing *AgentRoutingSpec `json:"routing,omitempty"`
+
+	// Boards tunes this Agent's participation in Agent Boards. Omit it to
+	// collaborate with any same-tenant peer (the default).
+	// +optional
+	Boards *AgentBoardsSpec `json:"boards,omitempty"`
 }
 
 // AgentRoutingSpec describes an agent to whatever picks agents for requests.

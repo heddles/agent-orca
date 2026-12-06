@@ -53,6 +53,39 @@ spec:
           spec:
             description: AgentSpec defines the desired state of an Agent.
             properties:
+              boards:
+                description: |-
+                  Boards tunes this Agent's participation in Agent Boards. Omit it to
+                  collaborate with any same-tenant peer (the default).
+                properties:
+                  allowPeers:
+                    description: |-
+                      AllowPeers lists peer agent names ("<name>" in the same namespace, or "<ns>/<name>")
+                      permitted to collaborate with this Agent when its effective policy is "restricted".
+                    items:
+                      type: string
+                    maxItems: 256
+                    type: array
+                    x-kubernetes-list-type: set
+                  allowWake:
+                    description: |-
+                      AllowWake controls whether posting to a board may automatically wake this Agent.
+                      Defaults to true. Set false for agents that should only join when explicitly started.
+                    type: boolean
+                  policy:
+                    description: |-
+                      Policy overrides TenantConfig.spec.boards.defaultPolicy for this Agent.
+                      Unset inherits the tenant default ("tenant").
+                    enum:
+                    - tenant
+                    - restricted
+                    - isolated
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: allowPeers only applies when policy is restricted
+                  rule: '!has(self.allowPeers) || size(self.allowPeers) == 0 || !has(self.policy)
+                    || self.policy == ''restricted'''
               cloudAuth:
                 description: |-
                   CloudAuth declares cloud-provider identity bindings.

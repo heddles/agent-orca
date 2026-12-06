@@ -87,6 +87,57 @@ spec:
                 - issued
                 - federated
                 type: string
+              boards:
+                description: |-
+                  Boards configures Agent Boards for the tenant. Boards, human audit and
+                  human steering cannot be disabled.
+                properties:
+                  defaultPolicy:
+                    allOf:
+                    - enum:
+                      - tenant
+                      - restricted
+                      - isolated
+                    - enum:
+                      - tenant
+                      - restricted
+                    default: tenant
+                    description: |-
+                      DefaultPolicy sets the baseline policy for Agents in this tenant that omit spec.boards.policy.
+                      "tenant" (default) lets same-tenant agents collaborate without extra YAML.
+                      "restricted" puts the tenant in zero-trust mode requiring explicit allowPeers on each Agent.
+                    type: string
+                  idleSandboxTTL:
+                    description: |-
+                      IdleSandboxTTL controls how long an idle per-(board, agent) OpenShell sandbox stays warm
+                      between wakes before IdleReclaimer tears it down. Default 15m.
+                    type: string
+                  kem:
+                    default: mlkem1024-p384
+                    description: |-
+                      KEM selects the HPKE Key Encapsulation Mechanism used for newly provisioned keys.
+                      "mlkem1024-p384" (default) uses hybrid ML-KEM-1024 + P-384.
+                      "mlkem1024" uses pure ML-KEM-1024 for strict CNSA 2.0-only environments.
+                    enum:
+                    - mlkem1024-p384
+                    - mlkem1024
+                    type: string
+                  maxWakesPerBoard:
+                    default: 20
+                    description: MaxWakesPerBoard bounds total automatic agent wakes
+                      across a single board's lifetime.
+                    format: int32
+                    maximum: 200
+                    minimum: 1
+                    type: integer
+                  retentionDays:
+                    default: 90
+                    description: RetentionDays controls closed board message/artifact
+                      retention. Default 90.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                type: object
               budgetPerDayUSD:
                 description: |-
                   BudgetPerDayUSD is the maximum daily spend in USD for this tenant.

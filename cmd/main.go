@@ -633,7 +633,9 @@ func main() {
 		setupLog.Info("WARNING: ALLOWED_REGISTRIES is not set — any container image may be used for agents and tools. " +
 			"Set ALLOWED_REGISTRIES to restrict images to trusted registries in production.")
 	}
-	if err := agentwebhook.SetupAgentRunWebhook(mgr, allowedRegistries); err != nil {
+	if err := agentwebhook.SetupAgentRunWebhook(
+		mgr, allowedRegistries, os.Getenv("POD_NAMESPACE"), os.Getenv("POD_SERVICE_ACCOUNT"),
+	); err != nil {
 		setupLog.Error(err, "Failed to set up AgentRun webhook")
 		os.Exit(1)
 	}

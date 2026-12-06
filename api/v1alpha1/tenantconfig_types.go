@@ -107,6 +107,11 @@ type TenantConfigSpec struct {
 	// a SandboxClass.
 	// +optional
 	RequireSandbox bool `json:"requireSandbox,omitempty"`
+
+	// Boards configures Agent Boards for the tenant. Boards, human audit and
+	// human steering cannot be disabled.
+	// +optional
+	Boards *TenantBoardsSpec `json:"boards,omitempty"`
 }
 
 // TenantEgressPolicy controls outbound L7 egress allowlisting for a tenant.
