@@ -463,6 +463,12 @@ spec:
                   HarnessLinesSeen is how many lines of the harness's output stream have
                   been copied into the run's trace; the next read continues after them.
                 type: integer
+              harnessSessionID:
+                description: |-
+                  HarnessSessionID is the session/conversation/thread identifier reported by
+                  a coding-agent CLI harness (claude-code session_id, agy conversation_id,
+                  codex thread_id) so subsequent wakes can resume the harness session.
+                type: string
               inputMode:
                 description: |-
                   InputMode mirrors Agent.spec.runtime.inputMode, cached here so the controller
@@ -615,6 +621,14 @@ spec:
                 description: |-
                   SandboxName is the sandbox runtime's name for this run's sandbox when
                   spec.runtime.sandbox is set on the Agent. Empty otherwise.
+                type: string
+              sandboxRouterTokenExpiry:
+                description: |-
+                  SandboxRouterTokenExpiry is when the run's current model-router bearer
+                  token stored in its OpenShell credential provider expires. The operator
+                  mints and refreshes it before expiry so sandboxes running longer than 15m
+                  stay authenticated without ever exposing a ServiceAccount JWT to the workload.
+                format: date-time
                 type: string
               spendUSD:
                 description: SpendUSD is the total USD spend for this run so far,

@@ -30,6 +30,8 @@ func ParseHarnessStream(harness, logs string, skip int) (events []HarnessEvent, 
 		return ParseClaudeStream(logs, skip)
 	case HarnessAgy:
 		return ParseAgyStream(logs, skip)
+	case HarnessCodex:
+		return ParseCodexStream(logs, skip)
 	}
 	return nil, skip
 }
@@ -43,6 +45,8 @@ func HarnessAnswer(harness, logs string) (text string, isError, ok bool) {
 		return ClaudeResult(logs)
 	case HarnessAgy:
 		return AgyResult(logs)
+	case HarnessCodex:
+		return CodexResult(logs)
 	}
 	return "", false, false
 }

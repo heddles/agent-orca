@@ -241,6 +241,9 @@ type jsonRPCError struct {
 // ServiceAccount tokens to the sandbox.
 func (r *Router) HandleMCP(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if !r.authorizeBoardRequest(w, req) {
+		return
+	}
 	switch req.Method {
 	case http.MethodDelete:
 		w.WriteHeader(http.StatusNoContent)
@@ -725,6 +728,9 @@ func (r *Router) executeBoardRead(ctx context.Context, args string) string {
 // model-router's BoardClient; private keys and SA tokens never leave this sidecar.
 func (r *Router) HandleBoards(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if !r.authorizeBoardRequest(w, req) {
+		return
+	}
 	bc := r.BoardClient()
 	if bc == nil {
 		writeRESTBoardError(w, http.StatusServiceUnavailable, "agent boards are not configured")
@@ -1135,4 +1141,23 @@ func writeBoardClientErr(w http.ResponseWriter, err error) {
 		return
 	}
 	writeRESTBoardError(w, http.StatusBadRequest, err.Error())
+}
+
+// authorizeBoardRequest enforces the router bearer credential on the board
+// surfaces (POST /mcp and /v1/boards/*). Inside the operator-built router the
+// run's ServiceAccount is known, so the bearer must be a valid bound token of
+// that ServiceAccount (audience agentorca/model-router): a sandbox presents it
+// through the OpenShell credential provider, never as a raw file or env value.
+// Without a configured ServiceAccount (unit tests, local development with no
+// Kubernetes API) there is nothing to verify against and requests pass.
+func (r *Router) authorizeBoardRequest(w http.ResponseWriter, req *http.Request) bool {
+	if r.auth == nil || r.cfg == nil || r.cfg.AgentSAName == "" {
+		return true
+	}
+	if err := r.auth.Authenticate(req.Context(), ExtractBearerToken(req)); err != nil {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="agentorca-router"`)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return false
+	}
+	return true
 }

@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -144,8 +145,13 @@ func assertCredentialBound(t *testing.T, gw *stubGateway, spec *osv1.SandboxSpec
 		t.Fatalf("no bound credential rule in %v", spec.Policy.NetworkPolicies)
 	}
 	provider := rule.Endpoints[0].CredentialBinding.Provider
-	if len(spec.Providers) != 1 || spec.Providers[0] != provider {
-		t.Errorf("sandbox providers = %v, want [%s]", spec.Providers, provider)
+	// A runtime sandbox also attaches the run's router provider next to the
+	// credential's own; a shell sandbox has only the credential's.
+	others := slices.DeleteFunc(slices.Clone(spec.Providers), func(n string) bool { return n == provider })
+	routerOnly := len(others) == 0 || (len(others) == 1 && gw.providers[others[0]] != nil &&
+		strings.HasPrefix(gw.providers[others[0]].Type, "agentorca-tool-") && gw.providers[others[0]].Spec.Credentials[openshell.RouterTokenEnvVar] != "")
+	if !slices.Contains(spec.Providers, provider) || !routerOnly {
+		t.Errorf("sandbox providers = %v, want [%s] (plus at most the router provider)", spec.Providers, provider)
 	}
 	p := gw.providers[provider]
 	if p == nil || p.Spec.Credentials["AGENTORCA_CRED_WAREHOUSE"] != value {

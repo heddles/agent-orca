@@ -261,7 +261,8 @@ func sameCredentials(a, b []osv1.ProfileCredential) bool {
 	}
 	for i := range a {
 		if a[i].Name != b[i].Name || !slices.Equal(a[i].EnvVars, b[i].EnvVars) ||
-			a[i].AuthStyle != b[i].AuthStyle || !strings.EqualFold(a[i].HeaderName, b[i].HeaderName) {
+			a[i].AuthStyle != b[i].AuthStyle || !strings.EqualFold(a[i].HeaderName, b[i].HeaderName) ||
+			a[i].StablePlaceholder != b[i].StablePlaceholder {
 			return false
 		}
 	}

@@ -348,6 +348,13 @@ type AgentRunStatus struct {
 	// +optional
 	SandboxGitTokenExpiry *metav1.Time `json:"sandboxGitTokenExpiry,omitempty"`
 
+	// SandboxRouterTokenExpiry is when the run's current model-router bearer
+	// token stored in its OpenShell credential provider expires. The operator
+	// mints and refreshes it before expiry so sandboxes running longer than 15m
+	// stay authenticated without ever exposing a ServiceAccount JWT to the workload.
+	// +optional
+	SandboxRouterTokenExpiry *metav1.Time `json:"sandboxRouterTokenExpiry,omitempty"`
+
 	// SandboxDecisionsSeen is the time of the last sandbox network decision
 	// copied into the run's trace; the next read continues after it.
 	// +optional
@@ -357,6 +364,12 @@ type AgentRunStatus struct {
 	// been copied into the run's trace; the next read continues after them.
 	// +optional
 	HarnessLinesSeen int `json:"harnessLinesSeen,omitempty"`
+
+	// HarnessSessionID is the session/conversation/thread identifier reported by
+	// a coding-agent CLI harness (claude-code session_id, agy conversation_id,
+	// codex thread_id) so subsequent wakes can resume the harness session.
+	// +optional
+	HarnessSessionID string `json:"harnessSessionID,omitempty"`
 
 	// StartTime is when the agent pod started.
 	// +optional
