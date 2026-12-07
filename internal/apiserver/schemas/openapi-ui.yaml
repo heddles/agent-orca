@@ -862,7 +862,7 @@ components:
         kind: { type: string, enum: [task, standing, workflow] }
         rootRunId: { type: string }
         workflowName: { type: string }
-        createdByType: { type: string, enum: [agent, human] }
+        createdByType: { type: string, enum: [agent, human, workflow] }
         createdById: { type: string }
         status: { type: string, enum: [open, paused, closed] }
         maxWakes: { type: integer }

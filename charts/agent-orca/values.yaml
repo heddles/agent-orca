@@ -583,15 +583,22 @@ database:
   # this long (ARCHIVE_DELETE_GRACE), then goes ahead without an archive and says
   # so in an event and the agentorca_run_archive_total{result="abandoned"} metric.
   archiveDeleteGrace: 24h
-  # Per-user OAuth connections to MCP servers (docs/mcp-oauth.md) store tokens
-  # encrypted in this database. The key-encryption key (KEK) comes from a Secret
-  # you create: one key per entry, the entry name is the key id and the value is 32
-  # random bytes as base64 or hex (openssl rand -base64 32). An entry named
-  # "active" holds the id of the key to encrypt new data with (optional when there
-  # is one key); to rotate, add a second key, point "active" at it, then remove the
-  # old one once rows are re-wrapped. Empty leaves the feature off. Needs
-  # operator.connections.redirectURI. A KMS-held key is preferable; this Secret is
-  # the only place the KEK lives, so keep it out of the database backups.
+  # Key-encryption key (KEK) Secret mounted at CONNECTION_KEY_DIR. Together with
+  # database.enabled=true (PostgreSQL), this enables both:
+  #   1. Per-user OAuth connections to MCP servers (docs/mcp-oauth.md; also needs
+  #      operator.connections.redirectURI), and
+  #   2. Agent Boards (docs/agent-boards.md) — sealing the Board CA private key,
+  #      per-agent KEM private keys, and per-tenant audit KEM private keys at rest.
+  #      Always-on human audit decryption and human steering are non-disableable
+  #      governance invariants and intentionally have no Helm/CRD opt-out toggles.
+  #
+  # Create a Secret with one key per entry: the entry name is the key id and the
+  # value is 32 random bytes as base64 or hex (openssl rand -base64 32). An entry
+  # named "active" holds the id of the key to encrypt new data with (optional when
+  # there is one key); to rotate, add a second key, point "active" at it, then
+  # remove the old one once rows are re-wrapped. Empty leaves both features off.
+  # A KMS-held key is preferable; this Secret is the only place the KEK lives, so
+  # keep it out of the database backups.
   connectionKeySecret: ""
 
 # System status alerting configuration.
