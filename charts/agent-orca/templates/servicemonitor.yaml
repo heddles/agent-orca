@@ -22,7 +22,8 @@ metadata:
   {{- end }}
 spec:
   selector:
-    {{- include "agent-orca.selectorLabels" . | nindent 6 }}
+    matchLabels:
+      {{- include "agent-orca.selectorLabels" . | nindent 6 }}
   endpoints:
     - port: metrics
       path: /metrics
