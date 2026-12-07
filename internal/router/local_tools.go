@@ -55,7 +55,10 @@ var builtinToolAliases = map[string]bool{
 	"rag_search": true, "rag_ingest": true, "webhook_notify": true,
 	"memory_store": true, "propose_fix": true, "confirm_fix": true,
 	"list_resources": true,
-	fsToolNameRead:   true, fsToolNameWrite: true, fsToolNameList: true,
+	"board_create":   true, "board_list": true, "board_read": true,
+	"board_post": true, "board_invite": true, "board_close": true,
+	"artifact_put": true, "artifact_get": true, "artifact_list": true,
+	fsToolNameRead: true, fsToolNameWrite: true, fsToolNameList: true,
 	sandboxExecToolName: true, localExecToolName: true,
 }
 

@@ -10,6 +10,10 @@ var BuiltinTools = map[string]bool{
 	"_memory_store": true, "_mcp_read_resource": true, "_propose_step": true,
 	"_propose_fix": true, "_confirm_fix": true, "_create_workflow": true, "_list_resources": true,
 	"_search_history": true,
+	// Agent Boards built-in tools (encrypted PQC collaboration & artifacts).
+	"_board_create": true, "_board_list": true, "_board_read": true,
+	"_board_post": true, "_board_invite": true, "_board_close": true,
+	"_artifact_put": true, "_artifact_get": true, "_artifact_list": true,
 	// fs_* relay tools (issue #34) are injected from Agent.spec.filesystem;
 	// listing them in spec.tools must not require Tool CRs.
 	"fs_read_text_file": true, "fs_write_text_file": true, "fs_list_dir": true,

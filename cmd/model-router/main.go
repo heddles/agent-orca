@@ -133,8 +133,25 @@ func main() { //nolint:gocyclo
 		exec.WithStore(store)
 		r.SetExecutor(exec)
 	}
+	bindBoardClient := func(runName string) {
+		if cfg.OperatorAPIURL == "" || cfg.SATokenFile == "" || runName == "" {
+			r.SetBoardClient(nil)
+			return
+		}
+		if _, statErr := os.Stat(cfg.SATokenFile); statErr != nil {
+			slog.Info("board client unavailable, SA token absent", "path", cfg.SATokenFile)
+			r.SetBoardClient(nil)
+			return
+		}
+		if existing := r.BoardClient(); existing != nil {
+			existing.ResetForRun(runName)
+			return
+		}
+		r.SetBoardClient(router.NewBoardClient(cfg.OperatorAPIURL, cfg.SATokenFile, runName))
+	}
 	if !cfg.WarmMode {
 		bindExecutor(cfg.RunName)
+		bindBoardClient(cfg.RunName)
 	}
 
 	metricsReg := prometheus.NewRegistry()
@@ -189,6 +206,7 @@ func main() { //nolint:gocyclo
 			}
 			r.ClaimRun(input)
 			bindExecutor(input.RunName)
+			bindBoardClient(input.RunName)
 			// Per-user MCP servers need the claimed run for their token, so they
 			// connect now, before the run loop is signalled. A failure leaves the
 			// tools out and does not fail the claim.
@@ -220,6 +238,7 @@ func main() { //nolint:gocyclo
 		cpSrv := router.NewControlPlaneServer(func(b compute.SidecarBinding) error {
 			r.ClaimRun(router.WarmRunInput{RunName: b.RunID})
 			bindExecutor(b.RunID)
+			bindBoardClient(b.RunID)
 			if cfg.WarmMode {
 				select {
 				case warmClaimCh <- struct{}{}:
@@ -244,6 +263,9 @@ func main() { //nolint:gocyclo
 	openAIMux.HandleFunc("/v1/chat/completions", r.HandleChatCompletions)
 	openAIMux.HandleFunc("/v1/models", r.HandleModels)
 	openAIMux.HandleFunc("/v1/state/", r.HandleState)
+	openAIMux.HandleFunc("/v1/boards", r.HandleBoards)
+	openAIMux.HandleFunc("/v1/boards/", r.HandleBoards)
+	openAIMux.HandleFunc("/mcp", r.HandleMCP)
 	openAIMux.HandleFunc("/healthz", handleHealthz)
 	// Internal endpoint for the operator to subscribe to real-time token streaming.
 	// Bypasses pod log buffering by reading directly from the model-router.
