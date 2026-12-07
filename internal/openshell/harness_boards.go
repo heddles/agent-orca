@@ -42,6 +42,30 @@ const (
 // claudeMCPConfigPath is where the claude-code prologue writes its MCP config.
 const claudeMCPConfigPath = "/tmp/.agentorca-mcp.json"
 
+// Labels attached to persistent per-(board, agent) OpenShell sandboxes and
+// their gateway credential providers.
+const (
+	LabelBoardID        = "agentorca.io/board"
+	LabelBoardNamespace = "agentorca.io/board-namespace"
+	LabelBoardAgent     = "agentorca.io/board-agent"
+)
+
+// BoardSandboxLabels returns the gateway labels identifying a persistent
+// per-(board, agent) sandbox and its credential providers.
+func BoardSandboxLabels(boardID, namespace, agentName string) map[string]string {
+	return map[string]string{
+		LabelBoardID:        boardID,
+		LabelBoardNamespace: namespace,
+		LabelBoardAgent:     agentName,
+	}
+}
+
+// BoardRouterServiceName returns the stable Kubernetes Service name fronting
+// the active wake run's model-router pod for a persistent board sandbox.
+func BoardRouterServiceName(sandboxName string) string {
+	return "agentorca-router-" + sandboxName
+}
+
 // BoardSandboxName returns the gateway name of the persistent sandbox of one
 // (board, agent) pair. It is derived, never chosen: authorizeBoardSandbox
 // recomputes it, so a run cannot claim another board's or agent's sandbox.

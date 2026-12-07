@@ -59,6 +59,16 @@ func NewIdleReclaimer() *IdleReclaimer {
 	}
 }
 
+// SetClock overrides the clock used for idle expiration checks (for tests).
+func (r *IdleReclaimer) SetClock(now func() time.Time) {
+	if now == nil {
+		now = func() time.Time { return time.Now().UTC() }
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.now = now
+}
+
 // Track registers or refreshes an active allocation for sessionID.
 func (r *IdleReclaimer) Track(sessionID, allocID string, backend ComputeBackend, idleTimeout time.Duration) {
 	if sessionID == "" || allocID == "" || backend == nil || idleTimeout <= 0 {
@@ -73,6 +83,75 @@ func (r *IdleReclaimer) Track(sessionID, allocID string, backend ComputeBackend,
 		idleAfter:  idleTimeout,
 		lastActive: r.now(),
 	}
+}
+
+// Untrack removes sessionID from idle tracking without releasing its compute.
+// Call this when a previously idle allocation resumes active work (e.g. a new
+// board wake) so ReapOnce cannot tear it down mid-turn.
+func (r *IdleReclaimer) Untrack(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.entries, sessionID)
+}
+
+// Reclaim immediately untracks and releases the allocation for sessionID.
+// Returns nil when sessionID is not tracked.
+func (r *IdleReclaimer) Reclaim(ctx context.Context, sessionID string) error {
+	if sessionID == "" {
+		return nil
+	}
+	r.mu.Lock()
+	entry, ok := r.entries[sessionID]
+	if ok {
+		delete(r.entries, sessionID)
+	}
+	r.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	err := releaseEntry(ctx, entry)
+	if err == nil {
+		computeReclaimedTotal.Inc()
+	}
+	return err
+}
+
+// ReclaimMatching immediately untracks and releases every allocation whose
+// sessionID satisfies match. Returns the number of reclaimed allocations.
+func (r *IdleReclaimer) ReclaimMatching(ctx context.Context, match func(sessionID string) bool) int {
+	if match == nil {
+		return 0
+	}
+	r.mu.Lock()
+	var matched []*trackedAllocation
+	for sid, entry := range r.entries {
+		if match(sid) {
+			matched = append(matched, entry)
+			delete(r.entries, sid)
+		}
+	}
+	r.mu.Unlock()
+
+	reclaimed := 0
+	for _, entry := range matched {
+		if err := releaseEntry(ctx, entry); err == nil {
+			reclaimed++
+		}
+	}
+	if reclaimed > 0 {
+		computeReclaimedTotal.Add(float64(reclaimed))
+	}
+	return reclaimed
+}
+
+func releaseEntry(ctx context.Context, entry *trackedAllocation) error {
+	if entry.backend.Capabilities().SupportsSuspend {
+		return entry.backend.Suspend(ctx, entry.allocID)
+	}
+	return entry.backend.Release(ctx, entry.allocID)
 }
 
 // ReapOnce inspects all tracked allocations and reclaims any that have been
@@ -91,13 +170,7 @@ func (r *IdleReclaimer) ReapOnce(ctx context.Context) int {
 
 	reclaimed := 0
 	for _, entry := range expired {
-		var err error
-		if entry.backend.Capabilities().SupportsSuspend {
-			err = entry.backend.Suspend(ctx, entry.allocID)
-		} else {
-			err = entry.backend.Release(ctx, entry.allocID)
-		}
-		if err == nil {
+		if err := releaseEntry(ctx, entry); err == nil {
 			reclaimed++
 		}
 	}

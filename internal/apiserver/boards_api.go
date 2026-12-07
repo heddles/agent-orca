@@ -95,20 +95,25 @@ type BoardStore interface {
 var _ BoardStore = (*postgresql.Store)(nil)
 
 // BoardMessageEvent is handed to the wake hook after a message is stored.
-type BoardMessageEvent struct {
-	TenantID   string
-	BoardID    string
-	Seq        int64
-	MsgID      string
-	Sender     string   // "<ns>/<agent>"
-	To         []string // agent recipients other than the sender, "<ns>/<name>"
-	Wake       bool     // the sender asked to wake To (default true when To is non-empty)
-	IsNarrowed bool
-}
+type BoardMessageEvent = boards.MessageEvent
 
-// BoardWakeHook schedules wake-on-message (implemented in Stage 5).
+// BoardWakeHook schedules wake-on-message (implemented by *boards.WakeDispatcher).
 type BoardWakeHook interface {
 	MessagePosted(ctx context.Context, ev BoardMessageEvent)
+}
+
+// BoardCloseHook is optionally implemented by a BoardWakeHook to cancel
+// in-flight wakes and tear down persistent board sandboxes when a board closes.
+type BoardCloseHook interface {
+	BoardClosed(ctx context.Context, tenantID, boardID string)
+}
+
+type memberStateUpdater interface {
+	UpdateMemberState(ctx context.Context, boardID, namespace, agent, sandboxName, lastRunID, harnessSession string, lastReadSeq int64) error
+}
+
+type executionWakeFinisher interface {
+	OnExecutionRunTerminal(ctx context.Context, runID string, succeeded bool, reason string, spendDeltaUSD float64)
 }
 
 type boardsBackend struct {
@@ -120,13 +125,14 @@ type boardsBackend struct {
 	now      func() time.Time
 }
 
-// BoardsRuntime bundles the operator-wide Agent Boards cryptographic and
+// BoardsRuntime bundles the operator-wide Agent Boards cryptographic, wake and
 // pub/sub components wired in cmd/main.go and shared between :8082 and :8083.
 type BoardsRuntime struct {
 	Provisioner  *boards.Provisioner
 	CA           *boardcrypto.CA
 	HumanGateway *boards.HumanGateway
 	Notifier     boards.Notifier
+	Wake         *boards.WakeDispatcher
 }
 
 // WithBoards attaches the Agent Boards runtime to UIServer (:8083) so Stage 6
@@ -1136,6 +1142,14 @@ func (s *Server) listBoardMessages(w http.ResponseWriter, r *http.Request, c *bo
 			return
 		}
 	}
+	if len(items) > 0 {
+		if updater, ok := s.boards.store.(memberStateUpdater); ok {
+			lastSeq := items[len(items)-1].Seq
+			if uerr := updater.UpdateMemberState(c.ctx, boardID, c.ns, c.name(), "", "", "", lastSeq); uerr != nil {
+				slog.Warn("updating board member last_read_seq failed", "board", boardID, "agent", c.id(), "err", uerr)
+			}
+		}
+	}
 	maxSeq, err := s.boards.store.MaxBoardSeq(c.ctx, boardID)
 	if err != nil {
 		writeAPIErr(w, err)
@@ -1617,6 +1631,9 @@ func (s *Server) closeBoard(w http.ResponseWriter, c *boardCaller, boardID strin
 	if err := s.boards.store.SetBoardStatus(c.ctx, boardID, postgresql.BoardClosed); err != nil {
 		writeAPIErr(w, err)
 		return
+	}
+	if ch, ok := s.boards.wake.(BoardCloseHook); ok {
+		ch.BoardClosed(c.ctx, c.tenantID, boardID)
 	}
 	writeBoardJSON(w, http.StatusOK, map[string]any{"boardId": boardID, "status": postgresql.BoardClosed})
 }

@@ -198,3 +198,61 @@ func TestDeploymentAndJobPodBackends_SuspendUnsupported(t *testing.T) {
 		t.Fatalf("JobPodBackend.Suspend = %v, want ErrSuspendUnsupported", err)
 	}
 }
+
+type stubReleaseBackend struct {
+	released []string
+}
+
+func (b *stubReleaseBackend) Type() BackendType                 { return BackendTypeSandboxPool }
+func (b *stubReleaseBackend) Capabilities() BackendCapabilities { return BackendCapabilities{} }
+func (b *stubReleaseBackend) Allocate(context.Context, AllocationRequest) (*Allocation, error) {
+	return nil, ErrBackendUnavailable
+}
+func (b *stubReleaseBackend) Bind(context.Context, string, SidecarBinding) error {
+	return ErrBackendUnavailable
+}
+func (b *stubReleaseBackend) Inspect(context.Context, string) (*Allocation, error) {
+	return nil, ErrBackendUnavailable
+}
+func (b *stubReleaseBackend) Suspend(context.Context, string) error { return ErrSuspendUnsupported }
+func (b *stubReleaseBackend) Resume(context.Context, string) (*Allocation, error) {
+	return nil, ErrSuspendUnsupported
+}
+func (b *stubReleaseBackend) Release(_ context.Context, allocID string) error {
+	b.released = append(b.released, allocID)
+	return nil
+}
+
+func TestIdleReclaimer_UntrackReclaimAndReclaimMatching(t *testing.T) {
+	backend := &stubReleaseBackend{}
+	r := NewIdleReclaimer()
+	now := time.Date(2026, 12, 7, 5, 0, 0, 0, time.UTC)
+	r.SetClock(func() time.Time { return now })
+
+	r.Track("board-sandbox:b1/ns/a1", "alloc-1", backend, 5*time.Minute)
+	r.Track("board-sandbox:b1/ns/a2", "alloc-2", backend, 5*time.Minute)
+	r.Track("board-sandbox:b2/ns/a1", "alloc-3", backend, 5*time.Minute)
+
+	// Untrack prevents ReapOnce from releasing an active allocation.
+	r.Untrack("board-sandbox:b2/ns/a1")
+	if r.ActiveCount() != 2 {
+		t.Fatalf("ActiveCount after Untrack = %d, want 2", r.ActiveCount())
+	}
+
+	// ReclaimMatching tears down every entry for board b1 immediately.
+	n := r.ReclaimMatching(context.Background(), func(sid string) bool {
+		return len(sid) >= len("board-sandbox:b1/") && sid[:len("board-sandbox:b1/")] == "board-sandbox:b1/"
+	})
+	if n != 2 || r.ActiveCount() != 0 || len(backend.released) != 2 {
+		t.Fatalf("ReclaimMatching = (%d, active=%d, released=%v), want (2, 0, 2)", n, r.ActiveCount(), backend.released)
+	}
+
+	// Reclaim single tracked entry.
+	r.Track("board-sandbox:b3/ns/a1", "alloc-4", backend, 5*time.Minute)
+	if err := r.Reclaim(context.Background(), "board-sandbox:b3/ns/a1"); err != nil {
+		t.Fatalf("Reclaim: %v", err)
+	}
+	if r.ActiveCount() != 0 || len(backend.released) != 3 || backend.released[2] != "alloc-4" {
+		t.Fatalf("Reclaim state = (active=%d, released=%v)", r.ActiveCount(), backend.released)
+	}
+}

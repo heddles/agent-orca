@@ -47,13 +47,15 @@ import (
 // The sandbox lives in the gateway's namespace, so the router is addressed by
 // its fully qualified Service name and admits the run's supervisor pod.
 
+const defaultClusterDomain = "cluster.local"
+
 // sandboxRouterHost is the router Service hostname as seen from the sandbox
 // namespace. It is fully qualified so it does not depend on the supervisor's
 // DNS search path, and the sandbox policy pins egress to exactly this name.
 func (r *AgentRunReconciler) sandboxRouterHost(run *agentorcav1alpha1.AgentRun) string {
 	domain := r.ClusterDomain
 	if domain == "" {
-		domain = "cluster.local"
+		domain = defaultClusterDomain
 	}
 	return "agentorca-router-" + run.Name + "." + run.Namespace + ".svc." + domain
 }
@@ -146,6 +148,9 @@ func sandboxRunLabels(run *agentorcav1alpha1.AgentRun) map[string]string {
 			openshell.LabelWorkflowNamespace: run.Namespace,
 		}
 	}
+	if isPersistentBoardSandbox(run) {
+		return openshell.BoardSandboxLabels(run.Spec.Board.BoardID, run.Namespace, run.Spec.AgentRef)
+	}
 	return map[string]string{
 		openshell.LabelRunName:      security.SafeLabelValue(run.Name),
 		openshell.LabelRunNamespace: run.Namespace,
@@ -153,7 +158,8 @@ func sandboxRunLabels(run *agentorcav1alpha1.AgentRun) map[string]string {
 }
 
 // sandboxProviderOwner names who owns the run's credential providers on the
-// gateway: the run, or the workflow whose sandbox it shares.
+// gateway: the run, the persistent board sandbox, or the workflow whose sandbox
+// it shares.
 func sandboxProviderOwner(run *agentorcav1alpha1.AgentRun) string {
 	if ref := run.Spec.WorkflowSandbox; ref != nil {
 		if !ref.Fresh {
@@ -162,6 +168,9 @@ func sandboxProviderOwner(run *agentorcav1alpha1.AgentRun) string {
 		if ref.ProviderOwner != "" {
 			return ref.ProviderOwner
 		}
+	}
+	if isPersistentBoardSandbox(run) {
+		return "board-" + run.Spec.Board.SandboxName
 	}
 	return run.Name
 }
@@ -372,8 +381,8 @@ func (r *AgentRunReconciler) checkSandboxProgress(ctx context.Context, run *agen
 // instead of leaking the credential. Other failures are logged and recorded as
 // an event: a gateway outage must not block a run's finalizer.
 func (r *AgentRunReconciler) deleteRunProviders(ctx context.Context, run *agentorcav1alpha1.AgentRun) (retry bool) {
-	if run.Spec.WorkflowSandbox != nil {
-		return false // workflow credential providers live until the workflow ends
+	if run.Spec.WorkflowSandbox != nil || isPersistentBoardSandbox(run) {
+		return false // workflow and persistent board credential providers live until reclaim/close
 	}
 	if r.Sandboxes == nil || run.Status.RouterPodName == "" {
 		return false // not a split-pod run, so it never had a sandbox
@@ -403,6 +412,9 @@ func (r *AgentRunReconciler) deleteRunSandbox(ctx context.Context, run *agentorc
 		if !ref.Fresh || run.Status.ContinuationRunRef != "" {
 			return // shared sandboxes and fresh clarification chains stay alive
 		}
+	}
+	if isPersistentBoardSandbox(run) {
+		return // persistent per-(board, agent) sandboxes stay idle until IdleReclaimer TTL or board_close
 	}
 	if run.Status.SandboxName == "" || r.Sandboxes == nil {
 		return

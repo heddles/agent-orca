@@ -476,12 +476,19 @@ func hasRecipientKey(keys []postgresql.BoardWrappedKey, recipientID string) bool
 type fakeWakeHook struct {
 	mu     sync.Mutex
 	events []BoardMessageEvent
+	closed []string
 }
 
 func (w *fakeWakeHook) MessagePosted(_ context.Context, ev BoardMessageEvent) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.events = append(w.events, ev)
+}
+
+func (w *fakeWakeHook) BoardClosed(_ context.Context, tenantID, boardID string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.closed = append(w.closed, tenantID+"/"+boardID)
 }
 
 type fakeBoardExecStore struct {
@@ -966,9 +973,15 @@ func TestBoardsAPI_CreateListGetCloseBoard(t *testing.T) {
 		t.Fatalf("non-member closeBoard must be 404, got %d", r.Code)
 	}
 
-	// Close board as alice -> 200; closing again -> 409.
+	// Close board as alice -> 200 and triggers BoardCloseHook; closing again -> 409.
 	if r := f.do(http.MethodPost, "/boards/"+created.ID+"/close", boardTokA, boardRunA, nil); r.Code != http.StatusOK {
 		t.Fatalf("closeBoard: %d %s", r.Code, r.Body.String())
+	}
+	f.wake.mu.Lock()
+	closedGot := append([]string(nil), f.wake.closed...)
+	f.wake.mu.Unlock()
+	if want := created.TenantID + "/" + created.ID; len(closedGot) != 1 || closedGot[0] != want {
+		t.Fatalf("BoardCloseHook closed = %v, want [%s]", closedGot, want)
 	}
 	if r := f.do(http.MethodPost, "/boards/"+created.ID+"/close", boardTokA, boardRunA, nil); r.Code != http.StatusConflict {
 		t.Fatalf("re-closeBoard: got %d, want 409", r.Code)
