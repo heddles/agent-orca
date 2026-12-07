@@ -1031,6 +1031,7 @@ func main() {
 	// Start the external API server (port 8084) for enterprise integrations.
 	externalAPI := apiserver.NewExternalAPIServer(k8sClient, mgr.GetClient(), externalAuth, stateConfig.Backend != "", stateStore) //nolint:lll
 	externalAPI.SetDispatcher(dispatcher)
+	externalAPI.WithBoardsUI(uiAPI)
 	if pgStore != nil {
 		externalAPI.WithFeedbackStore(pgStore)
 	}
