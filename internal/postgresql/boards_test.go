@@ -75,6 +75,21 @@ func TestBoardStore_FailsClosedWithoutScope(t *testing.T) {
 	if _, err := s.ReserveWake(ctx, WakeRequest{}); !errors.Is(err, ErrNoTenantScope) {
 		t.Errorf("ReserveWake: %v", err)
 	}
+	if _, err := s.ListBoardsForMember(ctx, "ns", "a", BoardFilter{}); !errors.Is(err, ErrNoTenantScope) {
+		t.Errorf("ListBoardsForMember: %v", err)
+	}
+	if _, err := s.MessageKeys(ctx, "b", []string{"m1"}); !errors.Is(err, ErrNoTenantScope) {
+		t.Errorf("MessageKeys: %v", err)
+	}
+	if _, err := s.ListReadableArtifacts(ctx, "b", "agent:ns/a"); !errors.Is(err, ErrNoTenantScope) {
+		t.Errorf("ListReadableArtifacts: %v", err)
+	}
+	if _, err := s.ArtifactKeys(ctx, "b", "a", 1); !errors.Is(err, ErrNoTenantScope) {
+		t.Errorf("ArtifactKeys: %v", err)
+	}
+	if _, _, err := s.InviteBoardMember(ctx, "b", BoardMember{}, "agent:ns/a", nil, nil); !errors.Is(err, ErrNoTenantScope) {
+		t.Errorf("InviteBoardMember: %v", err)
+	}
 }
 
 func TestBoardCAKeys_PlatformOnly(t *testing.T) {

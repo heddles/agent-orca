@@ -97,6 +97,8 @@ type Server struct {
 	// tokenCache caches positive TokenReview outcomes keyed by SHA-256(token)
 	// for tokenReviewCacheTTL to prevent TokenReview QPS spikes on :8082.
 	tokenCache sync.Map
+	// boards backs the Agent Boards API (boards_api.go). nil answers 503.
+	boards *boardsBackend
 }
 
 // New creates a new API server.
@@ -121,6 +123,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/agentrun/", s.handleAgentRun)
 	mux.HandleFunc("/workflow/", s.handleWorkflow)
 	mux.HandleFunc("/knowledgebase/", s.handleKnowledgeBase)
+	mux.HandleFunc("/identity/", s.handleIdentity)
+	mux.HandleFunc("/boards", s.handleBoards)
+	mux.HandleFunc("/boards/", s.handleBoards)
 	return requestTimeoutMiddleware(mux, internalAPIRequestTimeout)
 }
 

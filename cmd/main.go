@@ -34,6 +34,7 @@ import (
 	// to ensure that exec-entrypoint and run can make use of them.
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
+	"github.com/redis/go-redis/v9"
 	authv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -55,6 +56,7 @@ import (
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/acpfs"
 	"github.com/heddles/agent-orca/internal/apiserver"
+	"github.com/heddles/agent-orca/internal/boards"
 	"github.com/heddles/agent-orca/internal/compute"
 	"github.com/heddles/agent-orca/internal/connections"
 	"github.com/heddles/agent-orca/internal/controller"
@@ -759,11 +761,19 @@ func main() {
 
 	// Start the internal API server (port 8082) for agent-to-agent communication.
 	internalAPI := apiserver.New(k8sClient, mgr.GetClient()).WithStateStore(stateStore)
+	connKeyring := loadConnectionKeyring()
 	// Per-user MCP connections (docs/mcp-oauth.md): the service behind the UI
 	// endpoints and the router-facing token endpoint. nil leaves both off.
-	connService := newConnectionService(pgStore)
+	connService := newConnectionService(pgStore, connKeyring)
 	if connService != nil {
 		internalAPI.WithMCPTokens(connService)
+	}
+	// Agent Boards: requires PostgreSQL and connections.Keyring (private keys
+	// are never stored unsealed). When either is absent or CA bootstrap fails,
+	// boards stay off (:8082 returns 503) and all other features work normally.
+	boardsRT := initBoards(context.Background(), pgStore, connKeyring, stateConfig)
+	if boardsRT != nil {
+		internalAPI.WithBoards(pgStore, boardsRT.Provisioner, boardsRT.CA, boardsRT.Notifier, nil)
 	}
 	// Tool-call approvals (Tool.spec.sideEffect) need the PostgreSQL store; without
 	// it routers asking for one get 503 and the gated tool call is refused.
@@ -963,6 +973,9 @@ func main() {
 	}
 	if uiOIDC != nil {
 		uiAPI.SetOIDCLogin(uiOIDC)
+	}
+	if boardsRT != nil {
+		uiAPI.WithBoards(boardsRT)
 	}
 	if connService != nil {
 		uiAPI.SetConnections(connService, pgStore, oidcCookieSecure)
@@ -1431,24 +1444,85 @@ func addConnectionLifecycle(mgr manager.Manager, svc *connections.Service, platf
 	return mgr.Add(life)
 }
 
+// loadConnectionKeyring loads the shared AEAD keyring from CONNECTION_KEY_DIR
+// (mounted from database.connectionKeySecret). Returns nil when unconfigured
+// or unreadable so features that seal private keys degrade gracefully.
+func loadConnectionKeyring() *connections.Keyring {
+	dir := os.Getenv("CONNECTION_KEY_DIR")
+	if dir == "" {
+		return nil
+	}
+	keys, err := connections.LoadKeyringDir(dir)
+	if err != nil {
+		setupLog.Error(err, "Cannot load connection keyring")
+		return nil
+	}
+	return keys
+}
+
+// initBoards bootstraps the Agent Boards Provisioner, Board CA, ephemeral
+// HumanGateway, and Redis/in-memory wakeup Notifier. Missing PostgreSQL or
+// keyring disables boards cleanly without affecting non-board features.
+func initBoards(
+	ctx context.Context,
+	pgStore *postgresql.Store,
+	keyring *connections.Keyring,
+	stateConfig state.Config,
+) *apiserver.BoardsRuntime {
+	if pgStore == nil {
+		setupLog.Info("Agent Boards disabled: PostgreSQL store is not configured")
+		return nil
+	}
+	if keyring == nil {
+		setupLog.Info("Agent Boards disabled: no connection keyring configured (database.connectionKeySecret)")
+		return nil
+	}
+	prov, err := boards.NewProvisioner(keyring, pgStore)
+	if err != nil {
+		setupLog.Error(err, "Agent Boards disabled: cannot initialize key provisioner")
+		return nil
+	}
+	ca, err := prov.EnsureCA(postgresql.WithPlatform(ctx))
+	if err != nil {
+		setupLog.Error(err, "Agent Boards disabled: cannot bootstrap Board CA")
+		return nil
+	}
+	humanGW, err := boards.NewHumanGateway(ca)
+	if err != nil {
+		setupLog.Error(err, "Agent Boards disabled: cannot initialize human gateway")
+		return nil
+	}
+	var notifier boards.Notifier = boards.NewMemNotifier()
+	useRedis := false
+	if stateConfig.Backend == "redis" && stateConfig.RedisURL != "" {
+		if opts, rerr := state.ParseRedisURL(stateConfig.RedisURL); rerr == nil {
+			notifier = boards.NewRedisNotifier(redis.NewClient(opts))
+			useRedis = true
+		} else {
+			setupLog.Error(rerr, "Agent Boards Redis notifier disabled, falling back to in-memory notifier")
+		}
+	}
+	setupLog.Info("Agent Boards enabled", "caKeyId", ca.KeyID, "redisNotifier", useRedis)
+	return &apiserver.BoardsRuntime{
+		Provisioner:  prov,
+		CA:           ca,
+		HumanGateway: humanGW,
+		Notifier:     notifier,
+	}
+}
+
 // newConnectionService builds the per-user MCP connection service
 // (docs/mcp-oauth.md). It needs the PostgreSQL store and a key-encryption key:
 // CONNECTION_KEY_DIR is a directory mounted from the Secret named by
 // database.connectionKeySecret. Anything missing leaves the feature off: the
 // endpoints answer 503 and per-user servers get no token.
-func newConnectionService(pgStore *postgresql.Store) *connections.Service {
-	dir := os.Getenv("CONNECTION_KEY_DIR")
-	if dir == "" {
-		setupLog.Info("per-user MCP connections are off: no connection key configured (database.connectionKeySecret)")
+func newConnectionService(pgStore *postgresql.Store, keys *connections.Keyring) *connections.Service {
+	if keys == nil {
+		setupLog.Info("Per-user MCP connections are off: no connection key configured (database.connectionKeySecret)")
 		return nil
 	}
 	if pgStore == nil {
-		setupLog.Info("per-user MCP connections are off: they need the PostgreSQL store")
-		return nil
-	}
-	keys, err := connections.LoadKeyringDir(dir)
-	if err != nil {
-		setupLog.Error(err, "Per-user MCP connections are off: cannot load the connection keys")
+		setupLog.Info("Per-user MCP connections are off: they need the PostgreSQL store")
 		return nil
 	}
 	redirect := os.Getenv("CONNECTION_REDIRECT_URI")

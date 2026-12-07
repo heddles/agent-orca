@@ -1015,3 +1015,226 @@ func (s *Store) ListBoardWakes(ctx context.Context, boardID string, limit int) (
 	})
 	return out, err
 }
+
+// ListBoardsForMember lists boards the agent is a member of, newest activity first.
+func (s *Store) ListBoardsForMember(ctx context.Context, namespace, agent string, f BoardFilter) ([]Board, error) {
+	var out []Board
+	err := s.scoped(ctx, func(tx dbtx, scope string) error {
+		q := `SELECT ` + boardCols + ` FROM boards b WHERE EXISTS (
+			SELECT 1 FROM board_members m WHERE m.board_id = b.id AND m.namespace = $1 AND m.agent_name = $2)`
+		args := []any{namespace, agent}
+		add := func(v any) string { args = append(args, v); return fmt.Sprintf("$%d", len(args)) }
+		if cond, ok := tenantFilter(scope, f.TenantID, add); ok {
+			q += " AND b." + cond
+		}
+		if f.Status != "" {
+			q += " AND b.status = " + add(f.Status)
+		}
+		limit := f.Limit
+		if limit <= 0 || limit > 500 {
+			limit = 100
+		}
+		q += " ORDER BY b.updated_at DESC LIMIT " + add(limit)
+		rows, err := tx.QueryContext(ctx, q, args...)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			b, err := scanBoard(rows)
+			if err != nil {
+				return err
+			}
+			out = append(out, *b)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// MessageKeys returns every stored wrapped key of the given messages, keyed by
+// msg ID. A reader needs the whole set: the sender's signature covers it.
+func (s *Store) MessageKeys(ctx context.Context, boardID string, msgIDs []string) (map[string][]BoardWrappedKey, error) {
+	out := map[string][]BoardWrappedKey{}
+	if len(msgIDs) == 0 {
+		return out, nil
+	}
+	err := s.scoped(ctx, func(tx dbtx, _ string) error {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT msg_id, recipient_id, kem_id, key_version, wrapped_dek
+			FROM board_message_keys WHERE board_id = $1 AND msg_id = ANY($2) ORDER BY msg_id, recipient_id`,
+			boardID, pgTextArray(msgIDs))
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var id string
+			var k BoardWrappedKey
+			var kem int
+			if err := rows.Scan(&id, &k.RecipientID, &kem, &k.KeyVersion, &k.WrappedDEK); err != nil {
+				return err
+			}
+			k.KEMID = uint16(kem)
+			out[id] = append(out[id], k)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// ArtifactMeta is an artifact version without its ciphertext.
+type ArtifactMeta struct {
+	Name            string
+	Version         int32
+	ContentType     string
+	SizeBytes       int64
+	PlaintextSHA384 string
+	IsNarrowed      bool
+	MsgID           string
+	CreatedAt       time.Time
+}
+
+// ListReadableArtifacts lists the artifact versions recipientID holds a key for.
+func (s *Store) ListReadableArtifacts(ctx context.Context, boardID, recipientID string) ([]ArtifactMeta, error) {
+	var out []ArtifactMeta
+	err := s.scoped(ctx, func(tx dbtx, _ string) error {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT a.name, a.version, a.content_type, a.size_bytes, a.plaintext_sha384, a.is_narrowed, a.msg_id, a.created_at
+			FROM board_artifacts a
+			JOIN board_artifact_keys k ON k.board_id = a.board_id AND k.name = a.name AND k.version = a.version
+			WHERE a.board_id = $1 AND k.recipient_id = $2 ORDER BY a.name, a.version`, boardID, recipientID)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var m ArtifactMeta
+			if err := rows.Scan(&m.Name, &m.Version, &m.ContentType, &m.SizeBytes, &m.PlaintextSHA384, &m.IsNarrowed, &m.MsgID, &m.CreatedAt); err != nil {
+				return err
+			}
+			out = append(out, m)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// ArtifactKeys returns every stored wrapped key of one artifact version.
+func (s *Store) ArtifactKeys(ctx context.Context, boardID, name string, version int32) ([]BoardWrappedKey, error) {
+	var out []BoardWrappedKey
+	err := s.scoped(ctx, func(tx dbtx, _ string) error {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT recipient_id, kem_id, key_version, wrapped_dek FROM board_artifact_keys
+			WHERE board_id = $1 AND name = $2 AND version = $3 ORDER BY recipient_id`, boardID, name, version)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var k BoardWrappedKey
+			var kem int
+			if err := rows.Scan(&k.RecipientID, &kem, &k.KeyVersion, &k.WrappedDEK); err != nil {
+				return err
+			}
+			k.KEMID = uint16(kem)
+			out = append(out, k)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// ArtifactRewrap is a re-wrapped key for one artifact version.
+type ArtifactRewrap struct {
+	Name    string
+	Version int32
+	Key     BoardWrappedKey
+}
+
+// InviteBoardMember adds a member and stores the history re-wraps in one
+// transaction. granterRecipientID is the inviter's (unversioned) recipient ID:
+// the store inserts a re-wrap only for non-narrowed items the inviter itself
+// holds a key for, so a grant can never reach beyond what the inviter can read.
+// It returns how many message and artifact keys were stored.
+func (s *Store) InviteBoardMember(ctx context.Context, boardID string, m BoardMember, granterRecipientID string,
+	msgKeys map[string]BoardWrappedKey, artKeys []ArtifactRewrap) (msgs, arts int, err error) {
+	err = s.scoped(ctx, func(tx dbtx, _ string) error {
+		b, err := scanBoard(tx.QueryRowContext(ctx, `SELECT `+boardCols+` FROM boards WHERE id = $1 FOR SHARE`, boardID))
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrBoardNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if b.Status != BoardOpen {
+			return ErrBoardClosed
+		}
+		if err := insertMember(ctx, tx, b.TenantID, boardID, m); err != nil {
+			return err
+		}
+		for msgID, k := range msgKeys {
+			res, err := tx.ExecContext(ctx, `
+				INSERT INTO board_message_keys (board_id, msg_id, tenant_id, recipient_id, kem_id, key_version, wrapped_dek)
+				SELECT m.board_id, m.msg_id, m.tenant_id, $3, $4, $5, $6 FROM board_messages m
+				WHERE m.board_id = $1 AND m.msg_id = $2 AND NOT m.is_narrowed
+				  AND EXISTS (SELECT 1 FROM board_message_keys g WHERE g.board_id = m.board_id AND g.msg_id = m.msg_id AND g.recipient_id = $7)
+				ON CONFLICT DO NOTHING`,
+				boardID, msgID, k.RecipientID, int(k.KEMID), k.KeyVersion, k.WrappedDEK, granterRecipientID)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				var already bool
+				if err := tx.QueryRowContext(ctx, `
+					SELECT EXISTS (
+						SELECT 1 FROM board_messages m
+						WHERE m.board_id = $1 AND m.msg_id = $2 AND NOT m.is_narrowed
+						  AND EXISTS (SELECT 1 FROM board_message_keys g WHERE g.board_id = m.board_id AND g.msg_id = m.msg_id AND g.recipient_id = $3)
+						  AND EXISTS (SELECT 1 FROM board_message_keys t WHERE t.board_id = m.board_id AND t.msg_id = m.msg_id AND t.recipient_id = $4)
+					)`, boardID, msgID, granterRecipientID, k.RecipientID).Scan(&already); err != nil {
+					return err
+				}
+				if !already {
+					return fmt.Errorf("%w: message %s cannot be re-wrapped", ErrBoardNotFound, msgID)
+				}
+				continue
+			}
+			msgs++
+		}
+		for _, a := range artKeys {
+			res, err := tx.ExecContext(ctx, `
+				INSERT INTO board_artifact_keys (board_id, name, version, tenant_id, recipient_id, kem_id, key_version, wrapped_dek)
+				SELECT x.board_id, x.name, x.version, x.tenant_id, $4, $5, $6, $7 FROM board_artifacts x
+				WHERE x.board_id = $1 AND x.name = $2 AND x.version = $3 AND NOT x.is_narrowed
+				  AND EXISTS (SELECT 1 FROM board_artifact_keys g WHERE g.board_id = x.board_id AND g.name = x.name
+				              AND g.version = x.version AND g.recipient_id = $8)
+				ON CONFLICT DO NOTHING`,
+				boardID, a.Name, a.Version, a.Key.RecipientID, int(a.Key.KEMID), a.Key.KeyVersion, a.Key.WrappedDEK, granterRecipientID)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				var already bool
+				if err := tx.QueryRowContext(ctx, `
+					SELECT EXISTS (
+						SELECT 1 FROM board_artifacts x
+						WHERE x.board_id = $1 AND x.name = $2 AND x.version = $3 AND NOT x.is_narrowed
+						  AND EXISTS (SELECT 1 FROM board_artifact_keys g WHERE g.board_id = x.board_id AND g.name = x.name
+						              AND g.version = x.version AND g.recipient_id = $4)
+						  AND EXISTS (SELECT 1 FROM board_artifact_keys t WHERE t.board_id = x.board_id AND t.name = x.name
+						              AND t.version = x.version AND t.recipient_id = $5)
+					)`, boardID, a.Name, a.Version, granterRecipientID, a.Key.RecipientID).Scan(&already); err != nil {
+					return err
+				}
+				if !already {
+					return fmt.Errorf("%w: artifact %s@%d cannot be re-wrapped", ErrBoardNotFound, a.Name, a.Version)
+				}
+				continue
+			}
+			arts++
+		}
+		return nil
+	})
+	return msgs, arts, err
+}

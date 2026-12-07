@@ -96,3 +96,11 @@ func ParseKEMPrivateKey(kemID uint16, b []byte) (hpke.PrivateKey, error) {
 	}
 	return kem.NewPrivateKey(b)
 }
+
+// ValidateVerifyKey reports whether pub is a well-formed ML-DSA-87 public key.
+func ValidateVerifyKey(pub []byte) error {
+	if _, err := mldsa.NewPublicKey(mldsa.MLDSA87(), pub); err != nil {
+		return fmt.Errorf("boardcrypto: bad ML-DSA-87 public key: %w", err)
+	}
+	return nil
+}
