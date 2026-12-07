@@ -27,6 +27,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -530,6 +531,7 @@ func (s *Store) GetBoard(ctx context.Context, boardID string) (*Board, error) {
 type BoardFilter struct {
 	TenantID     string
 	Namespace    string
+	Namespaces   []string
 	Status       string
 	RootRunID    string
 	WorkflowName string
@@ -545,6 +547,13 @@ func (s *Store) ListBoards(ctx context.Context, f BoardFilter) ([]Board, error) 
 		add := func(v any) string { args = append(args, v); return fmt.Sprintf("$%d", len(args)) }
 		if cond, ok := tenantFilter(scope, f.TenantID, add); ok {
 			q += " AND " + cond
+		}
+		if len(f.Namespaces) > 0 {
+			ph := make([]string, len(f.Namespaces))
+			for i, ns := range f.Namespaces {
+				ph[i] = add(ns)
+			}
+			q += " AND namespace IN (" + strings.Join(ph, ", ") + ")"
 		}
 		if f.Namespace != "" {
 			q += " AND namespace = " + add(f.Namespace)

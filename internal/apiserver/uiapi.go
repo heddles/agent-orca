@@ -108,6 +108,8 @@ type UIServer struct {
 	// boards holds the Agent Boards CA, provisioner, human gateway, and notifier
 	// when Postgres and the connection keyring are both configured.
 	boards *BoardsRuntime
+	// boardStore overrides pgStore for /api/boards (tests); nil means pgStore.
+	boardStore uiBoardStore
 	// inboundSeen spaces out writes about refused requests, per connection.
 	inboundSeen sync.Map
 	// approvals overrides the approvals store (tests); nil means pgStore.
@@ -297,10 +299,11 @@ func (s *UIServer) Handler() http.Handler {
 	s.registerScheduleRoutes(mux)
 	s.registerConnectionRoutes(mux)
 	s.registerWidgetKeyRoutes(mux)
+	s.registerBoardRoutes(mux)
 	if s.oidcLogin != nil {
 		s.oidcLogin.Register(mux)
 	}
-	api := corsMiddleware(requestTimeoutMiddleware(instrument("ui", s.requireAuth(mux)), uiAPIRequestTimeout))
+	api := corsMiddleware(uiRequestTimeoutMiddleware(instrument("ui", s.requireAuth(mux)), uiAPIRequestTimeout))
 	// The chat widget's endpoints are called by other sites' pages, so they have
 	// their own CORS (per key) and no session: see widget_public.go.
 	widget := requestTimeoutMiddleware(instrument("widget", s.widgetMux()), widgetRequestTimeout)

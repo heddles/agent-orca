@@ -31,11 +31,17 @@ vi.mock('../api/sse', async (orig) => ({
   subscribeToRunStream: vi.fn(() => () => {}),
 }))
 
+const mockListBoards = vi.fn(async (_filter?: unknown) => [] as Array<{ id: string; namespace: string; topic: string; status: string }>)
+vi.mock('../api/boards', () => ({ listBoards: (filter?: unknown) => mockListBoards(filter) }))
+
 import { getWorkflow, retryWorkflowStep } from '../api/sse'
 import { WorkflowView } from './WorkflowView'
 
 describe('WorkflowView loops', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockListBoards.mockResolvedValue([])
+  })
 
   it('shows the loop, its pass count and its exit condition', async () => {
     render(<WorkflowView name="wf" namespace="default" />)
@@ -68,5 +74,13 @@ describe('WorkflowView loops', () => {
     render(<WorkflowView name="wf" namespace="default" />)
     await userEvent.click(await screen.findByRole('button', { name: 'Retry step' }))
     expect(retryWorkflowStep).toHaveBeenCalledWith('default', 'wf', 'merge')
+  })
+
+  it('links related workflow boards when present', async () => {
+    mockListBoards.mockResolvedValue([{ id: 'brd-wf-1', namespace: 'default', topic: 'Workflow collaboration', status: 'open' }])
+    render(<WorkflowView name="wf" namespace="default" />)
+    const link = await screen.findByRole('link', { name: 'Workflow collaboration (open)' })
+    expect(link).toHaveAttribute('href', '/boards/default/brd-wf-1')
+    expect(mockListBoards).toHaveBeenCalledWith({ namespace: 'default', workflowName: 'wf' })
   })
 })

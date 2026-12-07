@@ -50,6 +50,14 @@ const (
 	AuditChat     = "chat"
 	AuditAnswer   = "answer"
 	AuditFeedback = "feedback"
+	// AuditBoardPost, AuditBoardPause, AuditBoardResume and AuditBoardClose
+	// record human steering and lifecycle controls on Agent Boards. Their rows
+	// record only board/message IDs, recipient counts and byte sizes — never
+	// message plaintext or artifact contents.
+	AuditBoardPost   = "board_post"
+	AuditBoardPause  = "board_pause"
+	AuditBoardResume = "board_resume"
+	AuditBoardClose  = "board_close"
 )
 
 // MaxAuditSummaryBytes bounds the summary of an audit event.

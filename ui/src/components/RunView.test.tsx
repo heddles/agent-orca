@@ -23,6 +23,8 @@ vi.mock('./TraceAccordion', () => ({
   TraceAccordion: ({ entries }: { entries: TraceEntry[] }) => <ul>{entries.map((e) => <li key={e.id}>entry:{e.event.type}</li>)}</ul>,
 }))
 vi.mock('./FeedbackThumbs', () => ({ FeedbackThumbs: () => null, useRunFeedback: () => undefined }))
+const mockListBoards = vi.fn()
+vi.mock('../api/boards', () => ({ listBoards: (...args: unknown[]) => mockListBoards(...args) }))
 
 import { RunView } from './RunView'
 
@@ -38,6 +40,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   live = [routing]
   mockGetRun.mockResolvedValue({ name: 'r1', namespace: 'ns', agentRef: 'a', phase: 'Succeeded', input: 'hi', spendUSD: '', routingDecisions: [] })
+  mockListBoards.mockResolvedValue([])
 })
 
 describe('RunView execution trace', () => {
@@ -67,5 +70,13 @@ describe('RunView execution trace', () => {
     mockArchived.mockRejectedValue(new Error('404'))
     await openTrace()
     expect(await screen.findByRole('note')).toHaveTextContent(/no longer has a detailed trace/)
+  })
+
+  it('links related agent boards for the run when present', async () => {
+    mockListBoards.mockResolvedValue([{ id: 'brd-9', namespace: 'ns', topic: 'Debug DB timeout', status: 'open' }])
+    render(<MemoryRouter><RunView runId="r1" namespace="ns" /></MemoryRouter>)
+    const link = await screen.findByRole('link', { name: 'Debug DB timeout (open)' })
+    expect(link).toHaveAttribute('href', '/boards/ns/brd-9')
+    expect(mockListBoards).toHaveBeenCalledWith({ namespace: 'ns', rootRunId: 'r1' })
   })
 })
