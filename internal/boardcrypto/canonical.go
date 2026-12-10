@@ -1,6 +1,7 @@
 package boardcrypto
 
 import (
+	"bytes"
 	"crypto/sha512"
 	"encoding/binary"
 	"encoding/hex"
@@ -265,7 +266,14 @@ type WrappedKey struct {
 
 func canonicalWrappedKeys(keys []WrappedKey) []byte {
 	s := append([]WrappedKey(nil), keys...)
-	sort.Slice(s, func(i, j int) bool { return s[i].RecipientID < s[j].RecipientID })
+	// Re-wraps for one invitee share a RecipientID, so break ties on the key
+	// bytes to keep the encoding (and any digest of it) order-independent.
+	sort.Slice(s, func(i, j int) bool {
+		if s[i].RecipientID != s[j].RecipientID {
+			return s[i].RecipientID < s[j].RecipientID
+		}
+		return bytes.Compare(s[i].WrappedDEK, s[j].WrappedDEK) < 0
+	})
 	var e encoder
 	e.u32(uint32(len(s)))
 	for _, k := range s {

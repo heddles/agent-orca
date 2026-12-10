@@ -105,6 +105,9 @@ type UIServer struct {
 	// inboundKeys seals channel credentials entered in the UI; nil when the
 	// connection encryption key is not set up.
 	inboundKeys *connections.Keyring
+	// boards holds the Agent Boards CA, provisioner, human gateway, and notifier
+	// when Postgres and the connection keyring are both configured.
+	boards *BoardsRuntime
 	// inboundSeen spaces out writes about refused requests, per connection.
 	inboundSeen sync.Map
 	// approvals overrides the approvals store (tests); nil means pgStore.

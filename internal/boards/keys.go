@@ -367,3 +367,13 @@ func (g *HumanGateway) CertFor(tenantID string) (*boardcrypto.BoardIdentityCert,
 	g.certs[tenantID] = c
 	return c, nil
 }
+
+// LookupAgentKEMCert returns an agent's KEM cert at a version (0 = active)
+// without provisioning anything.
+func (p *Provisioner) LookupAgentKEMCert(ctx context.Context, tenantID, namespace, agent string, version int32) (*boardcrypto.BoardIdentityCert, error) {
+	row, err := p.store.GetAgentKEMKey(ctx, tenantID, namespace, agent, version)
+	if err != nil {
+		return nil, err
+	}
+	return boardcrypto.DecodeCert(row.CertBytes)
+}

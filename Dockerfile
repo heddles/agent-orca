@@ -22,6 +22,8 @@ COPY cmd/*.go cmd/
 COPY internal/acpfs/ internal/acpfs/
 COPY internal/agentrefs/ internal/agentrefs/
 COPY internal/apiserver/ internal/apiserver/
+COPY internal/boardcrypto/ internal/boardcrypto/
+COPY internal/boards/ internal/boards/
 COPY internal/checkpoint/ internal/checkpoint/
 COPY internal/compute/ internal/compute/
 COPY internal/connections/ internal/connections/
