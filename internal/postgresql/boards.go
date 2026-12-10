@@ -994,6 +994,41 @@ func (s *Store) CompleteWake(ctx context.Context, wakeID, status, reason string)
 	})
 }
 
+// MissedWake is a message that was coalesced into a wake whose run ended
+// without reading it.
+type MissedWake struct {
+	Seq        int64
+	MsgID      string
+	SenderType string
+	SenderID   string
+}
+
+// MissedWake returns the newest message coalesced into wake wakeID that the
+// woken member has still not read, or nil.
+func (s *Store) MissedWake(ctx context.Context, wakeID string) (*MissedWake, error) {
+	var out *MissedWake
+	err := s.scoped(ctx, func(tx dbtx, _ string) error {
+		var m MissedWake
+		err := tx.QueryRowContext(ctx, `
+			SELECT msg.seq, msg.msg_id, msg.sender_type, msg.sender_id
+			FROM board_wakes done
+			JOIN board_wakes w ON w.board_id = done.board_id AND w.namespace = done.namespace
+				AND w.agent_name = done.agent_name AND w.status = 'coalesced' AND w.created_at >= done.created_at
+			JOIN board_messages msg ON msg.board_id = w.board_id AND msg.msg_id = w.trigger_msg_id
+			JOIN board_members mm ON mm.board_id = w.board_id AND mm.namespace = w.namespace AND mm.agent_name = w.agent_name
+			WHERE done.id = $1 AND msg.seq > mm.last_read_seq
+			ORDER BY msg.seq DESC LIMIT 1`, wakeID).Scan(&m.Seq, &m.MsgID, &m.SenderType, &m.SenderID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err == nil {
+			out = &m
+		}
+		return err
+	})
+	return out, err
+}
+
 // ListBoardWakes returns recent wakes for a board, newest first.
 func (s *Store) ListBoardWakes(ctx context.Context, boardID string, limit int) ([]BoardWake, error) {
 	if limit <= 0 || limit > 500 {

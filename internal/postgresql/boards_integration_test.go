@@ -71,3 +71,43 @@ func TestBoards_RLSNarrowingAndWakeGate_Integration(t *testing.T) {
 		t.Fatalf("closed board: %v", err)
 	}
 }
+
+// Runs only with AGENTORCA_TEST_POSTGRES_DSN (see appStore).
+func TestBoards_MissedWake_Integration(t *testing.T) {
+	store, _ := appStore(t)
+	ctx := WithTenant(context.Background(), "tnt_01960000-0000-7000-8000-000000000033")
+	if _, err := store.CreateBoard(ctx, Board{ID: "board-missed", Namespace: "ns", Topic: "t", Kind: "task", CreatedByType: "agent", CreatedByID: "ns/alice", MaxWakes: 5},
+		[]BoardMember{{Namespace: "ns", AgentName: "alice", AddedBy: "ns/alice"}, {Namespace: "ns", AgentName: "bob", AddedBy: "ns/alice"}}); err != nil {
+		t.Fatal(err)
+	}
+	post := func(msgID string) {
+		t.Helper()
+		if _, err := store.AppendBoardMessage(ctx, "board-missed", BoardMessage{MsgID: msgID, SenderType: "agent", SenderID: "ns/alice", RecipientsHash: "h",
+			CanonicalHeader: []byte{1}, Ciphertext: []byte{2}, Signature: []byte{3}, SenderCert: []byte{4}}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wake := func(wakeID, msgID, want string) {
+		t.Helper()
+		w, err := store.ReserveWake(ctx, WakeRequest{WakeID: wakeID, BoardID: "board-missed", Namespace: "ns", AgentName: "bob", TriggerMsgID: msgID})
+		if err != nil || w.Status != want {
+			t.Fatalf("%s: %+v, %v; want %s", wakeID, w, err, want)
+		}
+	}
+	post("m1")
+	wake("missed-w1", "m1", WakePending)
+	post("m2")
+	wake("missed-w2", "m2", WakeCoalesced)
+	if err := store.CompleteWake(ctx, "missed-w1", WakeSucceeded, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.MissedWake(ctx, "missed-w1"); err != nil || got == nil || got.MsgID != "m2" || got.Seq != 2 || got.SenderID != "ns/alice" {
+		t.Fatalf("missed wake = %+v, %v; want m2", got, err)
+	}
+	if err := store.UpdateMemberState(ctx, "board-missed", "ns", "bob", "", "", "", 2); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.MissedWake(ctx, "missed-w1"); err != nil || got != nil {
+		t.Fatalf("after bob read m2: %+v, %v; want none", got, err)
+	}
+}

@@ -58,6 +58,7 @@ type memWakeStore struct {
 	members map[string]map[string]*postgresql.BoardMember // boardID -> "ns/agent" -> member
 	wakes   map[string]*postgresql.BoardWake              // wakeID -> wake
 	order   []string
+	msgs    map[string]postgresql.MissedWake // msgID -> message, for MissedWake
 }
 
 func newMemWakeStore() *memWakeStore {
@@ -856,3 +857,88 @@ func TestWakeDispatcher_WarmPodPathAAndCompletion(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func (s *memWakeStore) MissedWake(_ context.Context, wakeID string) (*postgresql.MissedWake, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	done, ok := s.wakes[wakeID]
+	if !ok {
+		return nil, nil
+	}
+	member, ok := s.members[done.BoardID][done.Namespace+"/"+done.AgentName]
+	if !ok {
+		return nil, nil
+	}
+	var latest *postgresql.MissedWake
+	for _, w := range s.wakes {
+		if w.BoardID != done.BoardID || w.Namespace != done.Namespace || w.AgentName != done.AgentName || w.Status != postgresql.WakeCoalesced {
+			continue
+		}
+		m, known := s.msgs[w.TriggerMsgID]
+		if known && m.Seq > member.LastReadSeq && (latest == nil || m.Seq > latest.Seq) {
+			latest = &m
+		}
+	}
+	return latest, nil
+}
+
+// A message that arrives while its target is still finishing an earlier wake is
+// coalesced into it. If the target never read it, it must be woken again.
+func TestWakeDispatcher_RedeliversAMessageTheRunNeverRead(t *testing.T) {
+	for name, tc := range map[string]struct {
+		lastReadSeq int64
+		wantRuns    int
+	}{
+		"unread when the run ends": {lastReadSeq: 1, wantRuns: 2},
+		"read before the run ends": {lastReadSeq: 2, wantRuns: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := newMemWakeStore()
+			store.msgs = map[string]postgresql.MissedWake{
+				"m2": {Seq: 2, MsgID: "m2", SenderType: "agent", SenderID: "default/alice"},
+			}
+			ctx := postgresql.WithTenant(context.Background(), testTenantWake)
+			if _, err := store.CreateBoard(ctx, postgresql.Board{
+				ID: "brd-1", TenantID: testTenantWake, Namespace: "default", Topic: "triage",
+				Kind: "task", CreatedByType: "agent", CreatedByID: "default/alice",
+			}, []postgresql.BoardMember{
+				{Namespace: "default", AgentName: "alice"},
+				{Namespace: "default", AgentName: "bob"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			cl := fake.NewClientBuilder().WithScheme(wakeTestScheme(t)).WithObjects(
+				makeWakeTenant(), makeWakeAgent("alice", nil, false), makeWakeAgent("bob", nil, false),
+			).Build()
+			disp := &WakeDispatcher{Store: store, Client: cl}
+			post := func(seq int64, msgID string) WakeOutcome {
+				out, err := disp.Dispatch(ctx, MessageEvent{
+					TenantID: testTenantWake, BoardID: "brd-1", Seq: seq, MsgID: msgID,
+					Sender: "default/alice", To: []string{"default/bob"}, Wake: true,
+				})
+				if err != nil || len(out) != 1 {
+					t.Fatalf("dispatch %s = (%+v, %v)", msgID, out, err)
+				}
+				return out[0]
+			}
+			first := post(1, "m1")
+			if second := post(2, "m2"); second.Status != postgresql.WakeCoalesced {
+				t.Fatalf("second wake = %+v, want coalesced", second)
+			}
+			done := RunCompletion{
+				TenantID: testTenantWake, BoardID: "brd-1", WakeID: first.WakeID,
+				Namespace: "default", AgentName: "bob", RunID: first.RunID,
+				Succeeded: true, LastReadSeq: tc.lastReadSeq,
+			}
+			// The reconciler may report a completion more than once.
+			for range 2 {
+				if err := disp.OnRunCompleted(context.Background(), done); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if runs := listAgentRuns(t, cl); len(runs) != tc.wantRuns {
+				t.Fatalf("runs = %d, want %d", len(runs), tc.wantRuns)
+			}
+		})
+	}
+}
