@@ -32,8 +32,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
+	"github.com/heddles/agent-orca/internal/boards"
 	"github.com/heddles/agent-orca/internal/openshell"
 	"github.com/heddles/agent-orca/internal/security"
+	"github.com/heddles/agent-orca/internal/tenancy"
 )
 
 const testSessionID = "sess-9"
@@ -316,5 +318,218 @@ func TestRecordHarnessSession(t *testing.T) {
 	r.recordHarnessSession(context.Background(), run, openshell.HarnessClaudeCode, "no session here")
 	if got := fetchSandboxRun(t, cl, run).Status.HarnessSessionID; got != testSessionID {
 		t.Fatalf("a later read without an id must not clear it: %q", got)
+	}
+}
+
+type fakeBoardLifecycle struct {
+	started   []string
+	completed []boards.RunCompletion
+}
+
+func (f *fakeBoardLifecycle) OnRunCompleted(_ context.Context, ev boards.RunCompletion) error {
+	f.completed = append(f.completed, ev)
+	return nil
+}
+
+func (f *fakeBoardLifecycle) OnSandboxWakeStarted(boardID, ns, agent string) {
+	f.started = append(f.started, boardID+"/"+ns+"/"+agent)
+}
+
+func TestPersistentBoardSandbox_ReuseResumeAndRecreateAfterReclaim(t *testing.T) {
+	gw := newStubGateway()
+	jobs := newWorkflowJobs()
+	gw.execFn = jobs.exec
+
+	sbName := openshell.BoardSandboxName("default", "brd-persist", "coder")
+	run1, token1 := boardRun()
+	run1.Name = "wake-run-1"
+	run1.Labels = map[string]string{
+		tenancy.LabelTenantID: "tnt_01960000-0000-7000-8000-000000000011",
+		boards.LabelBoardID:   "brd-persist",
+		boards.LabelBoardWake: "wk-1",
+	}
+	run1.Spec.Board = &agentorcav1alpha1.AgentRunBoardRef{
+		BoardID: "brd-persist", TriggerMsgID: "m-1", SandboxName: sbName,
+	}
+	run1.Status.Phase = agentorcav1alpha1.AgentRunPhaseRunning
+	token1.Name = "tok-1"
+
+	run2, token2 := boardRun()
+	run2.Name = "wake-run-2"
+	run2.Labels = map[string]string{
+		tenancy.LabelTenantID: "tnt_01960000-0000-7000-8000-000000000011",
+		boards.LabelBoardID:   "brd-persist",
+		boards.LabelBoardWake: "wk-2",
+	}
+	run2.Spec.PriorRunRef = "wake-run-1"
+	run2.Spec.Board = &agentorcav1alpha1.AgentRunBoardRef{
+		BoardID: "brd-persist", TriggerMsgID: "m-2", SandboxName: sbName, ResumeSessionID: "sess-persisted-1",
+	}
+	token2.Name = "tok-2"
+
+	run3, token3 := boardRun()
+	run3.Name = "wake-run-3"
+	run3.Spec.Board = &agentorcav1alpha1.AgentRunBoardRef{
+		BoardID: "brd-persist", TriggerMsgID: "m-3", SandboxName: sbName, ResumeSessionID: "sess-persisted-1",
+	}
+	token3.Name = "tok-3"
+
+	r, cl := sandboxReconciler(t, gw, run1, token1, run2, token2, run3, token3, tenantFor(""))
+	hooks := &fakeBoardLifecycle{}
+	r.BoardMembers = fakeMembers{"brd-persist/default/coder": true}
+	r.BoardHooks = hooks
+
+	agent := sandboxedAgent()
+	agent.Spec.Runtime.Harness = openshell.HarnessClaudeCode
+	agent.Spec.Runtime.Command = []string{"claude", "-p", "check board", "--output-format", "stream-json"}
+
+	// 1. Wake 1: first call creates idle sandbox (Provisioning -> ready=false).
+	if err := r.ensureBoardRouterService(context.Background(), run1); err != nil {
+		t.Fatalf("ensureBoardRouterService: %v", err)
+	}
+	sb, ready, err := r.ensureBoardSandboxJob(context.Background(), run1, agent, "tok-1", "http://"+r.boardSandboxRouterHost(run1)+":8080")
+	if err != nil || ready || sb.Name != sbName {
+		t.Fatalf("first call = (sb=%v, ready=%v, err=%v), want provisioning %s", sb, ready, err, sbName)
+	}
+	assertNoSecretsInSpec(t, gw.specs[sbName], "")
+
+	// Transition sandbox to Ready -> second call starts detached wake job via StartCommandJob.
+	gw.sandboxes[sbName].Status.Phase = osv1.SandboxReady
+	sb, ready, err = r.ensureBoardSandboxJob(context.Background(), run1, agent, "tok-1", "http://"+r.boardSandboxRouterHost(run1)+":8080")
+	if err != nil || !ready {
+		t.Fatalf("ready call = (sb=%v, ready=%v, err=%v), want ready=true", sb, ready, err)
+	}
+	id1 := openshell.WorkflowJobName("default", "wake-run-1")
+	script1 := jobs.script(sbName, id1)
+	if !strings.Contains(script1, "AGENTORC_BOARD_ID='brd-persist'") || strings.Contains(script1, boardTestJWT) {
+		t.Fatalf("wake 1 job script invalid:\n%s", script1)
+	}
+
+	// Poll wake 1 to completion and verify HarnessSessionID extraction from job output.
+	run1.Status.SandboxName = sbName
+	streamOut := `{"type":"system","subtype":"init","session_id":"sess-persisted-1"}` + "\n" +
+		`{"type":"result","subtype":"success","result":"replied on board","session_id":"sess-persisted-1"}` + "\n"
+	jobs.complete(sbName, id1, 0, streamOut)
+	if _, err := r.checkBoardSandboxProgress(context.Background(), run1, agent); err != nil {
+		t.Fatalf("checkBoardSandboxProgress: %v", err)
+	}
+	got1 := fetchSandboxRun(t, cl, run1)
+	if got1.Status.Phase != agentorcav1alpha1.AgentRunPhaseSucceeded || got1.Status.HarnessSessionID != "sess-persisted-1" {
+		t.Fatalf("run1 after job exit = phase:%s session:%q", got1.Status.Phase, got1.Status.HarnessSessionID)
+	}
+
+	// deleteRunSandbox & deleteRunProviders must preserve the persistent board sandbox!
+	r.deleteRunSandbox(context.Background(), got1)
+	r.deleteRunProviders(context.Background(), got1)
+	if _, alive := gw.sandboxes[sbName]; !alive {
+		t.Fatal("persistent board sandbox must stay alive across wakes")
+	}
+
+	// 2. Wake 2 reuses existing alive sandbox directly (ready=true on first call) and passes ResumeSessionID.
+	if err := r.ensureBoardRouterService(context.Background(), run2); err != nil {
+		t.Fatalf("ensureBoardRouterService wake 2: %v", err)
+	}
+	var svc corev1.Service
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: openshell.BoardRouterServiceName(sbName)}, &svc); err != nil {
+		t.Fatal(err)
+	}
+	if svc.Spec.Selector[security.LabelAgentRunName] != "wake-run-2" {
+		t.Fatalf("board router service selector = %v, want wake-run-2", svc.Spec.Selector)
+	}
+	_, ready, err = r.ensureBoardSandboxJob(context.Background(), run2, agent, "tok-2", "http://"+r.boardSandboxRouterHost(run2)+":8080")
+	if err != nil || !ready {
+		t.Fatalf("wake 2 reuse = (ready=%v, err=%v), want ready=true", ready, err)
+	}
+	id2 := openshell.WorkflowJobName("default", "wake-run-2")
+	script2 := jobs.script(sbName, id2)
+	if !strings.Contains(script2, "AGENTORC_RESUME_SESSION='sess-persisted-1'") || !strings.Contains(script2, "--resume") {
+		t.Fatalf("wake 2 job script lacks resume session:\n%s", script2)
+	}
+
+	// 3. Simulate IdleReclaimer deleting the sandbox -> Wake 3 transparently recreates it.
+	_ = gw.Delete(context.Background(), sbName)
+	sb3, ready, err := r.ensureBoardSandboxJob(context.Background(), run3, agent, "tok-3", "http://"+r.boardSandboxRouterHost(run3)+":8080")
+	if err != nil || ready || sb3 == nil || sb3.Name != sbName {
+		t.Fatalf("wake 3 after reclaim = (sb=%v, ready=%v, err=%v), want transparent recreate", sb3, ready, err)
+	}
+	if _, recreated := gw.sandboxes[sbName]; !recreated {
+		t.Fatal("wake 3 must recreate reclaimed sandbox")
+	}
+}
+
+func TestEnsureBoardWakeFinalized_IncrementalSpendWithoutDoubleCount(t *testing.T) {
+	gw := newStubGateway()
+	sbName := openshell.BoardSandboxName("default", "brd-spend", "coder")
+
+	run1 := &agentorcav1alpha1.AgentRun{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "wake-1", Namespace: "default",
+			Labels: map[string]string{
+				tenancy.LabelTenantID: "tnt_01960000-0000-7000-8000-000000000011",
+				boards.LabelBoardID:   "brd-spend",
+				boards.LabelBoardWake: "wk-1",
+			},
+		},
+		Spec: agentorcav1alpha1.AgentRunSpec{
+			AgentRef: "coder",
+			Board:    &agentorcav1alpha1.AgentRunBoardRef{BoardID: "brd-spend", SandboxName: sbName},
+		},
+		Status: agentorcav1alpha1.AgentRunStatus{
+			Phase:            agentorcav1alpha1.AgentRunPhaseSucceeded,
+			SpendUSD:         "0.100000",
+			HarnessSessionID: "sess-1",
+			SandboxName:      sbName,
+		},
+	}
+	run2 := &agentorcav1alpha1.AgentRun{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "wake-2", Namespace: "default",
+			Labels: map[string]string{
+				tenancy.LabelTenantID: "tnt_01960000-0000-7000-8000-000000000011",
+				boards.LabelBoardID:   "brd-spend",
+				boards.LabelBoardWake: "wk-2",
+			},
+		},
+		Spec: agentorcav1alpha1.AgentRunSpec{
+			AgentRef:    "coder",
+			PriorRunRef: "wake-1",
+			Board:       &agentorcav1alpha1.AgentRunBoardRef{BoardID: "brd-spend", SandboxName: sbName},
+		},
+		Status: agentorcav1alpha1.AgentRunStatus{
+			Phase:            agentorcav1alpha1.AgentRunPhaseSucceeded,
+			SpendUSD:         "0.160000", // cumulative (0.10 prior + 0.06 new)
+			HarnessSessionID: "sess-1",
+			SandboxName:      sbName,
+		},
+	}
+
+	r, cl := sandboxReconciler(t, gw, run1, run2)
+	hooks := &fakeBoardLifecycle{}
+	r.BoardHooks = hooks
+
+	// Finalize wake 1 twice -> callback fires exactly once with $0.10.
+	if err := r.ensureBoardWakeFinalized(context.Background(), run1); err != nil {
+		t.Fatalf("finalize run1: %v", err)
+	}
+	run1Latest := fetchSandboxRun(t, cl, run1)
+	if err := r.ensureBoardWakeFinalized(context.Background(), run1Latest); err != nil {
+		t.Fatalf("re-finalize run1: %v", err)
+	}
+	if len(hooks.completed) != 1 {
+		t.Fatalf("finalize must be idempotent, got %d callbacks", len(hooks.completed))
+	}
+	if hooks.completed[0].SpendDeltaUSD < 0.099 || hooks.completed[0].SpendDeltaUSD > 0.101 {
+		t.Fatalf("wake 1 SpendDeltaUSD = %v, want 0.10", hooks.completed[0].SpendDeltaUSD)
+	}
+
+	// Finalize wake 2 (PriorRunRef=wake-1) -> callback gets only the $0.06 delta, not $0.16!
+	if err := r.ensureBoardWakeFinalized(context.Background(), run2); err != nil {
+		t.Fatalf("finalize run2: %v", err)
+	}
+	if len(hooks.completed) != 2 {
+		t.Fatalf("expected 2 completion callbacks, got %d", len(hooks.completed))
+	}
+	if hooks.completed[1].SpendDeltaUSD < 0.059 || hooks.completed[1].SpendDeltaUSD > 0.061 {
+		t.Fatalf("wake 2 SpendDeltaUSD = %v, want 0.06 (no O(N^2) double-count)", hooks.completed[1].SpendDeltaUSD)
 	}
 }

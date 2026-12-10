@@ -654,6 +654,7 @@ func (r *AgentWorkflowReconciler) cleanupWorkflowSandbox(ctx context.Context, wf
 }
 
 func (r *AgentWorkflowReconciler) handleWorkflowDeletion(ctx context.Context, wf *agentorcav1alpha1.AgentWorkflow) (ctrl.Result, error) {
+	r.cleanupWorkflowBoard(ctx, wf)
 	if !controllerutil.ContainsFinalizer(wf, workflowSandboxFinalizer) {
 		return ctrl.Result{}, nil
 	}

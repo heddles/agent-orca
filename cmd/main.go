@@ -576,10 +576,36 @@ func main() {
 		runArchive = platformStore
 		execStore = platformStore.ExecutionStore()
 	}
+
+	// Shared idle compute reclaimer (used by warm-pod compute allocations and
+	// persistent per-(board, agent) idle OpenShell sandboxes).
+	idleReclaimer := compute.NewIdleReclaimer()
+
+	// Load the shared AEAD keyring once for per-user MCP connections and Agent Boards.
+	connKeyring := loadConnectionKeyring()
+	// Agent Boards: requires PostgreSQL and connections.Keyring (private keys
+	// are never stored unsealed). When either is absent or CA bootstrap fails,
+	// boards stay off (:8082 returns 503) and all other features work normally.
+	boardsRT := initBoards(context.Background(), pgStore, connKeyring, stateConfig)
+	var boardMembers controller.BoardMembership
+	var boardHooks controller.BoardLifecycle
+	var workflowBoards controller.WorkflowBoardStore
+	var boardWakeHook apiserver.BoardWakeHook
+	if boardsRT != nil {
+		wake := newBoardWakeDispatcher(pgStore, mgr.GetClient(), execStore, sandboxes, idleReclaimer)
+		boardsRT.Wake = wake
+		boardMembers = wake
+		boardHooks = wake
+		workflowBoards = wake
+		boardWakeHook = wake
+	}
+
 	if err := (&controller.AgentRunReconciler{
 		Client:                     mgr.GetClient(),
 		Scheme:                     mgr.GetScheme(),
 		K8s:                        k8sClient,
+		BoardMembers:               boardMembers,
+		BoardHooks:                 boardHooks,
 		Dynamic:                    dynamicClient,
 		ModelRouterImage:           modelRouterImage,
 		StateConfig:                routerStateConfig,
@@ -736,6 +762,7 @@ func main() {
 		GitHubApp:          gitHubApp,
 		ClusterDomain:      os.Getenv("CLUSTER_DOMAIN"),
 		DecisionProviders:  providerdecider.KubeResolver{Reader: mgr.GetClient()},
+		Boards:             workflowBoards,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "AgentWorkflow")
 		os.Exit(1)
@@ -761,19 +788,14 @@ func main() {
 
 	// Start the internal API server (port 8082) for agent-to-agent communication.
 	internalAPI := apiserver.New(k8sClient, mgr.GetClient()).WithStateStore(stateStore)
-	connKeyring := loadConnectionKeyring()
 	// Per-user MCP connections (docs/mcp-oauth.md): the service behind the UI
 	// endpoints and the router-facing token endpoint. nil leaves both off.
 	connService := newConnectionService(pgStore, connKeyring)
 	if connService != nil {
 		internalAPI.WithMCPTokens(connService)
 	}
-	// Agent Boards: requires PostgreSQL and connections.Keyring (private keys
-	// are never stored unsealed). When either is absent or CA bootstrap fails,
-	// boards stay off (:8082 returns 503) and all other features work normally.
-	boardsRT := initBoards(context.Background(), pgStore, connKeyring, stateConfig)
 	if boardsRT != nil {
-		internalAPI.WithBoards(pgStore, boardsRT.Provisioner, boardsRT.CA, boardsRT.Notifier, nil)
+		internalAPI.WithBoards(pgStore, boardsRT.Provisioner, boardsRT.CA, boardsRT.Notifier, boardWakeHook)
 	}
 	// Tool-call approvals (Tool.spec.sideEffect) need the PostgreSQL store; without
 	// it routers asking for one get 503 and the gated tool call is refused.
@@ -938,7 +960,7 @@ func main() {
 	}
 	uiAPI := apiserver.NewUIServer(k8sClient, mgr.GetClient(), stateConfig.Backend != "", stateStore, uiAuthEnabled, externalAuth, pgStore, alertManager) //nolint:lll
 	uiAPI.SetDispatcher(dispatcher)
-	if err := wireComputeReclaimer(mgr, uiAPI); err != nil {
+	if err := wireComputeReclaimer(mgr, uiAPI, idleReclaimer, boardsRT != nil); err != nil {
 		setupLog.Error(err, "Unable to wire compute idle reclaimer")
 		os.Exit(1)
 	}
@@ -1051,10 +1073,15 @@ func main() {
 	}
 }
 
-// wireComputeReclaimer attaches a DeploymentBackend and IdleReclaimer to uiAPI
-// and registers the periodic idle-reclamation loop on mgr. When control-plane
-// mTLS env vars are configured, the backend uses an mTLS HTTPBinder.
-func wireComputeReclaimer(mgr ctrl.Manager, uiAPI *apiserver.UIServer) error {
+// wireComputeReclaimer attaches a DeploymentBackend and the shared IdleReclaimer
+// to uiAPI and registers the periodic idle-reclamation loop on mgr. When
+// control-plane mTLS env vars are configured, the backend uses an mTLS HTTPBinder.
+func wireComputeReclaimer(
+	mgr ctrl.Manager,
+	uiAPI *apiserver.UIServer,
+	reclaimer *compute.IdleReclaimer,
+	boardsEnabled bool,
+) error {
 	var binder compute.Binder
 	certPath := os.Getenv("CONTROL_PLANE_TLS_CERT")
 	keyPath := os.Getenv("CONTROL_PLANE_TLS_KEY")
@@ -1091,9 +1118,11 @@ func wireComputeReclaimer(mgr ctrl.Manager, uiAPI *apiserver.UIServer) error {
 		Client: mgr.GetClient(),
 		Binder: binder,
 	}
-	reclaimer := compute.NewIdleReclaimer()
+	if reclaimer == nil {
+		reclaimer = compute.NewIdleReclaimer()
+	}
 	uiAPI.WithCompute(backend, reclaimer, idleTimeout)
-	if idleTimeout <= 0 {
+	if idleTimeout <= 0 && !boardsEnabled {
 		return nil
 	}
 	return mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
@@ -1458,6 +1487,28 @@ func loadConnectionKeyring() *connections.Keyring {
 		return nil
 	}
 	return keys
+}
+
+// newBoardWakeDispatcher builds the WakeDispatcher shared by :8082,
+// AgentRunReconciler, AgentWorkflowReconciler, and the UI runtime.
+func newBoardWakeDispatcher(
+	pgStore *postgresql.Store,
+	crdClient client.Client,
+	execStore execution.ExecutionStore,
+	sandboxes openshell.Gateway,
+	reclaimer *compute.IdleReclaimer,
+) *boards.WakeDispatcher {
+	if pgStore == nil {
+		return nil
+	}
+	return &boards.WakeDispatcher{
+		Store:         pgStore,
+		Client:        crdClient,
+		ExecStore:     execStore,
+		Sandboxes:     sandboxes,
+		IdleReclaimer: reclaimer,
+		Async:         true,
+	}
 }
 
 // initBoards bootstraps the Agent Boards Provisioner, Board CA, ephemeral

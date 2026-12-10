@@ -85,7 +85,10 @@ type AgentRunReconciler struct {
 	Recorder        record.EventRecorder
 	K8s             kubernetes.Interface
 	// BoardMembers vouches for a board-bound run's membership (agentrun_board_sandbox.go).
-	BoardMembers     BoardMembership
+	BoardMembers BoardMembership
+	// BoardHooks receives board wake completion, continuity, spend and idle
+	// sandbox lifecycle callbacks (agentrun_board_sandbox.go).
+	BoardHooks       BoardLifecycle
 	Dynamic          dynamic.Interface
 	ModelRouterImage string
 	// StateConfig is injected into router configs. The operator strips the Redis
@@ -196,6 +199,9 @@ func (r *AgentRunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		// router ended through the internal API has not been stamped by anyone.
 		retryAfter, err := r.ensureSpendStamped(ctx, &run)
 		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if err := r.ensureBoardWakeFinalized(ctx, &run); err != nil {
 			return ctrl.Result{}, err
 		}
 		result := r.ensureCleanup(ctx, &run)
@@ -347,6 +353,8 @@ func (r *AgentRunReconciler) startRun(ctx context.Context, run *agentorcav1alpha
 	// In split-pod topology, OPENAI_BASE_URL points at the router Service.
 	routerBaseURL := "http://localhost:8080"
 	switch {
+	case sandboxed && isPersistentBoardSandbox(run):
+		routerBaseURL = "http://" + r.boardSandboxRouterHost(run) + ":8080"
 	case sandboxed:
 		routerBaseURL = "http://" + r.sandboxRouterHost(run) + ":8080"
 	case splitPod:
@@ -395,6 +403,11 @@ func (r *AgentRunReconciler) startRun(ctx context.Context, run *agentorcav1alpha
 		if err := r.ensureRouterService(ctx, run); err != nil {
 			return ctrl.Result{}, err
 		}
+		if sandboxed && isPersistentBoardSandbox(run) {
+			if err := r.ensureBoardRouterService(ctx, run); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
 
 		// Router pod: model-router as standalone container with provider/tool mounts.
 		routerPod := r.buildRouterPod(run, agent, saName, routerCfg.Strategy, providerVolumes, providerMounts, toolSecretVolumes, toolSecretMounts, mcpBinVolumes, mcpBinMounts)
@@ -409,10 +422,12 @@ func (r *AgentRunReconciler) startRun(ctx context.Context, run *agentorcav1alpha
 		if sandboxed {
 			// Sandbox: the agent process runs on the OpenShell gateway instead of
 			// in an agent pod, reaching the router through its supervisor. A
-			// workflow supplies an existing checkout; other runs create their own.
+			// workflow supplies an existing checkout; persistent board wakes
+			// reuse a per-(board, agent) idle sandbox; other runs create their own.
 			var sb *osv1.Sandbox
 			var err error
-			if run.Spec.WorkflowSandbox != nil {
+			switch {
+			case run.Spec.WorkflowSandbox != nil:
 				// The sandbox already exists, so unlike ensureSandbox there is no
 				// creation time for the router to come up in: starting now would
 				// resolve a Service with no address and fail every restart at once.
@@ -424,7 +439,20 @@ func (r *AgentRunReconciler) startRun(ctx context.Context, run *agentorcav1alpha
 					return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
 				}
 				sb, err = r.ensureWorkflowAgentJob(ctx, run, agent, tokenSecretName, routerBaseURL)
-			} else {
+			case isPersistentBoardSandbox(run):
+				ready, readyErr := r.routerPodReady(ctx, run.Namespace, routerPodName)
+				if readyErr != nil {
+					return ctrl.Result{}, readyErr
+				}
+				if !ready {
+					return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
+				}
+				var sbReady bool
+				sb, sbReady, err = r.ensureBoardSandboxJob(ctx, run, agent, tokenSecretName, routerBaseURL)
+				if err == nil && !sbReady {
+					return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+				}
+			default:
 				sb, err = r.ensureSandbox(ctx, run, agent, tokenSecretName, routerBaseURL)
 			}
 			if err != nil {
@@ -550,6 +578,9 @@ func (r *AgentRunReconciler) checkProgress(ctx context.Context, run *agentorcav1
 	if run.Status.SandboxName != "" {
 		if run.Spec.WorkflowSandbox != nil {
 			return r.checkWorkflowAgentProgress(ctx, run, agent)
+		}
+		if isPersistentBoardSandbox(run) {
+			return r.checkBoardSandboxProgress(ctx, run, agent)
 		}
 		return r.checkSandboxProgress(ctx, run, agent)
 	}
@@ -1610,6 +1641,15 @@ func agentRunEnv(run *agentorcav1alpha1.AgentRun, agent *agentorcav1alpha1.Agent
 	if dep, ok := run.Labels["agentorca.io/deployment"]; ok && dep != "" {
 		agentEnv = append(agentEnv, corev1.EnvVar{Name: "AGENTORC_DEPLOYMENT_NAME", Value: dep})
 	}
+	if ref := run.Spec.Board; ref != nil && ref.BoardID != "" {
+		agentEnv = append(agentEnv, corev1.EnvVar{Name: openshell.EnvBoardID, Value: ref.BoardID})
+		if ref.TriggerMsgID != "" {
+			agentEnv = append(agentEnv, corev1.EnvVar{Name: openshell.EnvBoardTriggerID, Value: ref.TriggerMsgID})
+		}
+		if ref.ResumeSessionID != "" {
+			agentEnv = append(agentEnv, corev1.EnvVar{Name: openshell.EnvResumeSession, Value: ref.ResumeSessionID})
+		}
+	}
 	return agentEnv
 }
 
@@ -1742,6 +1782,15 @@ func (r *AgentRunReconciler) buildAgentPod(
 	}
 	if dep, ok := run.Labels["agentorca.io/deployment"]; ok && dep != "" {
 		agentEnv = append(agentEnv, corev1.EnvVar{Name: "AGENTORC_DEPLOYMENT_NAME", Value: dep})
+	}
+	if ref := run.Spec.Board; ref != nil && ref.BoardID != "" {
+		agentEnv = append(agentEnv, corev1.EnvVar{Name: openshell.EnvBoardID, Value: ref.BoardID})
+		if ref.TriggerMsgID != "" {
+			agentEnv = append(agentEnv, corev1.EnvVar{Name: openshell.EnvBoardTriggerID, Value: ref.TriggerMsgID})
+		}
+		if ref.ResumeSessionID != "" {
+			agentEnv = append(agentEnv, corev1.EnvVar{Name: openshell.EnvResumeSession, Value: ref.ResumeSessionID})
+		}
 	}
 
 	// Build readiness probe for http-mode agents.

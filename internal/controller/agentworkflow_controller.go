@@ -38,8 +38,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
+	"github.com/heddles/agent-orca/internal/boards"
 	"github.com/heddles/agent-orca/internal/dispatch/providerdecider"
 	"github.com/heddles/agent-orca/internal/openshell"
+	"github.com/heddles/agent-orca/internal/postgresql"
 	"github.com/heddles/agent-orca/internal/tenancy"
 )
 
@@ -77,6 +79,9 @@ type AgentWorkflowReconciler struct {
 	// DecisionProviders resolves protocol: decisions ModelProviders for decision steps.
 	// nil defaults to providerdecider.KubeResolver{Reader: r.Client}.
 	DecisionProviders providerdecider.Resolver
+	// Boards manages auto-created workflow-kind collaboration boards. Nil when
+	// Agent Boards are disabled on the operator.
+	Boards WorkflowBoardStore
 }
 
 // +kubebuilder:rbac:groups=agentorca.agentorca.io,resources=agentworkflows,verbs=get;list;watch;create;update;patch;delete
@@ -131,10 +136,11 @@ func (r *AgentWorkflowReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		return ctrl.Result{}, r.Status().Update(ctx, &wf)
 	}
 
-	// Terminal workflows need no further execution, but their approvals and
-	// gateway-side sandboxes still need cleanup.
+	// Terminal workflows need no further execution, but their approvals,
+	// auto-created boards, and gateway-side sandboxes still need cleanup.
 	if isWorkflowTerminal(wf.Status.Phase) {
 		r.withdrawWorkflowApprovals(ctx, &wf)
+		r.cleanupWorkflowBoard(ctx, &wf)
 		r.notifyWorkflowCompletion(ctx, &wf)
 		return r.cleanupWorkflowSandbox(ctx, &wf)
 	}
@@ -169,6 +175,12 @@ func (r *AgentWorkflowReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	}
 	if !ready {
 		return result, r.Status().Update(ctx, &wf)
+	}
+
+	// Ensure the workflow's collaboration board exists (when multiple agents
+	// collaborate and pass bilateral board policy) before starting agent steps.
+	if _, _, berr := r.ensureWorkflowBoard(ctx, &wf); berr != nil {
+		logger.Error(berr, "ensuring workflow board; continuing without board attachment")
 	}
 
 	// Build a fast lookup: step name → current status entry.
@@ -456,6 +468,21 @@ func (r *AgentWorkflowReconciler) startAgentStep(
 		// a job in a shared worktree after a failure.
 		run.Spec.RestartPolicy = &agentorcav1alpha1.AgentRunRestartPolicy{MaxRetries: 0}
 		ss.JobID = workflowStepJobID(wf, step, ss.NameGeneration())
+	}
+
+	if boardID := wf.Annotations[workflowBoardIDAnnotation]; boardID != "" && r.Boards != nil {
+		if tc, terr := r.workflowTenantForNamespace(ctx, wf.Namespace); terr == nil && tc != nil {
+			tctx := postgresql.WithTenant(ctx, tenancy.TenantIDOf(tc))
+			if members, merr := r.Boards.ListBoardMembers(tctx, boardID); merr == nil {
+				for _, m := range members {
+					if m.Namespace == wf.Namespace && m.AgentName == step.AgentRef {
+						run.Labels[boards.LabelBoardID] = boardID
+						run.Spec.Board = &agentorcav1alpha1.AgentRunBoardRef{BoardID: boardID}
+						break
+					}
+				}
+			}
+		}
 	}
 
 	// Set the workflow as owner so kubectl delete agentworkflow cascades.

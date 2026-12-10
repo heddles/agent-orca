@@ -117,6 +117,18 @@ func (r *AgentRunReconciler) ensureWorkflowAgentJob(
 		return nil, err
 	}
 	command := slices.Concat(agent.Spec.Runtime.Command, agent.Spec.Runtime.Args)
+	if run.Spec.Board != nil && run.Spec.Board.BoardID != "" {
+		dec, berr := r.authorizeBoardSandbox(ctx, run, agent)
+		if berr != nil {
+			return nil, berr
+		}
+		if dec.Enabled {
+			maps.Copy(env, openshell.BoardEnv(r.sandboxRouterHost(run)))
+			if agent.Spec.Runtime.Harness != "" {
+				command = openshell.WireHarnessCommand(agent.Spec.Runtime.Harness, command)
+			}
+		}
+	}
 	if err := openshell.StartCommandJob(ctx, r.Sandboxes, ref.Name, openshell.WorkflowJobName(run.Namespace, run.Name), command, nil, env, workflowCheckoutDir); err != nil {
 		return nil, fmt.Errorf("starting agent job in workflow sandbox %s: %w", ref.Name, err)
 	}

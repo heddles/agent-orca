@@ -448,6 +448,17 @@ func (s *Server) transitionExecutionRun(ctx context.Context, namespace, name str
 	}
 	if to.IsTerminal() {
 		s.releaseWarmPodForRun(ctx, namespace, name)
+		if s.boards != nil && s.boards.wake != nil {
+			if fin, ok := s.boards.wake.(executionWakeFinisher); ok {
+				spendUSD := updated.CostUSD
+				if spendUSD == 0 {
+					if st, serr := s.execStore.GetSpend(pctx, updated.ID); serr == nil && st != nil {
+						spendUSD = st.TotalCostUSD
+					}
+				}
+				fin.OnExecutionRunTerminal(ctx, updated.ID, to == execution.RunStatusSucceeded, statusMsg, spendUSD)
+			}
+		}
 	}
 	return true, nil
 }

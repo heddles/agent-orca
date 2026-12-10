@@ -48,7 +48,7 @@ func workflowAgentRunName(wf *agentorcav1alpha1.AgentWorkflow, step *agentorcav1
 func (r *AgentWorkflowReconciler) workflowRouterHost(wf *agentorcav1alpha1.AgentWorkflow, step *agentorcav1alpha1.WorkflowStep, iteration int32) string {
 	domain := r.ClusterDomain
 	if domain == "" {
-		domain = "cluster.local"
+		domain = defaultClusterDomain
 	}
 	return fmt.Sprintf("agentorca-router-%s.%s.svc.%s", workflowAgentRunName(wf, step, iteration), wf.Namespace, domain)
 }
