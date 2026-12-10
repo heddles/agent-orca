@@ -650,6 +650,7 @@ func main() {
 		ContextCompactionMode:      compactionMode,
 		HindsightURL:               os.Getenv("HINDSIGHT_URL"),
 		HindsightAPIKey:            os.Getenv("HINDSIGHT_API_KEY"),
+		BoardsEnabled:              boardsRT != nil,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "AgentDeployment")
 		os.Exit(1)
@@ -1031,6 +1032,7 @@ func main() {
 	// Start the external API server (port 8084) for enterprise integrations.
 	externalAPI := apiserver.NewExternalAPIServer(k8sClient, mgr.GetClient(), externalAuth, stateConfig.Backend != "", stateStore) //nolint:lll
 	externalAPI.SetDispatcher(dispatcher)
+	externalAPI.WithBoardsUI(uiAPI)
 	if pgStore != nil {
 		externalAPI.WithFeedbackStore(pgStore)
 	}

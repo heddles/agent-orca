@@ -65,6 +65,12 @@ var (
 	_ boards.WakeStore = (*uiMemBoardStore)(nil)
 )
 
+// MissedWake reports nothing: redelivery is covered by the wake engine's own
+// tests and the Postgres integration test.
+func (m *uiMemBoardStore) MissedWake(context.Context, string) (*postgresql.MissedWake, error) {
+	return nil, nil
+}
+
 func (m *uiMemBoardStore) ListBoards(_ context.Context, f postgresql.BoardFilter) ([]postgresql.Board, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

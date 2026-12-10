@@ -120,8 +120,17 @@ func isUIBoardStreamRequest(r *http.Request) bool {
 }
 
 func (s *UIServer) registerBoardRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/api/boards", s.handleUIBoardsCollection)
-	mux.HandleFunc("/api/boards/", s.handleUIBoardsSubresource)
+	s.RegisterBoardRoutes(mux, "/api/boards")
+}
+
+// RegisterBoardRoutes mounts the human audit & steering board endpoints under
+// prefix (e.g. "/api/boards" on :8083 or "/v1/boards" on :8084).
+func (s *UIServer) RegisterBoardRoutes(mux *http.ServeMux, prefix string) {
+	prefix = strings.TrimRight(prefix, "/")
+	mux.HandleFunc(prefix, s.handleUIBoardsCollection)
+	mux.HandleFunc(prefix+"/", func(w http.ResponseWriter, r *http.Request) {
+		s.handleUIBoardsSubresourceWithPrefix(w, r, prefix+"/")
+	})
 }
 
 func auditRecipientBase(tenantID string) string {
@@ -303,8 +312,8 @@ func (s *UIServer) handleUIBoardsCollection(w http.ResponseWriter, r *http.Reque
 	s.handleUIListBoards(w, r)
 }
 
-func (s *UIServer) handleUIBoardsSubresource(w http.ResponseWriter, r *http.Request) {
-	rest := strings.TrimPrefix(r.URL.Path, "/api/boards/")
+func (s *UIServer) handleUIBoardsSubresourceWithPrefix(w http.ResponseWriter, r *http.Request, prefix string) {
+	rest := strings.TrimPrefix(r.URL.Path, prefix)
 	parts := strings.Split(rest, "/")
 	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
 		writeUIBoardError(w, http.StatusNotFound, "not found")

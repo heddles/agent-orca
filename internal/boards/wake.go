@@ -98,6 +98,7 @@ type WakeStore interface {
 	ReserveWake(ctx context.Context, r postgresql.WakeRequest) (*postgresql.BoardWake, error)
 	AttachWakeRun(ctx context.Context, wakeID, runID string) error
 	CompleteWake(ctx context.Context, wakeID, status, reason string) error
+	MissedWake(ctx context.Context, wakeID string) (*postgresql.MissedWake, error)
 	ListBoardWakes(ctx context.Context, boardID string, limit int) ([]postgresql.BoardWake, error)
 }
 
@@ -728,10 +729,15 @@ func (d *WakeDispatcher) OnRunCompleted(ctx context.Context, ev RunCompletion) e
 	if wakeID == "" && ev.RunID != "" {
 		wakeID = d.findActiveWakeID(tctx, ev.BoardID, ev.RunID)
 	}
+	// released is true only for the report that ends the wake, so repeated
+	// reports of one completion cannot wake the member twice.
+	released := false
 	if wakeID != "" {
-		if err := d.Store.CompleteWake(tctx, wakeID, wakeStatus, reason); err != nil && !errors.Is(err, postgresql.ErrBoardNotFound) {
+		err := d.Store.CompleteWake(tctx, wakeID, wakeStatus, reason)
+		if err != nil && !errors.Is(err, postgresql.ErrBoardNotFound) {
 			return fmt.Errorf("completing wake %s: %w", wakeID, err)
 		}
+		released = err == nil
 	}
 
 	if ev.Namespace != "" && ev.AgentName != "" {
@@ -768,7 +774,31 @@ func (d *WakeDispatcher) OnRunCompleted(ctx context.Context, ev RunCompletion) e
 			}
 		}
 	}
+	// Last, so the new wake resumes from the state recorded above.
+	if released && ev.Namespace != "" && ev.AgentName != "" {
+		d.redeliverMissedWake(tctx, tenantID, ev.BoardID, ev.Namespace+"/"+ev.AgentName, wakeID)
+	}
 	return nil
+}
+
+// redeliverMissedWake wakes target again when a message was coalesced into the
+// wake that just ended and its run never read it; otherwise nothing would ever
+// deliver that message. The usual policy, wake ceiling and budget still apply.
+func (d *WakeDispatcher) redeliverMissedWake(tctx context.Context, tenantID, boardID, target, endedWakeID string) {
+	missed, err := d.Store.MissedWake(tctx, endedWakeID)
+	if err != nil {
+		slog.Warn("checking for messages missed by a wake failed", "board", boardID, "wake", endedWakeID, "err", err)
+		return
+	}
+	if missed == nil {
+		return
+	}
+	if _, err := d.Dispatch(tctx, MessageEvent{
+		TenantID: tenantID, BoardID: boardID, Seq: missed.Seq, MsgID: missed.MsgID,
+		Sender: missed.SenderID, SenderType: missed.SenderType, To: []string{target}, Wake: true,
+	}); err != nil {
+		slog.Warn("waking again for a missed message failed", "board", boardID, "agent", target, "err", err)
+	}
 }
 
 // OnExecutionRunTerminal finishes a Path A (ExecutionStore warm-pod) wake run

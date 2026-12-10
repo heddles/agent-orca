@@ -73,7 +73,6 @@ type turnInputKey struct{}
 // handles all LLM proxy requests for the lifetime of the agent pod.
 type Router struct {
 	cfg              *Config
-	auth             *Authenticator
 	ruleRouter       *RuleRouter
 	metaRouter       *MetaRouter
 	selector         Selector       // picks the provider for each call; see selectorOrDefault
@@ -181,7 +180,6 @@ func New(cfg *Config, store state.Store, initialMessages []json.RawMessage, exec
 		return nil, fmt.Errorf("no providers configured")
 	}
 
-	auth := NewAuthenticator(cfg.KubeAPIURL, cfg.RunNamespace, cfg.AgentSAName)
 	ruleRouter := NewRuleRouter(cfg)
 
 	var metaRouter *MetaRouter
@@ -258,7 +256,6 @@ func New(cfg *Config, store state.Store, initialMessages []json.RawMessage, exec
 
 	r := &Router{
 		cfg:               cfg,
-		auth:              auth,
 		ruleRouter:        ruleRouter,
 		metaRouter:        metaRouter,
 		selector:          newLegacySelector(cfg, ruleRouter, metaRouter),

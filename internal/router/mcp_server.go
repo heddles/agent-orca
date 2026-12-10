@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -1143,21 +1144,43 @@ func writeBoardClientErr(w http.ResponseWriter, err error) {
 	writeRESTBoardError(w, http.StatusBadRequest, err.Error())
 }
 
-// authorizeBoardRequest enforces the router bearer credential on the board
-// surfaces (POST /mcp and /v1/boards/*). Inside the operator-built router the
-// run's ServiceAccount is known, so the bearer must be a valid bound token of
-// that ServiceAccount (audience agentorca/model-router): a sandbox presents it
-// through the OpenShell credential provider, never as a raw file or env value.
-// Without a configured ServiceAccount (unit tests, local development with no
-// Kubernetes API) there is nothing to verify against and requests pass.
+// authorizeBoardRequest admits a request to /mcp or /v1/boards only with a
+// bearer the operator confirms is this run's agent's: the router's Service is
+// reachable over the network, and these routes act with the agent's board keys.
 func (r *Router) authorizeBoardRequest(w http.ResponseWriter, req *http.Request) bool {
-	if r.auth == nil || r.cfg == nil || r.cfg.AgentSAName == "" {
-		return true
+	if r.cfg == nil || r.cfg.AgentSAName == "" {
+		return true // local dev: no agent identity to check against
 	}
-	if err := r.auth.Authenticate(req.Context(), ExtractBearerToken(req)); err != nil {
-		w.Header().Set("WWW-Authenticate", `Bearer realm="agentorca-router"`)
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	token := ExtractBearerToken(req)
+	if token == "" {
+		unauthorizedBoardRequest(w)
 		return false
 	}
-	return true
+	bc := r.BoardClient()
+	if bc == nil {
+		return true // boards are off: the handlers expose nothing
+	}
+	err := bc.VerifyCaller(req.Context(), token)
+	if err == nil {
+		return true
+	}
+	var apiErr *BoardAPIError
+	if errors.As(err, &apiErr) {
+		switch apiErr.StatusCode {
+		case http.StatusUnauthorized:
+			unauthorizedBoardRequest(w)
+			return false
+		case http.StatusForbidden:
+			http.Error(w, apiErr.Message, http.StatusForbidden)
+			return false
+		}
+	}
+	slog.Warn("could not verify a board caller with the operator", "run", r.cfg.RunName, "err", err)
+	http.Error(w, "agent boards are unavailable", http.StatusServiceUnavailable)
+	return false
+}
+
+func unauthorizedBoardRequest(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", `Bearer realm="agentorca-router"`)
+	http.Error(w, "unauthorized", http.StatusUnauthorized)
 }

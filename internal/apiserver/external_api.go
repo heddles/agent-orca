@@ -55,6 +55,7 @@ type ExternalAPIServer struct {
 
 	// rateLimiter enforces per-tenant submission rate limits. nil disables it.
 	rateLimiter *RateLimiter
+	boardsUI    *UIServer
 
 	// Admin surface (under /admin/*) authenticates via Kubernetes SA token +
 	// the `agentorca.io/admin` label, separately from the tenant JWT auth above.
@@ -80,6 +81,12 @@ func NewExternalAPIServer(k8s kubernetes.Interface, crdClient client.Client, aut
 
 // SetDispatcher lets a task ask for its agent to be picked.
 func (s *ExternalAPIServer) SetDispatcher(d AgentDispatcher) { s.dispatcher = d }
+
+// WithBoardsUI mounts the human board audit & steering routes under /v1/boards.
+func (s *ExternalAPIServer) WithBoardsUI(ui *UIServer) *ExternalAPIServer {
+	s.boardsUI = ui
+	return s
+}
 
 // adminNamespace is the namespace where TenantConfig CRs and their client
 // secrets live (defaults to the operator's own namespace).
@@ -142,6 +149,9 @@ func (s *ExternalAPIServer) Handler() http.Handler {
 	mux.HandleFunc("/v1/tasks/", s.handleTaskByID)
 	// Workflow endpoints: start a run of an AgentWorkflow template, and read it.
 	mux.HandleFunc("/v1/workflows/", s.handleWorkflowRuns)
+	if s.boardsUI != nil {
+		s.boardsUI.RegisterBoardRoutes(mux, "/v1/boards")
+	}
 
 	// /admin/* is the cluster-wide admin surface. Two auth layers are stacked in
 	// front of it:

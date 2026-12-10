@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/hpke"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -91,7 +92,14 @@ type BoardClient struct {
 	auditCert   *boardcrypto.BoardIdentityCert
 	kemPrivKeys map[int32]cachedKEMKey
 	senderSeq   uint64
+	// callers remembers bearers the operator recently accepted, keyed by
+	// SHA-256 of run name and token, with the time the answer expires.
+	callers map[[sha256.Size]byte]time.Time
 }
+
+// callerCacheTTL bounds how long an accepted bearer skips re-verification. The
+// operator still authorizes every board operation itself.
+const callerCacheTTL = time.Minute
 
 type cachedKEMKey struct {
 	key  hpke.PrivateKey
@@ -109,6 +117,36 @@ func NewBoardClient(operatorAPIURL, saTokenFile, runName string) *BoardClient {
 		runName:        runName,
 		kemPrivKeys:    make(map[int32]cachedKEMKey),
 	}
+}
+
+// VerifyCaller asks the operator whether bearer belongs to the current run's
+// agent and that agent may use boards. A refusal is a *BoardAPIError. The
+// router cannot check this itself: it holds no Kubernetes API credential.
+func (c *BoardClient) VerifyCaller(ctx context.Context, bearer string) error {
+	c.mu.Lock()
+	key := sha256.Sum256([]byte(c.runName + "\x00" + bearer))
+	expires, ok := c.callers[key]
+	c.mu.Unlock()
+	if ok && c.now().Before(expires) {
+		return nil
+	}
+	if err := c.doJSONAs(ctx, bearer, http.MethodGet, "/identity/caller", nil, nil, 10*time.Second); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.now()
+	if c.callers == nil {
+		c.callers = make(map[[sha256.Size]byte]time.Time)
+	}
+	// Tokens rotate, so drop expired entries rather than growing forever.
+	for k, exp := range c.callers {
+		if !now.Before(exp) {
+			delete(c.callers, k)
+		}
+	}
+	c.callers[key] = now.Add(callerCacheTTL)
+	return nil
 }
 
 // ResetForRun binds the client to a new runName (e.g. on warm-pod ClaimRun) and
@@ -437,6 +475,15 @@ func (c *BoardClient) readSAToken() (string, error) {
 }
 
 func (c *BoardClient) doJSON(ctx context.Context, method, path string, reqBody any, respOut any, timeout time.Duration) error {
+	saToken, err := c.readSAToken()
+	if err != nil {
+		return err
+	}
+	return c.doJSONAs(ctx, saToken, method, path, reqBody, respOut, timeout)
+}
+
+// doJSONAs is doJSON authenticating with the given bearer.
+func (c *BoardClient) doJSONAs(ctx context.Context, bearer, method, path string, reqBody any, respOut any, timeout time.Duration) error {
 	if c.operatorAPIURL == "" {
 		return errors.New("board client has no operator API URL configured")
 	}
@@ -446,11 +493,6 @@ func (c *BoardClient) doJSON(ctx context.Context, method, path string, reqBody a
 	if runName == "" {
 		return errors.New("board client has no active run name")
 	}
-	saToken, err := c.readSAToken()
-	if err != nil {
-		return err
-	}
-
 	var bodyReader io.Reader
 	if reqBody != nil {
 		raw, err := json.Marshal(reqBody)
@@ -473,7 +515,7 @@ func (c *BoardClient) doJSON(ctx context.Context, method, path string, reqBody a
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+saToken)
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set(boardRunHeader, runName)
 	if reqBody != nil {
 		req.Header.Set("Content-Type", "application/json")

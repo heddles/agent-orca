@@ -1324,6 +1324,15 @@ func (r *AgentRunReconciler) buildRouterConfig( //nolint:gocyclo
 		}
 	}
 
+	// BoardMembers is set only when Agent Boards are enabled on the platform.
+	if r.BoardMembers != nil {
+		boardTools, err := boardToolDefinitions(ctx, r.Client, agent)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		toolDefs = append(toolDefs, boardTools...)
+	}
+
 	cfg := &router.Config{
 		RunName:                    run.Name,
 		RunNamespace:               run.Namespace,

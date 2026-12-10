@@ -42,6 +42,7 @@ import (
 	"github.com/heddles/agent-orca/internal/boards"
 	"github.com/heddles/agent-orca/internal/openshell"
 	"github.com/heddles/agent-orca/internal/podbuilder"
+	"github.com/heddles/agent-orca/internal/router"
 	"github.com/heddles/agent-orca/internal/security"
 	"github.com/heddles/agent-orca/internal/tenancy"
 )
@@ -99,7 +100,7 @@ type boardSandboxDecision struct {
 // active member. Boards are default-open within a tenant: an Agent with no
 // spec.boards is enabled whenever its namespace belongs to a tenant.
 func (r *AgentRunReconciler) authorizeBoardSandbox(ctx context.Context, run *agentorcav1alpha1.AgentRun, agent *agentorcav1alpha1.Agent) (boardSandboxDecision, error) {
-	scope, found, err := r.boardTenantScope(ctx, run.Namespace)
+	scope, found, err := boardTenantScope(ctx, r.Client, run.Namespace)
 	if err != nil {
 		return boardSandboxDecision{}, err
 	}
@@ -141,13 +142,32 @@ func (r *AgentRunReconciler) authorizeBoardSandbox(ctx context.Context, run *age
 	return dec, nil
 }
 
+// boardToolDefinitions returns the built-in _board_* / _artifact_* tools for an
+// LLM-loop agent that may use boards, and nil for any other: an isolated or
+// out-of-tenant agent is never offered them (the operator API refuses it too).
+// A CLI harness gets the same tools over MCP instead (see WireHarnessCommand).
+func boardToolDefinitions(ctx context.Context, c client.Reader, agent *agentorcav1alpha1.Agent) ([]router.ToolDefinition, error) {
+	if agent.Spec.Runtime.Harness != "" {
+		return nil, nil
+	}
+	scope, found, err := boardTenantScope(ctx, c, agent.Namespace)
+	if err != nil || !found {
+		return nil, err
+	}
+	peer := boards.Peer{Namespace: agent.Namespace, Name: agent.Name, Boards: agent.Spec.Boards}
+	if !boards.CanCommunicate(scope, peer, peer).Allowed {
+		return nil, nil
+	}
+	return router.BoardToolDefinitions(), nil
+}
+
 // boardTenantScope builds the policy's tenant input for a namespace. When
 // several tenants share it, the strictest default wins and the allow lists are
 // those of the first claimant; the operator API makes the final, per-caller
 // resolution. found is false when no tenant claims the namespace.
-func (r *AgentRunReconciler) boardTenantScope(ctx context.Context, namespace string) (boards.TenantScope, bool, error) {
+func boardTenantScope(ctx context.Context, c client.Reader, namespace string) (boards.TenantScope, bool, error) {
 	var tcs agentorcav1alpha1.TenantConfigList
-	if err := r.List(ctx, &tcs); err != nil {
+	if err := c.List(ctx, &tcs); err != nil {
 		return boards.TenantScope{}, false, fmt.Errorf("listing TenantConfigs: %w", err)
 	}
 	var scope boards.TenantScope
