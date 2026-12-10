@@ -47,6 +47,7 @@ import { AgentCatalog } from './components/AgentCatalog'
 import { AgentPage } from './components/AgentPage'
 import { TemplateDetail, TemplatesGallery } from './components/TemplatesGallery'
 import { ApprovalsView } from './components/ApprovalsView'
+import { BoardsView } from './components/BoardsView'
 import { FleetView } from './components/FleetView'
 import { SchedulesView } from './components/SchedulesView'
 import { ConnectionsView } from './components/ConnectionsView'
@@ -469,6 +470,8 @@ export function AppRoutes() {
         </Route>
 
         <Route path="approvals" element={<ApprovalsRoute />} />
+        <Route path="boards" element={<BoardsView />} />
+        <Route path="boards/:ns/:id" element={<BoardsView />} />
         <Route path="connections" element={<div style={{ flex: 1, overflowY: 'auto' }}><ConnectionsView /></div>} />
 
         <Route path="build" element={<BuildGuard />}>

@@ -28,6 +28,7 @@ vi.mock('./components/AgentBuilder', () => ({
   AgentBuilder: (p: { namespace?: string; name?: string }) => <div>view:builder {p.namespace ? `${p.namespace}/${p.name}` : 'new'}</div>,
 }))
 vi.mock('./components/ApprovalsView', () => ({ ApprovalsView: () => <div>view:approvals</div> }))
+vi.mock('./components/BoardsView', () => ({ BoardsView: () => <div>view:boards</div> }))
 vi.mock('./components/CostDashboard', () => ({ CostDashboard: () => <div>view:costs</div> }))
 vi.mock('./components/RoutingInsightsView', () => ({ RoutingInsightsView: () => <div>view:routing</div> }))
 vi.mock('./components/SystemStatusPage', () => ({ SystemStatusPage: () => <div>view:status</div> }))
@@ -91,6 +92,8 @@ describe('deep links', () => {
     ['/build/new', 'view:builder new'],
     ['/build/team-a/helper', 'view:builder team-a/helper'],
     ['/approvals', 'view:approvals'],
+    ['/boards', 'view:boards'],
+    ['/boards/team-a/brd-1', 'view:boards'],
     ['/operate/fleet', 'view:fleet'],
     ['/operate/costs', 'view:costs'],
     ['/operate/routing', 'view:routing'],
@@ -217,7 +220,7 @@ describe('sidebar', () => {
   it('groups sections by task and marks the current one', async () => {
     renderAt('/runs/live/team-a/run-1')
     const nav = await screen.findByRole('navigation', { name: 'Main' })
-    for (const label of ['Home', 'Agents', 'Runs', 'Workflows', 'Build', 'Evaluate', 'Operate', 'Settings']) {
+    for (const label of ['Home', 'Agents', 'Runs', 'Workflows', 'Boards', 'Build', 'Evaluate', 'Operate', 'Settings']) {
       expect(within(nav).getByRole('link', { name: new RegExp(`^${label}`) })).toBeInTheDocument()
     }
     expect(within(nav).getByRole('link', { name: 'Runs' })).toHaveAttribute('aria-current', 'page')
@@ -226,10 +229,10 @@ describe('sidebar', () => {
   })
 
   it.each([
-    ['viewer', ['Home', 'Agents', 'Runs', 'Workflows', 'Approvals', 'Evaluate'], ['Build', 'Operate', 'Settings']],
-    ['runner', ['Home', 'Agents', 'Runs', 'Workflows', 'Approvals', 'Evaluate'], ['Build', 'Operate', 'Settings']],
-    ['builder', ['Home', 'Agents', 'Runs', 'Approvals', 'Build', 'Evaluate', 'Operate'], ['Settings']],
-    ['admin', ['Home', 'Agents', 'Runs', 'Approvals', 'Build', 'Evaluate', 'Operate', 'Settings'], []],
+    ['viewer', ['Home', 'Agents', 'Runs', 'Workflows', 'Boards', 'Approvals', 'Evaluate'], ['Build', 'Operate', 'Settings']],
+    ['runner', ['Home', 'Agents', 'Runs', 'Workflows', 'Boards', 'Approvals', 'Evaluate'], ['Build', 'Operate', 'Settings']],
+    ['builder', ['Home', 'Agents', 'Runs', 'Boards', 'Approvals', 'Build', 'Evaluate', 'Operate'], ['Settings']],
+    ['admin', ['Home', 'Agents', 'Runs', 'Boards', 'Approvals', 'Build', 'Evaluate', 'Operate', 'Settings'], []],
   ])('shows a %s the sections their role allows', async (role, shown, hidden) => {
     const order = ['viewer', 'runner', 'builder', 'admin']
     mockGetMe.mockResolvedValue(meWith(order.slice(0, order.indexOf(role) + 1)))

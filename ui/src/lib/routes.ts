@@ -11,6 +11,7 @@ export const ROUTES = {
   agents: '/agents',
   templates: '/agents/templates',
   runs: '/runs',
+  boards: '/boards',
   approvals: '/approvals',
   build: '/build',
   evaluate: '/evaluate',
@@ -71,6 +72,7 @@ export const agentRunsPath = (agent: string) => `/runs?agent=${enc(agent)}`
 /** An archived run (read from the history store). */
 export const archivedRunPath = (ns: string, name: string) => `/runs/history/${enc(ns)}/${enc(name)}`
 export const workflowPath = (ns: string, name: string) => `/workflows/${enc(ns)}/${enc(name)}`
+export const boardPath = (ns: string, id: string) => `/boards/${enc(ns)}/${enc(id)}`
 export const providerPath = (ns: string, name: string) => `/settings/providers/${enc(ns)}/${enc(name)}`
 export const modelSelectorPath = (ns: string, name: string) => `/settings/models/${enc(ns)}/${enc(name)}`
 export const mcpServerPath = (ns: string, name: string) => `/settings/connections/mcp/${enc(ns)}/${enc(name)}`

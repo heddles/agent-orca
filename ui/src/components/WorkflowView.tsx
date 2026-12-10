@@ -3,7 +3,10 @@
  * Shows: header → budget bar → horizontal step pipeline → selected step output → step traces accordion.
  */
 import React, { useEffect, useRef, useState } from 'react'
+import { Link, useInRouterContext } from 'react-router'
 import { STREAM_EVENT_TYPE } from '../contracts/events'
+import { listBoards, type BoardSummary } from '../api/boards'
+import { boardPath } from '../lib/routes'
 import { answerClarification, getRun, getWorkflow, retryWorkflowStep, subscribeToRunStream, type AgentWorkflowDetail, type TraceEntry, type TraceEvent, type WorkflowLoopSummary, type WorkflowParameter, type WorkflowStepPass, type WorkflowStepSummary } from '../api/sse'
 import { StatusBadge } from './StatusBadge'
 import { TraceAccordion } from './TraceAccordion'
@@ -33,6 +36,8 @@ export function WorkflowView({ name, namespace }: Props) {
   const [retrying, setRetrying] = useState(false)
   const [retryError, setRetryError] = useState<string | null>(null)
   const [stepTraceEntries, setStepTraceEntries] = useState<TraceEntry[]>([])
+  const [relatedBoards, setRelatedBoards] = useState<BoardSummary[]>([])
+  const inRouter = useInRouterContext()
   const stepTraceUnsubRef = useRef<(() => void) | null>(null)
   const stepChildUnsubsRef = useRef<Array<() => void>>([])
   const stepTraceCounter = useRef(0)
@@ -64,6 +69,12 @@ export function WorkflowView({ name, namespace }: Props) {
 
     load()
 
+    let cancelled = false
+    setRelatedBoards([])
+    listBoards({ namespace, workflowName: name })
+      .then((items) => { if (!cancelled) setRelatedBoards(items) })
+      .catch(() => {})
+
     // Poll while running.
     const interval = setInterval(() => {
       if (detail?.phase === 'Running' || detail?.phase === 'Pending') {
@@ -71,7 +82,7 @@ export function WorkflowView({ name, namespace }: Props) {
       }
     }, 2000)
 
-    return () => clearInterval(interval)
+    return () => { cancelled = true; clearInterval(interval) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [name, namespace])
 
@@ -233,6 +244,21 @@ export function WorkflowView({ name, namespace }: Props) {
             {detail.stepCount} steps · {namespace}
             {detail.completionTime && ' · completed'}
           </div>
+          {relatedBoards.length > 0 && (
+            <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12 }}>
+              <Icon icon={ICON.message} size={12} ariaHidden={true} />
+              <span style={{ color: 'var(--ds-text-muted)' }}>Boards:</span>
+              {relatedBoards.map((b) => {
+                const to = boardPath(b.namespace, b.id)
+                const label = `${b.topic} (${b.status})`
+                return inRouter ? (
+                  <Link key={b.id} to={to} style={{ color: 'var(--ds-accent)', textDecoration: 'none' }}>{label}</Link>
+                ) : (
+                  <a key={b.id} href={to} style={{ color: 'var(--ds-accent)', textDecoration: 'none' }}>{label}</a>
+                )
+              })}
+            </div>
+          )}
         </div>
         <div style={s.stats}>
           <StatusBadge phase={detail.phase} />

@@ -13,11 +13,11 @@ import { useEffect, useState } from 'react'
 import { getMe } from '../api/fleet'
 
 export type Section =
-  | 'home' | 'agents' | 'runs' | 'workflows' | 'approvals' | 'build' | 'evaluate' | 'operate' | 'settings'
+  | 'home' | 'agents' | 'runs' | 'workflows' | 'boards' | 'approvals' | 'build' | 'evaluate' | 'operate' | 'settings'
 
 /** The lowest role that shows each section. */
 const SECTION_ROLE: Record<Section, string> = {
-  home: 'viewer', agents: 'viewer', runs: 'viewer', workflows: 'viewer', approvals: 'viewer',
+  home: 'viewer', agents: 'viewer', runs: 'viewer', workflows: 'viewer', boards: 'viewer', approvals: 'viewer',
   build: 'builder', evaluate: 'viewer', operate: 'builder',
   settings: 'admin',
 }
@@ -65,4 +65,9 @@ export function canAdminEvals(roles: Roles): boolean {
 /** Whether the caller may change where a schedule's reports go (the admin role). */
 export function canRouteReports(roles: Roles): boolean {
   return roles === null || roles.includes('admin')
+}
+
+/** Whether the caller may post human steering messages or pause/resume/close boards (the runner role). */
+export function canSteerBoards(roles: Roles): boolean {
+  return roles === null || roles.includes('runner')
 }

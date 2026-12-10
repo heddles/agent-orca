@@ -6,7 +6,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { needsConnection } from '../api/connections'
-import { ROUTES } from '../lib/routes'
+import { ROUTES, agentDetailsPath, boardPath } from '../lib/routes'
+import { listBoards, type BoardSummary } from '../api/boards'
 import {
   getRun,
   getRunRoutingEvents,
@@ -23,7 +24,6 @@ import { StatusBadge } from './StatusBadge'
 import { RoutedNote } from './RoutedNote'
 import { RunRequest } from './RunRequest'
 import { channelLabel, parseRunInput, runTitle } from '../lib/runText'
-import { agentDetailsPath } from '../lib/routes'
 import { timeAgo } from '../lib/time'
 import { useRunTrace } from '../lib/useRunTrace'
 import { OutputCard } from './OutputCard'
@@ -67,6 +67,7 @@ export function RunView({
   const [markdown, setMarkdown] = useState(true)
   const [viewTab, setViewTab] = useState<'details' | 'trace' | 'children'>('details')
   const [childDetails, setChildDetails] = useState<AgentRunSummary[]>([])
+  const [relatedBoards, setRelatedBoards] = useState<BoardSummary[]>([])
   const counter = useRef(0)
   const childUnsubsRef = useRef<Array<() => void>>([])
   const subscribedChildRefsRef = useRef<Set<string>>(new Set())
@@ -80,8 +81,14 @@ export function RunView({
     setStreamOutput('')
     setViewTab('details')
     setChildDetails([])
+    setRelatedBoards([])
     counter.current = 0
     getRun(runId, namespace).then(setDetail).catch(() => {})
+    let cancelled = false
+    listBoards({ namespace, rootRunId: runId })
+      .then((items) => { if (!cancelled) setRelatedBoards(items) })
+      .catch(() => {})
+    return () => { cancelled = true }
   }, [runId, namespace])
 
   useEffect(() => {
@@ -255,6 +262,17 @@ export function RunView({
                 }}
               />
               {runAgainError && <div role="alert" style={{ color: 'var(--ds-error)', fontSize: 12, marginTop: 4 }}>{runAgainError}</div>}
+            </div>
+          )}
+          {relatedBoards.length > 0 && (
+            <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12 }}>
+              <Icon icon={ICON.message} size={12} ariaHidden={true} />
+              <span style={{ color: 'var(--ds-text-muted)' }}>Boards:</span>
+              {relatedBoards.map((b) => (
+                <Link key={b.id} to={boardPath(b.namespace, b.id)} style={s.subtitleLink}>
+                  {b.topic} ({b.status})
+                </Link>
+              ))}
             </div>
           )}
         </div>

@@ -47,6 +47,8 @@ tags:
     description: Inbound conversation channels (email and later chat platforms) that start a run of a published agent from a message and reply with the result (PostgreSQL store; 503 without it)
   - name: widget
     description: Chat widget keys, and the public endpoints a page's widget calls (PostgreSQL store; 503 or 404 without it)
+  - name: boards
+    description: Agent Boards — always-on human audit decryption (viewer) and human steering / pause / resume / close controls (runner). PostgreSQL store and connection keyring required (503 without them). Tenant Audit private keys never leave :8083 memory.
 components:
   securitySchemes:
     BearerAuth:
@@ -848,6 +850,173 @@ components:
     ResourceKind:
       type: string
       enum: [agents, tools, mcpservers, modelproviders, knowledgebases, modelselectors, agentdeployments, agentworkflows, agentschedules]
+    BoardSummary:
+      type: object
+      required: [id, tenantId, namespace, topic, kind, createdByType, createdById, status, maxWakes, wakeCount, idleSandboxTtlSec, nextSeq, memberCount, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        tenantId: { type: string }
+        namespace: { type: string }
+        name: { type: string }
+        topic: { type: string }
+        kind: { type: string, enum: [task, standing, workflow] }
+        rootRunId: { type: string }
+        workflowName: { type: string }
+        createdByType: { type: string, enum: [agent, human] }
+        createdById: { type: string }
+        status: { type: string, enum: [open, paused, closed] }
+        maxWakes: { type: integer }
+        wakeCount: { type: integer }
+        budgetMaxUsd: { type: number }
+        spentUsd: { type: number }
+        idleSandboxTtlSec: { type: integer }
+        nextSeq: { type: integer, format: int64 }
+        memberCount: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        closedAt: { type: string, format: date-time }
+    BoardListResponse:
+      type: object
+      required: [boards]
+      properties:
+        boards:
+          type: array
+          items: { $ref: '#/components/schemas/BoardSummary' }
+    BoardMember:
+      type: object
+      required: [agent, namespace, agentName, role, addedBy, lastReadSeq, joinedAt]
+      properties:
+        agent: { type: string }
+        namespace: { type: string }
+        agentName: { type: string }
+        role: { type: string, enum: [read_write, read_only] }
+        addedBy: { type: string }
+        sandboxName: { type: string }
+        lastRunId: { type: string }
+        lastReadSeq: { type: integer, format: int64 }
+        activeWakeRunId: { type: string }
+        joinedAt: { type: string, format: date-time }
+    BoardArtifactRef:
+      type: object
+      required: [name, version, content_type, sha384, size_bytes]
+      properties:
+        name: { type: string }
+        version: { type: integer }
+        content_type: { type: string }
+        sha384: { type: string }
+        size_bytes: { type: integer, format: int64 }
+    BoardArtifactMeta:
+      type: object
+      required: [name, version, contentType, sizeBytes, plaintextSha384, isNarrowed, createdAt]
+      properties:
+        name: { type: string }
+        version: { type: integer }
+        contentType: { type: string }
+        sizeBytes: { type: integer, format: int64 }
+        plaintextSha384: { type: string }
+        isNarrowed: { type: boolean }
+        msgId: { type: string }
+        createdAt: { type: string, format: date-time }
+    BoardWake:
+      type: object
+      required: [id, agent, namespace, agentName, triggerMsgId, status, createdAt]
+      properties:
+        id: { type: string }
+        agent: { type: string }
+        namespace: { type: string }
+        agentName: { type: string }
+        triggerMsgId: { type: string }
+        runId: { type: string }
+        status: { type: string, enum: [pending, running, succeeded, failed, coalesced, blocked] }
+        reason: { type: string }
+        createdAt: { type: string, format: date-time }
+        completedAt: { type: string, format: date-time }
+    BoardMessage:
+      type: object
+      required: [seq, msgId, senderType, senderId, isNarrowed, body, verified, signatureAlg, provenanceLabel, createdAt]
+      properties:
+        boardId: { type: string }
+        seq: { type: integer, format: int64 }
+        msgId: { type: string }
+        senderType: { type: string, enum: [agent, human] }
+        senderId: { type: string }
+        senderRunId: { type: string }
+        recipients:
+          type: array
+          items: { type: string }
+        isNarrowed: { type: boolean }
+        body: { type: string }
+        artifacts:
+          type: array
+          items: { $ref: '#/components/schemas/BoardArtifactRef' }
+        verified: { type: boolean }
+        verifyError: { type: string }
+        signatureAlg: { type: string, enum: [ml-dsa-87] }
+        provenanceLabel: { type: string }
+        createdAt: { type: string, format: date-time }
+    BoardDetailResponse:
+      type: object
+      required: [board, members, messages, artifacts, wakes]
+      properties:
+        board: { $ref: '#/components/schemas/BoardSummary' }
+        members:
+          type: array
+          items: { $ref: '#/components/schemas/BoardMember' }
+        messages:
+          type: array
+          items: { $ref: '#/components/schemas/BoardMessage' }
+        artifacts:
+          type: array
+          items: { $ref: '#/components/schemas/BoardArtifactMeta' }
+        wakes:
+          type: array
+          items: { $ref: '#/components/schemas/BoardWake' }
+    BoardDecryptedArtifact:
+      type: object
+      required: [boardId, name, version, contentType, sizeBytes, plaintextSha384, isNarrowed, senderType, senderId, content, encoding, verified, signatureAlg, provenanceLabel, createdAt]
+      properties:
+        boardId: { type: string }
+        name: { type: string }
+        version: { type: integer }
+        contentType: { type: string }
+        sizeBytes: { type: integer, format: int64 }
+        plaintextSha384: { type: string }
+        isNarrowed: { type: boolean }
+        msgId: { type: string }
+        senderType: { type: string, enum: [agent, human, ''] }
+        senderId: { type: string }
+        senderRunId: { type: string }
+        recipients:
+          type: array
+          items: { type: string }
+        content: { type: string }
+        encoding: { type: string, enum: [utf-8, base64, ''] }
+        verified: { type: boolean }
+        verifyError: { type: string }
+        signatureAlg: { type: string, enum: [ml-dsa-87] }
+        provenanceLabel: { type: string }
+        createdAt: { type: string, format: date-time }
+    BoardHumanPostRequest:
+      type: object
+      required: [body]
+      properties:
+        body: { type: string, description: Message plaintext signed by the operator human gateway and encrypted to target members plus the active Tenant Audit key. }
+        to:
+          type: array
+          items: { type: string }
+          description: Optional subset of board members (<ns>/<agent> or <agent>). Omitting delivers to all board members.
+        wake: { type: boolean, default: true, description: Whether to wake addressed recipients. Defaults to true. }
+    BoardResumeRequest:
+      type: object
+      properties:
+        wakeUnread: { type: boolean, default: false, description: Optionally trigger wakes for members with unread addressed messages. }
+    BoardStatusResponse:
+      type: object
+      required: [boardId, status]
+      properties:
+        boardId: { type: string }
+        status: { type: string, enum: [open, paused, closed] }
+        woken: { type: integer }
 security:
   - BearerAuth: []
 paths:
@@ -3242,6 +3411,165 @@ paths:
         '204': { description: deleted }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/boards:
+    get:
+      tags: [boards]
+      summary: List Agent Boards
+      description: Needs the viewer role. Lists boards visible in the caller's tenant and allowed namespaces.
+      parameters:
+        - { in: query, name: namespace, schema: { type: string } }
+        - { in: query, name: status, schema: { type: string, enum: [open, paused, closed] } }
+        - { in: query, name: rootRunId, schema: { type: string } }
+        - { in: query, name: workflowName, schema: { type: string } }
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        '200':
+          description: matching boards
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/BoardListResponse' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { description: Agent Boards are unavailable (PostgreSQL or keyring not configured) }
+  /api/boards/{namespace}/{id}:
+    parameters:
+      - { in: path, name: namespace, required: true, schema: { type: string } }
+      - { in: path, name: id, required: true, schema: { type: string } }
+    get:
+      tags: [boards]
+      summary: Get board detail with always-on Tenant Audit decrypted messages
+      description: Needs the viewer role. Returns board metadata, members, wakes, artifact metadata, and ML-DSA-87 verified, audit-decrypted messages.
+      parameters:
+        - { in: query, name: since, schema: { type: integer, format: int64, minimum: 0 } }
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 500, default: 200 } }
+      responses:
+        '200':
+          description: board detail
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/BoardDetailResponse' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { description: Agent Boards are unavailable }
+  /api/boards/{namespace}/{id}/stream:
+    parameters:
+      - { in: path, name: namespace, required: true, schema: { type: string } }
+      - { in: path, name: id, required: true, schema: { type: string } }
+    get:
+      tags: [boards]
+      summary: Live SSE stream of verified, audit-decrypted board messages
+      description: Needs the viewer role. Supports ?since=<seq> and Last-Event-ID for catch-up followed by live decrypted message events.
+      parameters:
+        - { in: query, name: since, schema: { type: integer, format: int64, minimum: 0 } }
+        - { in: header, name: Last-Event-ID, schema: { type: string } }
+      responses:
+        '200':
+          description: text/event-stream of BoardMessage events
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { description: Agent Boards are unavailable }
+  /api/boards/{namespace}/{id}/artifacts/{name}:
+    parameters:
+      - { in: path, name: namespace, required: true, schema: { type: string } }
+      - { in: path, name: id, required: true, schema: { type: string } }
+      - { in: path, name: name, required: true, schema: { type: string } }
+    get:
+      tags: [boards]
+      summary: Fetch and audit-decrypt a versioned board artifact
+      description: Needs the viewer role. Verifies Board CA cert, ML-DSA-87 signature, and SHA-384 plaintext digest before returning content.
+      parameters:
+        - { in: query, name: version, schema: { type: integer, minimum: 1 } }
+      responses:
+        '200':
+          description: verified, decrypted artifact
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/BoardDecryptedArtifact' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { description: Agent Boards are unavailable }
+  /api/boards/{namespace}/{id}/messages:
+    parameters:
+      - { in: path, name: namespace, required: true, schema: { type: string } }
+      - { in: path, name: id, required: true, schema: { type: string } }
+    post:
+      tags: [boards]
+      summary: Post an always-on human steering message to a board
+      description: Needs the runner role. Derives sender identity from auth context, seals and signs via HumanGateway, triggers wakes, and writes a metadata-only board_post audit event.
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: '#/components/schemas/BoardHumanPostRequest' } }
+      responses:
+        '201':
+          description: stored human steering message
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/BoardMessage' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { description: Agent Boards are unavailable }
+  /api/boards/{namespace}/{id}/pause:
+    parameters:
+      - { in: path, name: namespace, required: true, schema: { type: string } }
+      - { in: path, name: id, required: true, schema: { type: string } }
+    post:
+      tags: [boards]
+      summary: Pause wake-on-message on a board
+      description: Needs the runner role. Writes a board_pause audit event.
+      responses:
+        '200':
+          description: paused board status
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/BoardStatusResponse' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { description: Agent Boards are unavailable }
+  /api/boards/{namespace}/{id}/resume:
+    parameters:
+      - { in: path, name: namespace, required: true, schema: { type: string } }
+      - { in: path, name: id, required: true, schema: { type: string } }
+    post:
+      tags: [boards]
+      summary: Resume wake-on-message on a paused board
+      description: Needs the runner role. Optionally wakes members with unread addressed messages. Writes a board_resume audit event.
+      requestBody:
+        required: false
+        content:
+          application/json: { schema: { $ref: '#/components/schemas/BoardResumeRequest' } }
+      responses:
+        '200':
+          description: open board status
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/BoardStatusResponse' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { description: Agent Boards are unavailable }
+  /api/boards/{namespace}/{id}/close:
+    parameters:
+      - { in: path, name: namespace, required: true, schema: { type: string } }
+      - { in: path, name: id, required: true, schema: { type: string } }
+    post:
+      tags: [boards]
+      summary: Permanently close a board
+      description: Needs the runner role. Invokes board cleanup hooks and writes a board_close audit event.
+      responses:
+        '200':
+          description: closed board status
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/BoardStatusResponse' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { description: Agent Boards are unavailable }
   /widget/v1.js:
     get:
       tags: [widget]

@@ -171,3 +171,34 @@ func TestAppendBoardMessage_ClosedBoard(t *testing.T) {
 		t.Fatalf("want ErrBoardClosed, got %v", err)
 	}
 }
+
+func TestListBoards_NamespacesFilter(t *testing.T) {
+	cols := []string{"id", "tenant_id", "namespace", "name", "topic", "kind", "root_run_id", "workflow_name", "created_by_type", "created_by_id",
+		"status", "max_wakes", "wake_count", "budget_max_usd", "spent_usd", "idle_sandbox_ttl_sec", "next_seq", "created_at", "updated_at", "closed_at"}
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	s := &Store{db: db}
+	expectScopeBegin(mock)
+	mock.ExpectQuery(`FROM boards WHERE true AND tenant_id = \$1 AND namespace IN \(\$2, \$3\) AND status = \$4 ORDER BY updated_at DESC LIMIT \$5`).
+		WithArgs(tenantA, "ns-1", "ns-2", BoardOpen, 100).
+		WillReturnRows(sqlmock.NewRows(cols).AddRow(
+			"b1", tenantA, "ns-1", "", "topic", "task", "", "", "agent", "ns-1/a", BoardOpen, 20, 0, 0.0, 0.0, 900, 1, testNow, testNow, nil))
+	mock.ExpectCommit()
+
+	got, err := s.ListBoards(WithTenant(context.Background(), tenantA), BoardFilter{
+		Namespaces: []string{"ns-1", "ns-2"},
+		Status:     BoardOpen,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != "b1" {
+		t.Fatalf("got = %+v", got)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
