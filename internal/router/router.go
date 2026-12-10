@@ -87,6 +87,7 @@ type Router struct {
 	responsesOnly    sync.Map        // provider name → true once OpenAI asked for the Responses API (responses.go)
 	mu               sync.Mutex
 	spendUSD         float64
+	priorSpendUSD    float64       // baseline spend inherited from a PriorRunRef checkpoint (for delta accounting)
 	budgetCap        float64       // current spend cap; 0 until the operator reports one (see budget.go)
 	budgetWarned     bool          // the warning for the current cap was sent
 	budgetSynced     bool          // the cap was read from the operator once
@@ -154,6 +155,10 @@ type Router struct {
 
 	// exec dispatches non-MCP tools in-process (no localhost :8081 listener).
 	exec *executor.Executor
+
+	// boardClient is the cryptographic client for the operator :8082 Agent
+	// Boards API. Nil when boards are not configured for this router.
+	boardClient *BoardClient
 
 	// streamingActive guards against concurrent turn processing. Set when a
 	// non-continuation (top-level) request enters HandleChatCompletions and
@@ -291,9 +296,12 @@ func New(cfg *Config, store state.Store, initialMessages []json.RawMessage, exec
 	// survives pod restarts. Without this, a restarted pod loses all
 	// prior spend and budget enforcement becomes inaccurate.
 	if store != nil && cfg.CheckpointKey != "" {
-		if spend := restoreSpend(context.Background(), store, cfg.CheckpointKey, cfg.ResumeCheckpointKey); spend > 0 {
+		spend, prior := restoreSpendWithBaseline(context.Background(), store, cfg.CheckpointKey, cfg.ResumeCheckpointKey, cfg.FallbackCheckpointKey)
+		if spend > 0 {
 			r.spendUSD = spend
+			r.priorSpendUSD = prior
 			r.ruleRouter.UpdateSpend(spend)
+			r.noteBudgetSpendLocked()
 		}
 	}
 
@@ -307,6 +315,21 @@ func (r *Router) SetExecutor(exec *executor.Executor) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.exec = exec
+}
+
+// SetBoardClient attaches the cryptographic Agent Boards client used by
+// POST /mcp, /v1/boards/*, and built-in _board_* / _artifact_* tools.
+func (r *Router) SetBoardClient(bc *BoardClient) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.boardClient = bc
+}
+
+// BoardClient returns the configured Agent Boards client, or nil when disabled.
+func (r *Router) BoardClient() *BoardClient {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.boardClient
 }
 
 // SetMetrics attaches a Prometheus metrics set so the streaming hot path can
@@ -1666,7 +1689,21 @@ func (r *Router) forwardToAnthropic(ctx context.Context, provider *ProviderConfi
 
 // SpendUSD returns the total USD spend accumulated during this router's lifetime.
 func (r *Router) SpendUSD() float64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.spendUSD
+}
+
+// SpendDeltaUSD returns only the incremental USD spend accrued by the current
+// run, excluding any baseline inherited from a PriorRunRef checkpoint.
+func (r *Router) SpendDeltaUSD() float64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delta := r.spendUSD - r.priorSpendUSD
+	if delta < 0 {
+		return 0
+	}
+	return delta
 }
 
 // updateSpend records the usage of a completed LLM call. See recordSpend.
@@ -1730,8 +1767,18 @@ func estimateInterruptedUsage(sent []Message, partial Message) TokenUsage {
 }
 
 // aggregateChildSpend adds a child AgentRun's spend (reported as a string
-// like "0.042000") to this router's running total and persists the update.
+// like "0.042000") to this router's running total, notifies budget tracking,
+// and persists the update.
 func (r *Router) aggregateChildSpend(spendStr string) {
+	r.aggregateChildSpendWithPrior(context.Background(), spendStr, "")
+}
+
+// aggregateChildSpendWithPrior adds only the child AgentRun's incremental spend
+// delta to this router's running total. When the child resumed a PriorRunRef
+// chain, its cumulative SpendUSD includes the prior run's spend; subtracting
+// the prior run's spend prevents O(N^2) double-counting across resumed runs
+// (e.g. board wakes or multi-turn child agents).
+func (r *Router) aggregateChildSpendWithPrior(ctx context.Context, spendStr, priorRunRef string) {
 	if spendStr == "" {
 		return
 	}
@@ -1739,9 +1786,23 @@ func (r *Router) aggregateChildSpend(spendStr string) {
 	if err != nil || childSpend <= 0 {
 		return
 	}
-	r.spendUSD += childSpend
-	r.ruleRouter.UpdateSpend(childSpend)
+	delta := childSpend
+	if priorRunRef != "" && r.store != nil {
+		if prior, loadErr := r.store.LoadSpend(ctx, checkpointKeyForRun(priorRunRef)); loadErr == nil && prior > 0 {
+			delta = childSpend - prior
+		}
+	}
+	if delta <= 0 {
+		return
+	}
+	r.mu.Lock()
+	r.spendUSD += delta
+	r.noteBudgetSpendLocked()
+	if r.ruleRouter != nil {
+		r.ruleRouter.UpdateSpend(delta)
+	}
 	r.flushSpend("failed to persist spend after child aggregation")
+	r.mu.Unlock()
 }
 
 // incrementBufferTokens adds delta to the cached incremental token counter for the
@@ -1802,17 +1863,43 @@ func LoadResumeMessages(ctx context.Context, store state.Store, key, fallback st
 // any prior-run spend the run was seeded with). Otherwise the run starts from
 // the spend of the checkpoint its history was resumed from.
 func restoreSpend(ctx context.Context, store state.Store, ownKey, resumeKey string) float64 {
+	total, _ := restoreSpendWithBaseline(ctx, store, ownKey, resumeKey, "")
+	return total
+}
+
+// restoreSpendWithBaseline returns (cumulativeSpend, priorBaselineSpend). When
+// a run continues a PriorRunRef chain (resumeKey or fallbackKey != ownKey),
+// priorBaselineSpend records the spend already accrued before this run started
+// so SpendDeltaUSD reports only this run's incremental spend.
+func restoreSpendWithBaseline(ctx context.Context, store state.Store, ownKey, resumeKey, fallbackKey string) (total, priorBaseline float64) {
+	if store == nil {
+		return 0, 0
+	}
+	priorKey := ""
+	if fallbackKey != "" && fallbackKey != ownKey {
+		priorKey = fallbackKey
+	} else if resumeKey != "" && resumeKey != ownKey {
+		priorKey = resumeKey
+	}
+	if priorKey != "" {
+		if prior, err := store.LoadSpend(ctx, priorKey); err == nil && prior > 0 {
+			priorBaseline = prior
+		}
+	}
 	if ownKey != "" {
 		if own, err := store.LoadSpend(ctx, ownKey); err == nil && own > 0 {
-			return own
+			if priorBaseline > own {
+				priorBaseline = own
+			}
+			return own, priorBaseline
 		}
 	}
 	if resumeKey != "" && resumeKey != ownKey {
 		if prior, err := store.LoadSpend(ctx, resumeKey); err == nil && prior > 0 {
-			return prior
+			return prior, prior
 		}
 	}
-	return 0
+	return 0, 0
 }
 
 // dropResentUserInput removes the trailing user message of an incoming request
@@ -2303,6 +2390,9 @@ func (r *Router) emitTraceEvent(eventJSON string) {
 // emitTraceEventSSE emits a trace event to SSE subscribers via the TokenBroadcaster.
 // The event is prefixed with \x00 to match the Redis stream format expected by TailTokens.
 func (r *Router) emitTraceEventSSE(eventJSON string) {
+	if r.tokens == nil {
+		return
+	}
 	r.tokens.Send("\x00" + eventJSON)
 }
 
@@ -2455,11 +2545,13 @@ func (r *Router) dispatchToolCall(ctx context.Context, tc ToolCall) string { //n
 	// Accept both underscore-prefixed and non-prefixed forms for backwards compatibility.
 	// fs_* tools relay to the workstation-side editor bridge and run on their own
 	// (longer) deadline — user-approval waits must not hit the generic toolTimeout.
+	// _board_read supports long-poll waits up to 25s and also uses its own deadline.
 	fsRelayedTool := tc.Function.Name == fsToolNameRead || tc.Function.Name == "_fs_read_text_file" ||
 		tc.Function.Name == fsToolNameWrite || tc.Function.Name == "_fs_write_text_file" ||
 		tc.Function.Name == fsToolNameList || tc.Function.Name == "_fs_list_dir" ||
 		tc.Function.Name == sandboxExecToolName || tc.Function.Name == "_"+sandboxExecToolName ||
 		tc.Function.Name == localExecToolName || tc.Function.Name == "_"+localExecToolName
+	boardLongPollTool := tc.Function.Name == builtinToolBoardRead || tc.Function.Name == mcpToolBoardRead
 	switch tc.Function.Name {
 	case "_handoff", "handoff":
 		result = r.executeHandoff(toolCtx, tc.Function.Arguments)
@@ -2513,6 +2605,19 @@ func (r *Router) dispatchToolCall(ctx context.Context, tc ToolCall) string { //n
 		result = r.executeSandboxExec(ctx, tc.Function.Arguments)
 	case localExecToolName, "_" + localExecToolName:
 		result = r.executeLocalExec(ctx, tc.Function.Arguments)
+	case builtinToolBoardRead, mcpToolBoardRead:
+		// Long-poll read (up to 25s) runs on its own deadline rather than the
+		// generic toolTimeout so blocking reads are not prematurely cancelled.
+		result = r.executeBoardRead(ctx, tc.Function.Arguments)
+	case "_board_create", mcpToolBoardCreate,
+		"_board_list", mcpToolBoardList,
+		"_board_post", mcpToolBoardPost,
+		"_board_invite", mcpToolBoardInvite,
+		"_board_close", mcpToolBoardClose,
+		"_artifact_put", mcpToolArtifactPut,
+		"_artifact_get", mcpToolArtifactGet,
+		"_artifact_list", mcpToolArtifactList:
+		result = r.executeBoardBuiltin(toolCtx, tc.Function.Name, tc.Function.Arguments)
 	default:
 		// Find the tool definition.
 		found := false
@@ -2547,9 +2652,9 @@ func (r *Router) dispatchToolCall(ctx context.Context, tc ToolCall) string { //n
 	}
 
 	// Check if the tool execution timed out and surface a structured error.
-	// Relayed fs tools carry their own, longer deadline (executeFS*) so they
-	// are excluded from the generic per-tool timeout override here.
-	if !fsRelayedTool && toolCtx.Err() == context.DeadlineExceeded {
+	// Relayed fs tools and long-poll _board_read carry their own deadlines so
+	// they are excluded from the generic per-tool timeout override here.
+	if !fsRelayedTool && !boardLongPollTool && toolCtx.Err() == context.DeadlineExceeded {
 		slog.Warn("tool execution timed out", "tool", tc.Function.Name,
 			"timeoutSec", r.cfg.Safeguards.ToolExecutionTimeoutSec,
 			"duration", time.Since(startTime).String())
@@ -2680,6 +2785,21 @@ func (r *Router) classifyTool(toolName, args string) (backendType, backendRef st
 		}
 		_ = json.Unmarshal([]byte(args), &p)
 		return "agent", p.AgentRef
+	case "_board_create", mcpToolBoardCreate,
+		"_board_list", mcpToolBoardList,
+		builtinToolBoardRead, mcpToolBoardRead,
+		"_board_post", mcpToolBoardPost,
+		"_board_invite", mcpToolBoardInvite,
+		"_board_close", mcpToolBoardClose,
+		"_artifact_put", mcpToolArtifactPut,
+		"_artifact_get", mcpToolArtifactGet,
+		"_artifact_list", mcpToolArtifactList:
+		var p struct {
+			BoardIDSnake string `json:"board_id"`
+			BoardIDCamel string `json:"boardId"`
+		}
+		_ = json.Unmarshal([]byte(args), &p)
+		return "board", firstNonEmpty(p.BoardIDSnake, p.BoardIDCamel)
 	default:
 		return backendTypeBuiltin, ""
 	}
@@ -3256,6 +3376,9 @@ func (r *Router) executeSpawn(ctx context.Context, args string) string {
 			continue
 		}
 		var child struct {
+			Spec struct {
+				PriorRunRef string `json:"priorRunRef"`
+			} `json:"spec"`
 			Status struct {
 				Phase         string `json:"phase"`
 				Output        string `json:"output"`
@@ -3273,7 +3396,7 @@ func (r *Router) executeSpawn(ctx context.Context, args string) string {
 
 		switch child.Status.Phase {
 		case "Succeeded":
-			r.aggregateChildSpend(child.Status.SpendUSD)
+			r.aggregateChildSpendWithPrior(ctx, child.Status.SpendUSD, child.Spec.PriorRunRef)
 			result, _ := json.Marshal(map[string]string{
 				"status":    "succeeded",
 				"child_run": childName,
@@ -3281,7 +3404,7 @@ func (r *Router) executeSpawn(ctx context.Context, args string) string {
 			})
 			return string(result)
 		case "Failed":
-			r.aggregateChildSpend(child.Status.SpendUSD)
+			r.aggregateChildSpendWithPrior(ctx, child.Status.SpendUSD, child.Spec.PriorRunRef)
 			result, _ := json.Marshal(map[string]string{
 				"status":    "failed",
 				"child_run": childName,
@@ -4775,6 +4898,13 @@ func (r *Router) ClaimRun(input WarmRunInput) {
 	r.messages = nil
 	r.priorMessages = nil
 	r.spendUSD = 0
+	r.priorSpendUSD = 0
+	r.budgetCap = 0
+	r.budgetWarned = false
+	r.budgetSynced = false
+	if r.boardClient != nil {
+		r.boardClient.ResetForRun(input.RunName)
+	}
 	r.handedOff = false
 	r.waitingForInput = false
 	r.connIdentities = nil
@@ -4854,9 +4984,12 @@ func (r *Router) ClaimRun(input WarmRunInput) {
 	// accurate across warm-mode continuations and restarts (a restarted run
 	// must not get its budget cap reset).
 	if r.store != nil {
-		if spend := restoreSpend(context.Background(), r.store, r.cfg.CheckpointKey, resumeKey); spend > 0 {
+		spend, prior := restoreSpendWithBaseline(context.Background(), r.store, r.cfg.CheckpointKey, resumeKey, r.cfg.FallbackCheckpointKey)
+		if spend > 0 {
 			r.spendUSD = spend
+			r.priorSpendUSD = prior
 			r.ruleRouter.UpdateSpend(spend)
+			r.noteBudgetSpendLocked()
 		}
 	}
 

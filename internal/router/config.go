@@ -428,6 +428,10 @@ type RouterSafeguards struct {
 	// before being cancelled and returning a structured error to the LLM.
 	// 0 means use the default (60s).
 	ToolExecutionTimeoutSec int `json:"toolExecutionTimeoutSec,omitempty"`
+	// MaxBoardCallsPerRun caps total Agent Boards API calls (across built-in
+	// tools, POST /mcp, and /v1/boards/*) in a single run. 0 uses the default
+	// ceiling (200); negative disables the check.
+	MaxBoardCallsPerRun int `json:"maxBoardCallsPerRun,omitempty"`
 }
 
 // EpisodicMemoryConfig enables periodic summarization of the conversation to keep the

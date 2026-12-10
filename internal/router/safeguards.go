@@ -28,6 +28,10 @@ import (
 	"time"
 )
 
+// defaultMaxBoardCallsPerRun caps board and artifact calls per run when
+// RouterSafeguards.MaxBoardCallsPerRun is unset (0).
+const defaultMaxBoardCallsPerRun = 200
+
 // loopGuard holds the per-run counters behind cfg.Safeguards. It is guarded by
 // Router.mu and reset whenever the router starts a new run.
 type loopGuard struct {
@@ -37,6 +41,9 @@ type loopGuard struct {
 	perTool map[string]int
 	// noopStreak counts consecutive text-only turns below MinSubstantiveTokens.
 	noopStreak int
+	// boardCalls counts total board/artifact API calls across built-in tools,
+	// POST /mcp, and /v1/boards/*.
+	boardCalls int
 }
 
 // safeguardTrip describes why a run was halted. Its JSON matches the
@@ -112,6 +119,50 @@ func (r *Router) recordTextTurnLocked(completionTokens int) *safeguardTrip {
 			Reason:    fmt.Sprintf("%d consecutive turns produced no tool calls and fewer than %d tokens", n, s.MinSubstantiveTokens),
 			TripCount: n,
 		}
+	}
+	return nil
+}
+
+// maxBoardCallsPerRun returns the active per-run ceiling on board API calls.
+// 0 uses defaultMaxBoardCallsPerRun; a negative value disables the ceiling.
+func (r *Router) maxBoardCallsPerRun() int {
+	if r.cfg == nil {
+		return defaultMaxBoardCallsPerRun
+	}
+	if r.cfg.Safeguards.MaxBoardCallsPerRun < 0 {
+		return 0
+	}
+	if r.cfg.Safeguards.MaxBoardCallsPerRun > 0 {
+		return r.cfg.Safeguards.MaxBoardCallsPerRun
+	}
+	return defaultMaxBoardCallsPerRun
+}
+
+// recordBoardCall counts one board or artifact call (from built-in tools,
+// POST /mcp, or /v1/boards/*). Exceeding the ceiling trips the safeguard and
+// halts the run so a runaway agent cannot flood :8082.
+func (r *Router) recordBoardCall(op string) *safeguardTrip {
+	r.mu.Lock()
+	if r.loopDetected {
+		r.mu.Unlock()
+		return &safeguardTrip{
+			Reason:   "run already halted by safeguard",
+			ToolName: op,
+		}
+	}
+	limit := r.maxBoardCallsPerRun()
+	r.guard.boardCalls++
+	n := r.guard.boardCalls
+	r.mu.Unlock()
+
+	if limit > 0 && n > limit {
+		trip := safeguardTrip{
+			Reason:    fmt.Sprintf("board API calls exceeded per-run ceiling (%d > %d)", n, limit),
+			TripCount: n,
+			ToolName:  op,
+		}
+		r.tripSafeguard(trip)
+		return &trip
 	}
 	return nil
 }
