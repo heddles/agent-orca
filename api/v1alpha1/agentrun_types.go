@@ -161,6 +161,12 @@ type AgentRunSpec struct {
 	// AgentWorkflow controller and inherited by clarification continuations.
 	// +optional
 	WorkflowSandbox *WorkflowSandboxRef `json:"workflowSandbox,omitempty"`
+
+	// Board binds a board-woken run to its board and persistent sandbox. Set
+	// only by the operator's wake dispatcher; the admission webhook rejects
+	// any other writer.
+	// +optional
+	Board *AgentRunBoardRef `json:"board,omitempty"`
 }
 
 // ConditionToolApprovalPending is True on an AgentRun while a tool call waits

@@ -63,6 +63,27 @@ spec:
                 description: AgentRef names the Agent to run.
                 minLength: 1
                 type: string
+              board:
+                description: |-
+                  Board binds a board-woken run to its board and persistent sandbox. Set
+                  only by the operator's wake dispatcher; the admission webhook rejects
+                  any other writer.
+                properties:
+                  boardID:
+                    description: BoardID is the board that woke this run.
+                    minLength: 1
+                    type: string
+                  resumeSessionID:
+                    type: string
+                  sandboxID:
+                    type: string
+                  sandboxName:
+                    type: string
+                  triggerMsgID:
+                    type: string
+                required:
+                - boardID
+                type: object
               budget:
                 description: |-
                   Budget caps the run's model spend. When the cap is reached the run fails or

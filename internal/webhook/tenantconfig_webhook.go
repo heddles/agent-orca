@@ -81,6 +81,9 @@ func (v *TenantConfigValidator) validate(ctx context.Context, tc, old *agentorca
 	if err := v.validateTenantID(ctx, tc, old, groups); err != nil {
 		return err
 	}
+	if err := validateTenantBoards(tc.Spec.Boards); err != nil {
+		return err
+	}
 	return v.validateNamespaces(ctx, tc, old)
 }
 

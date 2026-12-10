@@ -35,6 +35,7 @@ import (
 	"slices"
 	"strings"
 
+	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -53,6 +54,10 @@ type AgentRunValidator struct {
 	Client            client.Client
 	Decoder           admission.Decoder
 	AllowedRegistries []string // empty = allow all
+	// OperatorNamespace and OperatorServiceAccount identify the only writer
+	// allowed to set spec.board. Empty OperatorNamespace denies every writer.
+	OperatorNamespace      string
+	OperatorServiceAccount string
 }
 
 // +kubebuilder:webhook:path=/validate-agentorca-agentorca-io-v1alpha1-agentrun,mutating=false,failurePolicy=fail,sideEffects=None,groups=agentorca.agentorca.io,resources=agentruns,verbs=create;update,versions=v1alpha1,name=vagentrun.kb.io,admissionReviewVersions=v1
@@ -67,6 +72,18 @@ func (v *AgentRunValidator) Handle(ctx context.Context, req admission.Request) a
 	// Skip validation for objects being deleted (e.g. finalizer removal updates).
 	if run.DeletionTimestamp != nil {
 		return admission.Allowed("ok")
+	}
+
+	var old *agentorcav1alpha1.AgentRun
+	if req.Operation == admissionv1.Update {
+		old = &agentorcav1alpha1.AgentRun{}
+		if err := v.Decoder.DecodeRaw(req.OldObject, old); err != nil {
+			return admission.Errored(http.StatusBadRequest, err)
+		}
+	}
+	if err := validateAgentRunBoard(&run, old, req.UserInfo.Username,
+		isOperatorUser(v.OperatorNamespace, v.OperatorServiceAccount, req.UserInfo.Username)); err != nil {
+		return admission.Denied(err.Error())
 	}
 
 	if err := v.validate(ctx, &run); err != nil {
@@ -162,7 +179,7 @@ func (v *AgentValidator) validate(ctx context.Context, agent *agentorcav1alpha1.
 			return err
 		}
 	}
-	return nil
+	return validateAgentBoards(agent.Spec.Boards)
 }
 
 // validateTenantSandboxRequirement rejects Agents in namespaces claimed by a
@@ -407,7 +424,9 @@ func checkRegistryAllowlist(ociRef string, allowedRegistries []string) error {
 }
 
 // SetupAgentRunWebhook registers the AgentRun validating webhook with the manager.
-func SetupAgentRunWebhook(mgr ctrl.Manager, allowedRegistries []string) error {
+// operatorNamespace/operatorServiceAccount identify the operator, the only
+// writer allowed to set spec.board.
+func SetupAgentRunWebhook(mgr ctrl.Manager, allowedRegistries []string, operatorNamespace, operatorServiceAccount string) error {
 	decoder := admission.NewDecoder(mgr.GetScheme())
 	mgr.GetWebhookServer().Register("/validate-agentorca-agentorca-io-v1alpha1-agentrun",
 		&admission.Webhook{
@@ -415,6 +434,9 @@ func SetupAgentRunWebhook(mgr ctrl.Manager, allowedRegistries []string) error {
 				Client:            mgr.GetClient(),
 				Decoder:           decoder,
 				AllowedRegistries: allowedRegistries,
+
+				OperatorNamespace:      operatorNamespace,
+				OperatorServiceAccount: operatorServiceAccount,
 			},
 		},
 	)
