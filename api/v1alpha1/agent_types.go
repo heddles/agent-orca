@@ -381,10 +381,11 @@ type AgentRuntime struct {
 	// run's trace: tool calls and results, token usage and subscription use.
 	// claude-code expects the CLI run with --output-format stream-json
 	// --verbose. agy (the Antigravity CLI) expects `agy -p` run with
-	// --output-format stream-json, or json for the answer only. The run's output
-	// is the CLI's answer; the steps are in the trace. Requires runtime.sandbox.
+	// --output-format stream-json, or json for the answer only. codex expects
+	// `codex exec --json`. The run's output is the CLI's answer; the steps are
+	// in the trace. Requires runtime.sandbox.
 	// See docs/claude-code-subscription.md and docs/agy-cli.md.
-	// +kubebuilder:validation:Enum=claude-code;agy
+	// +kubebuilder:validation:Enum=claude-code;agy;codex
 	// +optional
 	Harness string `json:"harness,omitempty"`
 }

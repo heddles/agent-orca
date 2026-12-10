@@ -416,3 +416,75 @@ func TestPriorRunRefSpendDeltaAggregationAndBudgetWarning(t *testing.T) {
 		return false
 	})
 }
+
+// fakeTokenReview serves a Kubernetes TokenReview endpoint that authenticates
+// exactly the tokens in good, mapping each to a ServiceAccount username.
+func fakeTokenReview(t *testing.T, good map[string]string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var tr struct {
+			Spec struct {
+				Token string `json:"token"`
+			} `json:"spec"`
+		}
+		_ = json.NewDecoder(req.Body).Decode(&tr)
+		user, ok := good[tr.Spec.Token]
+		resp := map[string]any{"status": map[string]any{"authenticated": ok, "user": map[string]any{"username": user}}}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestBoardSurfaces_RequireRouterBearerWhenAuthConfigured(t *testing.T) {
+	const sa = "system:serviceaccount:team-a:agentorca-agent-alice"
+	kube := fakeTokenReview(t, map[string]string{"good-token-alice": sa, "other-agent-token": "system:serviceaccount:team-a:agentorca-agent-eve"})
+	r := newBoardTestRouter(t, nil)
+	r.cfg.AgentSAName = "agentorca-agent-alice"
+	r.auth = NewAuthenticator(kube.URL, "team-a", "agentorca-agent-alice")
+
+	post := func(path, token string) int {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		if strings.HasPrefix(path, "/mcp") {
+			r.HandleMCP(rec, req)
+		} else {
+			r.HandleBoards(rec, req)
+		}
+		return rec.Code
+	}
+	for _, path := range []string{"/mcp", "/v1/boards", "/v1/boards/b1/messages"} {
+		if got := post(path, ""); got != http.StatusUnauthorized {
+			t.Errorf("%s without a bearer: %d, want 401", path, got)
+		}
+		if got := post(path, "forged"); got != http.StatusUnauthorized {
+			t.Errorf("%s with a forged bearer: %d, want 401", path, got)
+		}
+		if got := post(path, "other-agent-token"); got != http.StatusUnauthorized {
+			t.Errorf("%s with another agent's token: %d, want 401", path, got)
+		}
+	}
+	if got := post("/mcp", "good-token-alice"); got != http.StatusOK {
+		t.Errorf("/mcp with the run's token: %d, want 200", got)
+	}
+	if got := post("/v1/boards", "good-token-alice"); got == http.StatusUnauthorized {
+		t.Errorf("/v1/boards with the run's token must pass auth, got %d", got)
+	}
+	// DELETE /mcp is gated too.
+	rec := httptest.NewRecorder()
+	r.HandleMCP(rec, httptest.NewRequest(http.MethodDelete, "/mcp", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("unauthenticated DELETE /mcp: %d", rec.Code)
+	}
+}
+
+func TestBoardSurfaces_OpenWithoutConfiguredServiceAccount(t *testing.T) {
+	r := newBoardTestRouter(t, nil) // AgentSAName empty: local dev / unit tests
+	rec, _ := callMCP(t, r, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "ping"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("no configured SA must not require a bearer: %d", rec.Code)
+	}
+}

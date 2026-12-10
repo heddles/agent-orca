@@ -104,6 +104,13 @@ func (r *AgentRunReconciler) ensureSandbox(
 	if git != nil {
 		providers = append(providers, git.Provider)
 	}
+	routerAccess, err := r.ensureSandboxRouterAccess(ctx, run, agent, env)
+	if err != nil {
+		return nil, err
+	}
+	if routerAccess.Provider != "" {
+		providers = append(providers, routerAccess.Provider)
+	}
 	classCreds, err := resolveClassCredentials(ctx, r.Client, run.Namespace, class)
 	if err != nil {
 		return nil, err
@@ -123,6 +130,9 @@ func (r *AgentRunReconciler) ensureSandbox(
 		Placement:        placement,
 		Git:              git,
 		ClassCredentials: classCreds,
+		RouterProvider:   routerAccess.Provider,
+		BoardsDenied:     routerAccess.Denied,
+		WireBoards:       routerAccess.Wire,
 	})
 	name := openshell.SandboxName(run.Namespace, run.Name, run.Status.RestartCount)
 	return r.Sandboxes.Create(ctx, name, spec, sandboxRunLabels(run))
@@ -310,6 +320,7 @@ func (r *AgentRunReconciler) checkSandboxProgress(ctx context.Context, run *agen
 		return ctrl.Result{}, err
 	}
 	r.refreshSandboxGit(ctx, run, agent)
+	r.refreshSandboxRouterToken(ctx, run, agent)
 	r.recordSandboxDecisions(ctx, run, sb)
 	r.recordHarnessEvents(ctx, run, agent, sb)
 	r.reconcileEgressApprovals(ctx, run, agent, sb)

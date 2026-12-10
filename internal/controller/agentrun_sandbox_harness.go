@@ -60,13 +60,17 @@ func init() {
 // It reads the workload's logs, not the run's stored output, which is capped.
 // A failure is logged and retried on the next poll from the same line.
 func (r *AgentRunReconciler) recordHarnessEvents(ctx context.Context, run *agentorcav1alpha1.AgentRun, agent *agentorcav1alpha1.Agent, sb *osv1.Sandbox) {
-	if r.StateStore == nil || sb == nil || agent.Spec.Runtime.Harness == "" {
+	if sb == nil || agent.Spec.Runtime.Harness == "" {
 		return
 	}
 	logger := log.FromContext(ctx)
 	logs, err := r.Sandboxes.MainProcessLogs(ctx, sb)
 	if err != nil {
 		logger.V(1).Info("reading harness output", "sandbox", sb.Name, "err", err.Error())
+		return
+	}
+	r.recordHarnessSession(ctx, run, agent.Spec.Runtime.Harness, logs)
+	if r.StateStore == nil {
 		return
 	}
 	runKey := run.Namespace + "/" + run.Name + "/" + string(run.UID) // a recreated run has a new UID
@@ -130,5 +134,20 @@ func observeHarnessEvent(ns, harness string, e openshell.HarnessEvent) {
 		for window, used := range e.Utilization {
 			harnessUtilization.WithLabelValues(ns, harness, window).Set(used)
 		}
+	}
+}
+
+// recordHarnessSession stores the CLI's session identifier in the run status so
+// the next wake on a board can resume the same conversation. It needs no state
+// store: board continuity must not depend on tracing being configured.
+func (r *AgentRunReconciler) recordHarnessSession(ctx context.Context, run *agentorcav1alpha1.AgentRun, harness, logs string) {
+	id := openshell.HarnessSessionID(harness, logs)
+	if id == "" || id == run.Status.HarnessSessionID {
+		return
+	}
+	patch := client.MergeFrom(run.DeepCopy())
+	run.Status.HarnessSessionID = id
+	if err := r.Status().Patch(ctx, run, patch); err != nil {
+		log.FromContext(ctx).Error(err, "recording the harness session ID")
 	}
 }

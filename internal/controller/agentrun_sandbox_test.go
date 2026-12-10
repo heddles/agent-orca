@@ -28,6 +28,7 @@ import (
 
 	osv1 "github.com/NVIDIA/OpenShell/sdk/go/openshell/v1"
 	"github.com/NVIDIA/OpenShell/sdk/go/openshell/v1/types"
+	authv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -181,6 +182,19 @@ func newFakeClientsetWithLogs() *clientgofake.Clientset {
 		}
 		return false, nil, nil
 	})
+	// TokenRequest: mint a distinct, JWT-shaped token per call, valid for the
+	// requested lifetime, the way the API server does.
+	minted := 0
+	k8s.PrependReactor("create", "serviceaccounts", func(action clientgotesting.Action) (bool, runtime.Object, error) {
+		if action.GetSubresource() != "token" {
+			return false, nil, nil
+		}
+		tr := action.(clientgotesting.CreateAction).GetObject().(*authv1.TokenRequest).DeepCopy()
+		minted++
+		tr.Status.Token = fmt.Sprintf("eyJhbGciOiJSUzI1NiJ9.minted%d.sig", minted)
+		tr.Status.ExpirationTimestamp = metav1.NewTime(time.Now().Add(time.Duration(*tr.Spec.ExpirationSeconds) * time.Second))
+		return true, tr, nil
+	})
 	return k8s
 }
 
@@ -234,12 +248,16 @@ func TestEnsureSandbox_CarriesRunEnvAndRouterCredential(t *testing.T) {
 		"AGENTORC_RUN_ID": "run-1",
 		"AGENTORC_INPUT":  "fix the tests",
 		"OPENAI_BASE_URL": "http://router/v1",
-		"OPENAI_API_KEY":  "run-token",
 		"OPENAI_API_BASE": "http://router:8080", // langgraph framework env
 	} {
 		if env[k] != want {
 			t.Errorf("env[%s] = %q, want %q", k, env[k], want)
 		}
+	}
+	// The router credential is no longer an env value: the operator-refreshed
+	// provider supplies a placeholder under the same name.
+	if v, ok := env["OPENAI_API_KEY"]; ok {
+		t.Errorf("OPENAI_API_KEY must come from the router provider, not env (got %q)", v)
 	}
 	router := gw.specs[sb.Name].Policy.NetworkPolicies["agentorca-router"]
 	if host := router.Endpoints[0].Host; host != "agentorca-router-run-1.default.svc.cluster.local" {
@@ -504,7 +522,8 @@ func TestEnsureSandbox_StaticToolCredentials(t *testing.T) {
 		if provider.Type != openshell.ProfileID("default", "github") || gw.profiles[provider.Type] == nil {
 			t.Fatal("the provider must select the tool's registered profile")
 		}
-		if !slices.Equal(spec.Providers, []string{providerName}) {
+		routerProvider := openshell.RouterProviderName("default", "run-1")
+		if !slices.Equal(spec.Providers, []string{providerName, routerProvider}) {
 			t.Fatalf("sandbox providers = %v", spec.Providers)
 		}
 		ep := spec.Policy.NetworkPolicies["agentorca-tool-github"].Endpoints[0]
@@ -543,8 +562,10 @@ func TestEnsureSandbox_StaticToolCredentials(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(gw.providers) != 0 || len(gw.specs[sb.Name].Providers) != 0 {
-			t.Fatal("an excluded tool must not get a provider")
+		// Only the router's own provider remains: the excluded tool gets none.
+		routerProvider := openshell.RouterProviderName("default", "run-1")
+		if len(gw.providers) != 1 || gw.providers[routerProvider] == nil || !slices.Equal(gw.specs[sb.Name].Providers, []string{routerProvider}) {
+			t.Fatalf("an excluded tool must not get a provider: %v %v", gw.providers, gw.specs[sb.Name].Providers)
 		}
 		if _, ok := gw.specs[sb.Name].Environment[openshell.CredentialsEnvVar]; ok {
 			t.Fatal("no credentials, no descriptor")

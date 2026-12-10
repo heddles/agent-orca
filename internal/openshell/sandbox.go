@@ -126,6 +126,16 @@ type SpecInput struct {
 	// ClassCredentials are the SandboxClass credentials to bind, each with its
 	// provider already ensured and listed in Providers.
 	ClassCredentials []*ClassCredential
+	// RouterProvider, when set, is the operator-refreshed provider holding the
+	// run's router bearer token; the router endpoint is bound to it (see
+	// ApplyRouterAuth) so the workload only ever holds a placeholder.
+	RouterProvider string
+	// BoardsDenied blocks the board surfaces (/mcp, /v1/boards) at the sandbox
+	// proxy: the Agent's board policy is isolated (see ApplyBoardPolicy).
+	BoardsDenied bool
+	// WireBoards wraps a harness CLI command with its board MCP config and
+	// session-resume flags (see WireHarnessCommand).
+	WireBoards bool
 }
 
 // ToolEndpoint is one network destination of one of the Agent's tools.
@@ -149,6 +159,8 @@ func BuildSpec(in SpecInput) *osv1.SandboxSpec {
 		ApplyClassCredentials(policy, in.ClassCredentials, rt.Sandbox.Egress)
 	}
 	ApplyGitAccess(policy, in.Git)
+	ApplyRouterAuth(policy, in.RouterHost, in.RouterProvider)
+	ApplyBoardPolicy(policy, in.RouterHost, in.BoardsDenied)
 	applyVolumePaths(policy, in.Placement.Volumes)
 	return &osv1.SandboxSpec{
 		Template: &osv1.SandboxTemplate{
@@ -157,7 +169,7 @@ func BuildSpec(in SpecInput) *osv1.SandboxSpec {
 			DriverConfig: in.Placement.driverConfig(),
 		},
 		Environment:   sandboxEnv(in.Env),
-		Command:       slices.Concat(rt.Command, rt.Args),
+		Command:       harnessCommand(in, rt),
 		RestartPolicy: osv1.SandboxRestartNever,
 		Providers:     in.Providers,
 		Policy:        policy,
@@ -529,4 +541,14 @@ func oneLine(name, v string) string {
 		keep--
 	}
 	return line[:keep] + note
+}
+
+// harnessCommand is the sandbox's main process: the Agent's command, wrapped
+// for board access when the operator asked for it.
+func harnessCommand(in SpecInput, rt agentorcav1alpha1.AgentRuntime) []string {
+	cmd := slices.Concat(rt.Command, rt.Args)
+	if in.WireBoards && !in.BoardsDenied && rt.Harness != "" {
+		return WireHarnessCommand(rt.Harness, cmd)
+	}
+	return cmd
 }

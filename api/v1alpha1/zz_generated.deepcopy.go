@@ -545,6 +545,10 @@ func (in *AgentRunStatus) DeepCopyInto(out *AgentRunStatus) {
 		in, out := &in.SandboxGitTokenExpiry, &out.SandboxGitTokenExpiry
 		*out = (*in).DeepCopy()
 	}
+	if in.SandboxRouterTokenExpiry != nil {
+		in, out := &in.SandboxRouterTokenExpiry, &out.SandboxRouterTokenExpiry
+		*out = (*in).DeepCopy()
+	}
 	if in.SandboxDecisionsSeen != nil {
 		in, out := &in.SandboxDecisionsSeen, &out.SandboxDecisionsSeen
 		*out = (*in).DeepCopy()
