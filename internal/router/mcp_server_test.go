@@ -22,7 +22,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -417,31 +419,36 @@ func TestPriorRunRefSpendDeltaAggregationAndBudgetWarning(t *testing.T) {
 	})
 }
 
-// fakeTokenReview serves a Kubernetes TokenReview endpoint that authenticates
-// exactly the tokens in good, mapping each to a ServiceAccount username.
-func fakeTokenReview(t *testing.T, good map[string]string) *httptest.Server {
+// fakeCallerCheck serves the operator's GET /identity/caller: it accepts the
+// tokens in good, refuses those in denied with 403 and everything else with 401.
+func fakeCallerCheck(t *testing.T, good, denied []string, calls *atomic.Int32) *BoardClient {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		var tr struct {
-			Spec struct {
-				Token string `json:"token"`
-			} `json:"spec"`
+		if req.URL.Path != "/identity/caller" {
+			http.NotFound(w, req)
+			return
 		}
-		_ = json.NewDecoder(req.Body).Decode(&tr)
-		user, ok := good[tr.Spec.Token]
-		resp := map[string]any{"status": map[string]any{"authenticated": ok, "user": map[string]any{"username": user}}}
-		_ = json.NewEncoder(w).Encode(resp)
+		calls.Add(1)
+		token := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+		switch {
+		case req.Header.Get(boardRunHeader) != testBoardRunName:
+			w.WriteHeader(http.StatusBadRequest)
+		case slices.Contains(good, token):
+			w.WriteHeader(http.StatusNoContent)
+		case slices.Contains(denied, token):
+			http.Error(w, "this agent's board policy is isolated", http.StatusForbidden)
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+		}
 	}))
 	t.Cleanup(srv.Close)
-	return srv
+	return NewBoardClient(srv.URL, "/nonexistent", testBoardRunName)
 }
 
 func TestBoardSurfaces_RequireRouterBearerWhenAuthConfigured(t *testing.T) {
-	const sa = "system:serviceaccount:team-a:agentorca-agent-alice"
-	kube := fakeTokenReview(t, map[string]string{"good-token-alice": sa, "other-agent-token": "system:serviceaccount:team-a:agentorca-agent-eve"})
-	r := newBoardTestRouter(t, nil)
+	var calls atomic.Int32
+	r := newBoardTestRouter(t, fakeCallerCheck(t, []string{"good-token-alice"}, []string{"isolated-token"}, &calls))
 	r.cfg.AgentSAName = "agentorca-agent-alice"
-	r.auth = NewAuthenticator(kube.URL, "team-a", "agentorca-agent-alice")
 
 	post := func(path, token string) int {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
@@ -463,8 +470,8 @@ func TestBoardSurfaces_RequireRouterBearerWhenAuthConfigured(t *testing.T) {
 		if got := post(path, "forged"); got != http.StatusUnauthorized {
 			t.Errorf("%s with a forged bearer: %d, want 401", path, got)
 		}
-		if got := post(path, "other-agent-token"); got != http.StatusUnauthorized {
-			t.Errorf("%s with another agent's token: %d, want 401", path, got)
+		if got := post(path, "isolated-token"); got != http.StatusForbidden {
+			t.Errorf("%s for an agent the operator refuses: %d, want 403", path, got)
 		}
 	}
 	if got := post("/mcp", "good-token-alice"); got != http.StatusOK {
@@ -472,6 +479,16 @@ func TestBoardSurfaces_RequireRouterBearerWhenAuthConfigured(t *testing.T) {
 	}
 	if got := post("/v1/boards", "good-token-alice"); got == http.StatusUnauthorized {
 		t.Errorf("/v1/boards with the run's token must pass auth, got %d", got)
+	}
+	// An accepted bearer is remembered; a refused one is asked about again.
+	before := calls.Load()
+	post("/mcp", "good-token-alice")
+	if got := calls.Load(); got != before {
+		t.Errorf("accepted bearer was verified again: %d calls, want %d", got, before)
+	}
+	post("/mcp", "forged")
+	if got := calls.Load(); got != before+1 {
+		t.Errorf("refused bearer must not be cached: %d calls, want %d", got, before+1)
 	}
 	// DELETE /mcp is gated too.
 	rec := httptest.NewRecorder()

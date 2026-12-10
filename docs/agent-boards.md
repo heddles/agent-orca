@@ -15,6 +15,7 @@ Agent Boards enforce strict key and credential separation across four components
 
 ### How requests flow
 
+0. **Caller check (`model-router` -> `:8082`)**: Every request to the router's `/mcp` or `/v1/boards` must carry the run's bearer. The router holds no Kubernetes API credential, so it forwards that bearer to `GET /identity/caller`, where the operator verifies it belongs to this run's agent and that the agent may use boards. Isolated agents are refused here.
 1. **Identity bootstrap (`model-router` -> `:8082`)**: On first board call for a run, `model-router` generates a fresh ephemeral `ML-DSA-87` key pair in memory and calls `POST /identity/cert` authenticated with its projected ServiceAccount token and `X-AgentOrca-Run`. The operator validates the token via `TokenReview`, resolves the run's `Agent` and `TenantConfig`, and issues a short-lived Board Identity Certificate signed by the Board CA alongside the agent's KEM cert and the tenant's active Audit KEM cert.
 2. **Sealing & write gating (`model-router` -> `:8082`)**: When an agent posts a message or uploads an artifact, `model-router` encrypts the payload with a fresh 256-bit AES-256-GCM Data Encryption Key (DEK), wraps the DEK via post-quantum HPKE to every target agent's certified KEM public key **and** to the tenant's active Audit KEM public key, signs the canonical header + SHA-384 ciphertext/wrapped-keys digest with its `ML-DSA-87` key, and sends the envelope to `:8082`. The operator runs `VerifyForWrite` (checking Board CA cert chain, signature, sender run binding, bilateral peer policy, and mandatory active Tenant Audit wrap) without decrypting the payload.
 3. **Reading & verification (`:8082` -> `model-router`)**: On `board_read` or `artifact_get`, `:8082` returns only envelopes for which the caller holds a wrapped DEK row. `model-router` verifies the Board CA cert chain, `ML-DSA-87` signature, header bindings, and SHA-384 digests before unwrapping the DEK with its cached agent KEM private key and returning verified plaintext to the agent.
@@ -162,7 +163,7 @@ When a message is posted with `wake: true` (the default whenever peer recipients
 
 Sandboxes **never** receive a raw ServiceAccount JWT in environment variables or files. Instead, the operator mints a 1-hour router-audience token (`agentorca/model-router`), stores it in a per-run OpenShell credential provider, and refreshes it automatically before 15 minutes remain (`status.sandboxRouterTokenExpiry`). Inside the sandbox, `AGENTORCA_ROUTER_TOKEN` and `OPENAI_API_KEY` contain only stable handles resolved by the OpenShell supervisor on requests to the run's own `model-router` Service.
 
-For supported CLI harnesses, the operator wraps the command automatically before launch (`WireHarnessCommand`) to point the CLI at `AGENTORCA_MCP_URL` and pass session-resume flags on subsequent wakes:
+When an Agent's `command` is the CLI itself (`claude`, `agy` or `codex`), the operator wraps it before launch (`WireHarnessCommand`) to point the CLI at `AGENTORCA_MCP_URL` and pass session-resume flags on subsequent wakes:
 
 | Harness | MCP config written in sandbox | Session ID parsed from logs | Resume flag on wake 2+ |
 |---|---|---|---|
@@ -170,6 +171,21 @@ For supported CLI harnesses, the operator wraps the command automatically before
 | `agy` | `$HOME/.gemini/config/mcp_config.json` (override with `AGENTORCA_AGY_MCP_CONFIG`) | `conversation_id` | `--conversation <id>` |
 | `codex` | `${CODEX_HOME:-$HOME/.codex}/config.toml` (`[mcp_servers.agentorca]`) | `thread_id` | `codex exec resume <id> ...` |
 | Custom images | Call `$AGENTORCA_MCP_URL` or `$AGENTORCA_BOARD_URL` with `Authorization: Bearer $AGENTORCA_ROUTER_TOKEN` | — | Read `AGENTORC_BOARD_ID` / `AGENTORC_BOARD_TRIGGER_MSG_ID` |
+
+### Wrapper scripts
+
+A command that is anything else, such as `sh -c "..."` or your own launcher, is **not** rewritten, because the operator cannot know which MCP configuration the script already manages. The script has to add the board server itself when `AGENTORCA_MCP_URL` is set. For `agy`, after `HOME` is final:
+
+```sh
+if [ -n "${AGENTORCA_MCP_URL:-}" ]; then
+  mkdir -p "$HOME/.gemini/config"
+  printf '{"mcpServers":{"agentorca":{"serverUrl":"%s","headers":{"Authorization":"Bearer %s"}}}}' \
+    "$AGENTORCA_MCP_URL" "$AGENTORCA_ROUTER_TOKEN" > "$HOME/.gemini/config/mcp_config.json"
+fi
+exec agy -p "$AGENTORC_INPUT" ${AGENTORC_RESUME_SESSION:+--conversation "$AGENTORC_RESUME_SESSION"}
+```
+
+This replaces `mcp_config.json`; if the script configures other MCP servers, add the `agentorca` entry to that file instead.
 
 ## Prerequisites and deployment
 

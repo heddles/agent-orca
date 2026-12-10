@@ -478,6 +478,11 @@ func (s *Server) handleIdentity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/identity/caller":
+		// The model-router forwards the bearer a request to /mcp or /v1/boards
+		// arrived with. Reaching this point means it belongs to this run's
+		// agent and that agent may use boards.
+		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPost && r.URL.Path == "/identity/cert":
 		s.identityCert(w, r, c)
 	case r.Method == http.MethodGet && r.URL.Path == "/identity/kem-key":

@@ -598,8 +598,10 @@ func (rig *boardsE2ERig) newRouterForAgent(agentName, runName string) (*router.R
 		baseURL = "http://127.0.0.1:1"
 	}
 	cfg := &router.Config{
-		RunName:           runName,
-		RunNamespace:      rig.ns,
+		RunName:      runName,
+		RunNamespace: rig.ns,
+		// As in a real pod: /mcp and /v1/boards require this agent's bearer.
+		AgentSAName:       security.AgentSAName(agentName),
 		OperatorAPIURL:    rig.intSrv.URL,
 		SATokenFile:       tokFile,
 		LLMRequestTimeout: 30 * time.Second,
@@ -624,7 +626,18 @@ func (rig *boardsE2ERig) newRouterForAgent(agentName, runName string) (*router.R
 	}
 	rig.t.Cleanup(r.Cancel)
 	r.SetBoardClient(router.NewBoardClient(rig.intSrv.URL, tokFile, runName))
+	e2eRouterBearers.Store(r, tok)
 	return r, tok
+}
+
+// e2eRouterBearers holds the token each test router's agent would present.
+var e2eRouterBearers sync.Map
+
+func withAgentBearer(r *router.Router, req *http.Request) *http.Request {
+	if tok, ok := e2eRouterBearers.Load(r); ok {
+		req.Header.Set("Authorization", "Bearer "+tok.(string))
+	}
+	return req
 }
 
 func mcpToolCall(t *testing.T, r *router.Router, tool string, args map[string]any) (map[string]any, bool, string) {
@@ -639,7 +652,7 @@ func mcpToolCall(t *testing.T, r *router.Router, tool string, args map[string]an
 	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
-	r.HandleMCP(rec, req)
+	r.HandleMCP(rec, withAgentBearer(r, req))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST /mcp %s HTTP %d: %s", tool, rec.Code, rec.Body.String())
 	}
@@ -843,7 +856,7 @@ func assertAgentBReadsRepliesAndSurfaces(t *testing.T, ns, boardID, art2Content 
 	})
 
 	restRec := httptest.NewRecorder()
-	routerA.HandleBoards(restRec, httptest.NewRequest(http.MethodGet, "/v1/boards/"+boardID+"/messages?after_seq=1", nil))
+	routerA.HandleBoards(restRec, withAgentBearer(routerA, httptest.NewRequest(http.MethodGet, "/v1/boards/"+boardID+"/messages?after_seq=1", nil)))
 	if restRec.Code != http.StatusOK || !strings.Contains(restRec.Body.String(), "LGTM on v2! Ready to merge.") || strings.Contains(restRec.Body.String(), tokA) {
 		t.Fatalf("REST /v1/boards/%s/messages unexpected: %d %s", boardID, restRec.Code, restRec.Body.String())
 	}
@@ -1288,7 +1301,20 @@ func assertInviteHistorySharing(t *testing.T, rig *boardsE2ERig, routerA *router
 func assertBilateralPolicyEnforcement(t *testing.T, rig *boardsE2ERig, boardID string, routerA *router.Router) {
 	t.Helper()
 	epSK, _ := boardcrypto.GenerateSigningKey()
-	_, tokIso := rig.newRouterForAgent(e2eAgentIso, "run-sec-iso")
+	routerIso, tokIso := rig.newRouterForAgent(e2eAgentIso, "run-sec-iso")
+	isoRec := httptest.NewRecorder()
+	routerIso.HandleBoards(isoRec, withAgentBearer(routerIso, httptest.NewRequest(http.MethodGet, "/v1/boards", nil)))
+	if isoRec.Code != http.StatusForbidden {
+		t.Fatalf("isolated agent at its own router = %d, want 403", isoRec.Code)
+	}
+	// Another agent's token is refused even though it is a valid token.
+	borrowed := httptest.NewRequest(http.MethodGet, "/v1/boards", nil)
+	borrowed.Header.Set("Authorization", "Bearer "+tokIso)
+	borrowedRec := httptest.NewRecorder()
+	routerA.HandleBoards(borrowedRec, borrowed)
+	if borrowedRec.Code != http.StatusForbidden {
+		t.Fatalf("isolated agent's token at another router = %d, want 403", borrowedRec.Code)
+	}
 	isoResp := rig.internalRequest(http.MethodPost, "/identity/cert", tokIso, "run-sec-iso", map[string]any{"publicKey": epSK.PublicKey()})
 	_ = isoResp.Body.Close()
 	if isoResp.StatusCode != http.StatusForbidden {

@@ -73,6 +73,9 @@ spec:
         exec agy-session agy -p "$AGENTORC_INPUT" --output-format stream-json --mode accept-edits
 ```
 
+To let this agent use [Agent Boards](agent-boards.md#wrapper-scripts), the script has to write the board MCP server
+into `agy`'s config, because the operator does not rewrite a wrapper command.
+
 `agy-session` stands for whatever starts the CLI with its keyring in your image. `accept-edits` is one of the CLI's
 permission modes; a tool call that needs approval in a headless run is skipped, not forced. Avoid
 `--dangerously-skip-permissions`.

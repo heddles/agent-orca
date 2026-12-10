@@ -95,6 +95,9 @@ type AgentDeploymentReconciler struct {
 	// requires a tenant API key. Injected from the HINDSIGHT_API_KEY env var; the
 	// operator mirrors it into each run namespace (see ensureHindsightKeySecret).
 	HindsightAPIKey string
+	// BoardsEnabled is true when Agent Boards are enabled on the platform, so
+	// warm pods are offered the built-in board tools.
+	BoardsEnabled bool
 }
 
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
@@ -510,18 +513,6 @@ func (r *AgentDeploymentReconciler) buildDeploymentRouterConfig( //nolint:gocycl
 	var toolDefs []router.ToolDefinition
 	var mcpServers []router.MCPServerConfig
 	seenMCPServers := make(map[string]bool)
-	// Builtin tools are injected automatically and don't exist as Tool CRDs
-	builtinTools := map[string]bool{
-		"_spawn": true, "_handoff": true, "_clarify": true, "_done": true,
-		"_fail": true, "_emit_event": true, "_rag_ingest": true, "_rag_search": true,
-		"_write_state": true, "_read_state": true, "_list_state": true, "_delete_state": true,
-		"_memory_store": true, "_mcp_read_resource": true, "_propose_step": true,
-		"_propose_fix": true, "_confirm_fix": true, "_create_workflow": true,
-		"_search_history": true,
-		// fs_* relay tools (issue #34) are injected from Agent.spec.filesystem;
-		// listing them in spec.tools must not require Tool CRs.
-		"fs_read_text_file": true, "fs_write_text_file": true, "fs_list_dir": true,
-	}
 	for _, toolName := range agent.Spec.Tools {
 		// Skip builtin tools - they're injected separately in the router
 		if builtinTools[toolName] {
@@ -884,6 +875,14 @@ func (r *AgentDeploymentReconciler) buildDeploymentRouterConfig( //nolint:gocycl
 				}
 			}
 		}
+	}
+
+	if r.BoardsEnabled {
+		boardTools, err := boardToolDefinitions(ctx, r.Client, agent)
+		if err != nil {
+			return nil, err
+		}
+		toolDefs = append(toolDefs, boardTools...)
 	}
 
 	cfg := &router.Config{
