@@ -113,6 +113,29 @@ func TestWireHarnessCommand_Agy(t *testing.T) {
 	}
 }
 
+func TestWireHarnessCommand_AgyDefaultPath(t *testing.T) {
+	home := t.TempDir()
+	cli := fakeCLI(t, "agy")
+	wrapped := WireHarnessCommand(HarnessAgy, []string{cli, "-p", "review"})
+	cmd := exec.Command(wrapped[0], wrapped[1:]...)
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + home,
+		EnvMCPURL + "=http://router.ns.svc:8080/mcp",
+		"AGENTORCA_ROUTER_TOKEN=test-router-handle",
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("wrapped agy command failed: %v\n%s", err, out)
+	}
+	raw, err := os.ReadFile(filepath.Join(home, ".gemini", "config", "mcp_config.json"))
+	if err != nil || !strings.Contains(string(raw), `"agentorca"`) || !strings.Contains(string(raw), "http://router.ns.svc:8080/mcp") {
+		t.Fatalf("default agy MCP config: %v %s", err, raw)
+	}
+	if !json.Valid(raw) {
+		t.Fatalf("default agy MCP config is not JSON: %s", raw)
+	}
+}
+
 func TestWireHarnessCommand_CodexResumesExecSubcommand(t *testing.T) {
 	got, home := runWired(t, HarnessCodex, "codex", []string{"exec", "--json", "fix it"}, "thread-7")
 	want := "exec|resume|thread-7|--json|fix it"

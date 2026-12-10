@@ -219,6 +219,8 @@ spec:
             {{- end }}
             {{- end }}
             {{- if and .Values.database.enabled .Values.database.connectionKeySecret }}
+            # CONNECTION_KEY_DIR + PostgreSQL enables both per-user MCP OAuth
+            # connections and Agent Boards (always-on human audit & steering).
             - name: CONNECTION_KEY_DIR
               value: /etc/agentorca/connection-keys
             - name: CONNECTION_REDIRECT_URI

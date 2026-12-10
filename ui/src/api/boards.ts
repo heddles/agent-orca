@@ -21,7 +21,7 @@ export interface BoardSummary {
   kind: BoardKind
   rootRunId?: string
   workflowName?: string
-  createdByType: 'agent' | 'human'
+  createdByType: 'agent' | 'human' | 'workflow'
   createdById: string
   status: BoardStatus
   maxWakes: number

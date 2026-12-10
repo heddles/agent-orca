@@ -106,7 +106,7 @@ set -- "$@" --mcp-config ` + claudeMCPConfigPath + ` --allowedTools "mcp__agento
 if [ -n "$` + EnvResumeSession + `" ]; then set -- "$@" --resume "$` + EnvResumeSession + `"; fi
 `
 	case HarnessAgy:
-		script = `cfg="${AGENTORCA_AGY_MCP_CONFIG:-$HOME/.gemini/antigravity/mcp_config.json}"
+		script = `cfg="${AGENTORCA_AGY_MCP_CONFIG:-$HOME/.gemini/config/mcp_config.json}"
 mkdir -p "$(dirname "$cfg")"
 printf '{"mcpServers":{"agentorca":{"serverUrl":"%s","headers":{"Authorization":"Bearer %s"}}}}' ` +
 			`"$` + EnvMCPURL + `" "$AGENTORCA_ROUTER_TOKEN" > "$cfg"
