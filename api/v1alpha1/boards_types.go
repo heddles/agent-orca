@@ -40,8 +40,8 @@ const (
 
 // Defaults applied by code when the optional TenantBoardsSpec fields are unset.
 const (
-	DefaultMaxWakesPerBoard int32 = 20
-	MaxMaxWakesPerBoard     int32 = 200
+	DefaultMaxWakesPerBoard int32 = 10000
+	MaxMaxWakesPerBoard     int32 = 1000000
 	DefaultBoardRetention   int32 = 90
 )
 
@@ -91,8 +91,8 @@ type TenantBoardsSpec struct {
 
 	// MaxWakesPerBoard bounds total automatic agent wakes across a single board's lifetime.
 	// +kubebuilder:validation:Minimum=1
-	// +kubebuilder:validation:Maximum=200
-	// +kubebuilder:default=20
+	// +kubebuilder:validation:Maximum=1000000
+	// +kubebuilder:default=10000
 	// +optional
 	MaxWakesPerBoard int32 `json:"maxWakesPerBoard,omitempty"`
 
