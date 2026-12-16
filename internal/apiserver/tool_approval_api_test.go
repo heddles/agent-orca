@@ -360,7 +360,7 @@ func tokenReviewAs(user string) *k8sfake.Clientset {
 // A tool discovered from an MCP server is named by the server, not by the agent's
 // spec.tools (which lists the server's connector Tool). The router names the
 // server, and the approval is opened only for a server one of the agent's tools
-// belongs to.
+// is or belongs to.
 func TestRequestToolApprovalForADiscoveredMCPTool(t *testing.T) {
 	store := &memToolApprovals{}
 	objs := append(toolFixtures(nil),
@@ -386,5 +386,23 @@ func TestRequestToolApprovalForADiscoveredMCPTool(t *testing.T) {
 	}
 	if len(store.rows) != 1 {
 		t.Errorf("%d approvals, want 1", len(store.rows))
+	}
+}
+
+// A hand-written MCP Tool has no MCPServer: the router names the Tool itself as
+// the server of what it discovers.
+func TestRequestToolApprovalForAHandWrittenMCPTool(t *testing.T) {
+	store := &memToolApprovals{}
+	objs := toolFixtures(nil)
+	for i := range objs {
+		if a, ok := objs[i].(*agentorcav1alpha1.Agent); ok {
+			a.Spec.Tools = append(a.Spec.Tools, "cluster-mcp")
+		}
+	}
+	s, _ := toolServer(t, store, nil, objs...)
+
+	body := `{"callKey":"0123456789abcdef","tool":"namespaces_list","server":"cluster-mcp","arguments":"{}"}`
+	if rec := requestTool(s, routerSA, body); rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
 }

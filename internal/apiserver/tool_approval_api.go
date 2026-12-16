@@ -153,8 +153,10 @@ func (s *Server) requestToolApproval(w http.ResponseWriter, r *http.Request, cal
 		http.Error(w, fmt.Sprintf("getting Agent: %v", err), http.StatusNotFound)
 		return
 	}
-	// Only tools the agent has can be asked about.
-	if !slices.Contains(agent.Spec.Tools, req.Tool) && (req.Server == "" || !s.agentUsesServer(r.Context(), &agent, req.Server)) {
+	// Only tools the agent has can be asked about. A discovered MCP tool comes
+	// with its server: a Tool the agent lists, or the MCPServer one belongs to.
+	if !slices.Contains(agent.Spec.Tools, req.Tool) && (req.Server == "" ||
+		(!slices.Contains(agent.Spec.Tools, req.Server) && !s.agentUsesServer(r.Context(), &agent, req.Server))) {
 		http.Error(w, "the agent has no such tool", http.StatusBadRequest)
 		return
 	}
