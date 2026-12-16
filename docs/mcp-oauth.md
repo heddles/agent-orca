@@ -120,7 +120,8 @@ caller instead. Before a run starts, `GET /api/me/connections/required?agent=ns/
 servers the caller has not connected, and the run form shows "Connect X to run this agent" and stays blocked.
 
 **Approval.** A tool of an invoker server needs an approver unless the agent's GuardrailPolicy says what the
-tool's class needs. MCP discovery carries no side-effect class, so most such tools are unclassified and are
+tool's class needs. MCP discovery carries no side-effect class, so tools that no `spec.toolSideEffects` rule
+matches are unclassified and are
 gated; set `toolApproval.unclassified: none` (or `write: none` for tools classified `write`) to let them run.
 `read` tools are never gated by this default. See [tool-side-effects.md](tool-side-effects.md).
 

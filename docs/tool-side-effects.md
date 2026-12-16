@@ -22,7 +22,32 @@ spec:
 | `actuate` | Acts on the world and is hard to take back | deploy, send a payment, command a device |
 | *(unset)* | Unclassified | |
 
-For MCP servers each MCP tool is its own Tool resource, so each gets its own class.
+### MCP tools
+
+The model-router discovers an MCP server's tools at runtime, so classify them on the MCPServer,
+by name:
+
+```yaml
+apiVersion: agentorca.agentorca.io/v1alpha1
+kind: MCPServer
+metadata: {name: k8s-admin, namespace: team-a}
+spec:
+  # ...
+  toolSideEffects:          # first match wins
+    - {match: "*_exec", sideEffect: actuate}
+    - {match: "*_delete", sideEffect: actuate}
+    - {match: "*_get", sideEffect: read}
+    - {match: "*_list", sideEffect: read}
+```
+
+`match` takes the same names and globs as `includePatterns`. Use the names the server returns
+from `tools/list`. A tool that no rule matches is unclassified.
+
+For an MCP Tool you write yourself (no MCPServer), its `spec.sideEffect` applies to every tool
+that server provides.
+
+The rules are your statement about the server. The hints a server publishes about its own tools
+are not used.
 
 ## Say what each class needs
 

@@ -113,6 +113,13 @@ type MCPServerSpec struct {
 	// +optional
 	ExcludePatterns []string `json:"excludePatterns,omitempty"`
 
+	// ToolSideEffects classifies the server's tools by name, so a GuardrailPolicy
+	// toolApproval can treat reads and changes differently. Rules are tried in
+	// order and the first match wins; a tool no rule matches is unclassified.
+	// Names are those the server returns from tools/list.
+	// +optional
+	ToolSideEffects []MCPToolSideEffect `json:"toolSideEffects,omitempty"`
+
 	// AllowedAgents is the explicit list of Agent names (in the same namespace) that are
 	// permitted to use this MCP server. Access is denied by default — if this list is
 	// empty, no agent may access the server regardless of what tools it declares.
@@ -144,6 +151,17 @@ type MCPServerSpec struct {
 	// Set to true only for MCP servers whose HTML output you explicitly trust.
 	// +optional
 	AllowApps bool `json:"allowApps,omitempty"`
+}
+
+// MCPToolSideEffect gives the tools matching a name pattern a side-effect class.
+type MCPToolSideEffect struct {
+	// Match is a tool name or glob pattern, as in includePatterns.
+	// +kubebuilder:validation:MinLength=1
+	Match string `json:"match"`
+
+	// SideEffect is read, write or actuate (see Tool.spec.sideEffect).
+	// +kubebuilder:validation:Enum=read;write;actuate
+	SideEffect ToolSideEffect `json:"sideEffect"`
 }
 
 // MCPServerTool declares a single tool provided by an MCP server.

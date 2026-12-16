@@ -352,6 +352,14 @@ type MCPServerConfig struct {
 	// matched IncludePatterns (mirrors MCPServer.spec.excludePatterns).
 	// +optional
 	ExcludePatterns []string `json:"excludePatterns,omitempty"`
+	// ToolSideEffects classifies discovered tools by name (mirrors
+	// MCPServer.spec.toolSideEffects); the first match wins.
+	// +optional
+	ToolSideEffects []mcp.SideEffectRule `json:"toolSideEffects,omitempty"`
+	// SideEffect is the class of a tool no rule matches: the Tool CR's
+	// spec.sideEffect.
+	// +optional
+	SideEffect string `json:"sideEffect,omitempty"`
 }
 
 // EnvFileMapping maps an environment variable name to a file containing its secret value.

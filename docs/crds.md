@@ -151,7 +151,7 @@ spec:
 |---|---|
 | `schema` | JSON Schema `description`, `input`, `output` shown to the LLM |
 | `networkEgress` | Allowlisted outbound hosts/ports |
-| `sideEffect` | `read`, `write` or `actuate`: what a call changes, so a GuardrailPolicy can require approval before it runs. See [Tool side effects](tool-side-effects.md) |
+| `sideEffect` | `read`, `write` or `actuate`: what a call changes, so a GuardrailPolicy can require approval before it runs. MCP servers classify by tool name with `MCPServer.spec.toolSideEffects`. See [Tool side effects](tool-side-effects.md) |
 | `cloudAuth` | Tool-specific cloud identity (GCP/AWS/Azure) |
 
 ```yaml
@@ -579,7 +579,7 @@ spec:
 | `url` / `ociRef` | Where an HTTP/SSE server lives, or the image for a stdio server |
 | `args`, `env`, `envFrom` | Process arguments and environment |
 | `auth` | Bearer-token or OAuth authentication for HTTP/SSE servers |
-| `tools` | Declared tools (`name`, `description`, `inputSchema`); `discoverability`, `includePatterns` and `excludePatterns` control discovery |
+| `tools` | Declared tools (`name`, `description`, `inputSchema`); `discoverability`, `includePatterns` and `excludePatterns` control discovery; `toolSideEffects` classifies discovered tools by name |
 | `allowedAgents` | Agents allowed to use the server |
 | `networkEgress`, `resources` | Network rules and resource limits |
 | `allowApps` | Allow MCP apps |

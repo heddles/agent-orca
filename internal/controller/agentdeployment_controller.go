@@ -545,16 +545,14 @@ func (r *AgentDeploymentReconciler) buildDeploymentRouterConfig( //nolint:gocycl
 					seenMCPServers[serverName] = true
 				}
 				mcpCfg := router.MCPServerConfig{
-					Name:      toolName,
-					Transport: tool.Spec.MCPConfig.Transport,
-					URL:       tool.Spec.MCPConfig.URL,
+					Name:       toolName,
+					Transport:  tool.Spec.MCPConfig.Transport,
+					URL:        tool.Spec.MCPConfig.URL,
+					SideEffect: string(tool.Spec.SideEffect),
 				}
 				if serverName != "" {
-					var mcpServer agentorcav1alpha1.MCPServer
-					if err := r.Get(ctx, client.ObjectKey{Name: serverName, Namespace: deploy.Namespace}, &mcpServer); err == nil {
-						mcpCfg.AllowApps = mcpServer.Spec.AllowApps
-						mcpCfg.IncludePatterns = mcpServer.Spec.IncludePatterns
-						mcpCfg.ExcludePatterns = mcpServer.Spec.ExcludePatterns
+					if err := applyMCPServerSettings(ctx, r.Client, deploy.Namespace, serverName, &mcpCfg); err != nil {
+						return nil, err
 					}
 				}
 				args := tool.Spec.MCPConfig.Args
@@ -1862,6 +1860,21 @@ func (r *AgentDeploymentReconciler) agentDeploymentsForTool(ctx context.Context,
 	return reqs
 }
 
+// agentDeploymentsForMCPServer maps an MCPServer change to the AgentDeployments
+// that use one of its Tools.
+func (r *AgentDeploymentReconciler) agentDeploymentsForMCPServer(ctx context.Context, obj client.Object) []reconcile.Request {
+	var tools agentorcav1alpha1.ToolList
+	if err := r.List(ctx, &tools, client.InNamespace(obj.GetNamespace()),
+		client.MatchingLabels{LabelMCPServer: obj.GetName()}); err != nil {
+		return nil
+	}
+	var reqs []reconcile.Request
+	for i := range tools.Items {
+		reqs = append(reqs, r.agentDeploymentsForTool(ctx, &tools.Items[i])...)
+	}
+	return reqs
+}
+
 // agentDeploymentsForKnowledgeBase maps a KnowledgeBase change to AgentDeployments whose Agent references it.
 func (r *AgentDeploymentReconciler) agentDeploymentsForKnowledgeBase(ctx context.Context, obj client.Object) []reconcile.Request {
 	kb := obj.(*agentorcav1alpha1.KnowledgeBase)
@@ -1902,6 +1915,9 @@ func (r *AgentDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&agentorcav1alpha1.ModelSelector{}, handler.EnqueueRequestsFromMapFunc(r.agentDeploymentsForModelSelector)).
 		Watches(&agentorcav1alpha1.ModelProvider{}, handler.EnqueueRequestsFromMapFunc(r.agentDeploymentsForModelProvider)).
 		Watches(&agentorcav1alpha1.Tool{}, handler.EnqueueRequestsFromMapFunc(r.agentDeploymentsForTool)).
+		// Router settings read from the MCPServer (patterns, side-effect rules)
+		// change without its child Tools changing.
+		Watches(&agentorcav1alpha1.MCPServer{}, handler.EnqueueRequestsFromMapFunc(r.agentDeploymentsForMCPServer)).
 		Watches(&agentorcav1alpha1.KnowledgeBase{}, handler.EnqueueRequestsFromMapFunc(r.agentDeploymentsForKnowledgeBase)).
 		Complete(r)
 }

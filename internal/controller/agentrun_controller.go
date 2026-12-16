@@ -953,16 +953,14 @@ func (r *AgentRunReconciler) buildRouterConfig( //nolint:gocyclo
 					seenMCPServers[serverName] = true
 				}
 				mcpCfg := router.MCPServerConfig{
-					Name:      toolName,
-					Transport: tool.Spec.MCPConfig.Transport,
-					URL:       tool.Spec.MCPConfig.URL,
+					Name:       toolName,
+					Transport:  tool.Spec.MCPConfig.Transport,
+					URL:        tool.Spec.MCPConfig.URL,
+					SideEffect: string(tool.Spec.SideEffect),
 				}
 				if serverName != "" {
-					var mcpServer agentorcav1alpha1.MCPServer
-					if err := r.Get(ctx, client.ObjectKey{Name: serverName, Namespace: run.Namespace}, &mcpServer); err == nil {
-						mcpCfg.AllowApps = mcpServer.Spec.AllowApps
-						mcpCfg.IncludePatterns = mcpServer.Spec.IncludePatterns
-						mcpCfg.ExcludePatterns = mcpServer.Spec.ExcludePatterns
+					if err := applyMCPServerSettings(ctx, r.Client, run.Namespace, serverName, &mcpCfg); err != nil {
+						return nil, nil, false, err
 					}
 				}
 				args := tool.Spec.MCPConfig.Args

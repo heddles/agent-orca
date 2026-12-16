@@ -149,6 +149,27 @@ type ServerConfig struct {
 	// exposed (backward compatible).
 	IncludePatterns []string
 	ExcludePatterns []string
+	// ToolSideEffects classifies discovered tools by name; the first match wins.
+	// SideEffect is the class of a tool no rule matches. Both come from the
+	// operator, never from the server.
+	ToolSideEffects []SideEffectRule
+	SideEffect      string
+}
+
+// SideEffectRule gives the tools whose name matches Match a side-effect class.
+type SideEffectRule struct {
+	Match      string `json:"match"`
+	SideEffect string `json:"sideEffect"`
+}
+
+// sideEffectFor returns the class of the named tool.
+func (c ServerConfig) sideEffectFor(name string) string {
+	for _, rule := range c.ToolSideEffects {
+		if matchGlob(rule.Match, name) {
+			return rule.SideEffect
+		}
+	}
+	return c.SideEffect
 }
 
 // Tool is a tool discovered from an MCP server.
@@ -162,6 +183,8 @@ type Tool struct {
 	AppResourceURI string
 	// AllowApps is propagated from the server's ServerConfig.AllowApps.
 	AllowApps bool
+	// SideEffect is the tool's class, from the server's ServerConfig.
+	SideEffect string
 }
 
 // Client manages connections to one or more MCP servers and provides a unified
@@ -243,6 +266,7 @@ func connectAndList(ctx context.Context, cfg ServerConfig, retry bool) (*serverC
 	for i := range tools {
 		tools[i].ServerName = cfg.Name
 		tools[i].AllowApps = cfg.AllowApps
+		tools[i].SideEffect = cfg.sideEffectFor(tools[i].Name)
 	}
 	slog.Info("MCP server connected", "server", cfg.Name, "tools", len(tools))
 	return conn, tools, nil

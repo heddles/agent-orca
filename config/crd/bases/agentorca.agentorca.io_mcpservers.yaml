@@ -467,6 +467,32 @@ spec:
                       More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
                     type: object
                 type: object
+              toolSideEffects:
+                description: |-
+                  ToolSideEffects classifies the server's tools by name, so a GuardrailPolicy
+                  toolApproval can treat reads and changes differently. Rules are tried in
+                  order and the first match wins; a tool no rule matches is unclassified.
+                  Names are those the server returns from tools/list.
+                items:
+                  description: MCPToolSideEffect gives the tools matching a name pattern
+                    a side-effect class.
+                  properties:
+                    match:
+                      description: Match is a tool name or glob pattern, as in includePatterns.
+                      minLength: 1
+                      type: string
+                    sideEffect:
+                      description: SideEffect is read, write or actuate (see Tool.spec.sideEffect).
+                      enum:
+                      - read
+                      - write
+                      - actuate
+                      type: string
+                  required:
+                  - match
+                  - sideEffect
+                  type: object
+                type: array
               tools:
                 description: |-
                   Tools declares the tools this MCP server provides.

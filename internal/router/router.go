@@ -784,6 +784,8 @@ func (r *Router) mcpServerConfig(s MCPServerConfig) mcp.ServerConfig {
 		AllowApps:       s.AllowApps,
 		IncludePatterns: s.IncludePatterns,
 		ExcludePatterns: s.ExcludePatterns,
+		ToolSideEffects: s.ToolSideEffects,
+		SideEffect:      s.SideEffect,
 	}
 }
 
@@ -939,6 +941,7 @@ func mergeMCPToolDefs(defs []ToolDefinition, discovered []mcp.Tool) []ToolDefini
 			BackendRef:     t.ServerName,
 			AppResourceURI: t.AppResourceURI,
 			AllowApps:      t.AllowApps,
+			SideEffect:     t.SideEffect,
 		})
 	}
 	return result
