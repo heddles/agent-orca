@@ -50,11 +50,14 @@ const (
 	OpRetain = "retain"
 
 	// Boundary label values for Prometheus metrics, document IDs, and provenance.
-	BoundaryBank     = "bank"
-	BoundaryRecall   = "recall"
-	BoundaryTurn     = "turn"
-	BoundaryCompact  = "compact"
-	BoundaryTerminal = "terminal"
+	BoundaryBank       = "bank"
+	BoundaryRecall     = "recall"
+	BoundaryTurn       = "turn"
+	BoundaryCompact    = "compact"
+	BoundaryTerminal   = "terminal"
+	BoundaryClarify    = "clarify"
+	BoundaryConfirmFix = "confirm_fix"
+	BoundaryHandoff    = "handoff"
 
 	// Outcome label values for Prometheus metrics and trace events.
 	OutcomeOK      = "ok"
@@ -81,19 +84,47 @@ type BankTemplateVars struct {
 	Repo           string
 }
 
+// SanitizeBankSegment normalizes a dynamic bank template segment (such as a
+// "owner/repo" slug or session ID) so it cannot introduce URL path separators
+// or whitespace into Hindsight's /banks/{bank_id} endpoint.
+func SanitizeBankSegment(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	lastDash := false
+	for _, r := range s {
+		switch r {
+		case '/', '\\', ' ', '\t', '\n', '\r':
+			if !lastDash && b.Len() > 0 {
+				b.WriteByte('-')
+				lastDash = true
+			}
+		default:
+			b.WriteRune(r)
+			lastDash = false
+		}
+	}
+	return strings.TrimRight(b.String(), "-")
+}
+
 // ResolveLegacyBankID expands tmpl without a tenant prefix. When tmpl is empty
 // DefaultBankIDTemplate is used.
 func ResolveLegacyBankID(tmpl string, vars BankTemplateVars) string {
 	if tmpl == "" {
 		tmpl = DefaultBankIDTemplate
 	}
+	session := SanitizeBankSegment(vars.SessionID)
+	repo := SanitizeBankSegment(vars.Repo)
 	return strings.NewReplacer(
 		"{namespace}", vars.Namespace,
 		"{agent-name}", vars.AgentName, "{agentName}", vars.AgentName,
 		"{run-name}", vars.RunName, "{runName}", vars.RunName,
 		"{deployment}", vars.DeploymentName,
-		"{sessionId}", vars.SessionID, "{session-id}", vars.SessionID,
-		"{repo}", vars.Repo,
+		"{sessionId}", session, "{session-id}", session,
+		"{repo}", repo,
 	).Replace(tmpl)
 }
 

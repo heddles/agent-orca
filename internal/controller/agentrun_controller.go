@@ -1369,6 +1369,7 @@ func (r *AgentRunReconciler) buildRouterConfig( //nolint:gocyclo
 		ChatMode:                   agent.Spec.Runtime.InputMode == "http" || agent.Spec.Runtime.InputMode == "chat",
 		WorkflowName:               run.Labels["agentorca.io/workflow"],
 		DeploymentName:             run.Labels["agentorca.io/deployment"],
+		Repo:                       runRepo(run, agent),
 		KnowledgeBases:             kbConfigs,
 		Safeguards:                 safeguards,
 		EpisodicMemory:             episodicMemory,
@@ -2445,6 +2446,7 @@ func warmRunInput(run *agentorcav1alpha1.AgentRun) router.WarmRunInput {
 		SessionID:           runSessionID(run),
 		ParentRunName:       run.Spec.ParentRunRef,
 		WorkflowStep:        run.Labels[labelWorkflowStep],
+		Repo:                runRepo(run, nil),
 	}
 }
 

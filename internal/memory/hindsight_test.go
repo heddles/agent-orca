@@ -44,8 +44,11 @@ func TestResolveBankID(t *testing.T) {
 	if got := ResolveLegacyBankID("", vars); got != "team-a--ops" {
 		t.Fatalf("ResolveLegacyBankID default = %q, want team-a--ops", got)
 	}
-	if got := ResolveBankID("{namespace}/{agentName}/{sessionId}/{repo}", vars); got != "tnt-1--team-a/ops/sess-7/heddles/agent-orca" {
+	if got := ResolveBankID("{namespace}--{agentName}--{sessionId}--{repo}", vars); got != "tnt-1--team-a--ops--sess-7--heddles-agent-orca" {
 		t.Fatalf("ResolveBankID custom = %q", got)
+	}
+	if got := SanitizeBankSegment("  heddles/agent-orca  "); got != "heddles-agent-orca" {
+		t.Fatalf("SanitizeBankSegment = %q", got)
 	}
 
 	varsNoTenant := vars

@@ -50,6 +50,10 @@ const (
 	// AnnotationTrustTier overrides the inferred trust tier ("trusted",
 	// "standard", "untrusted") recorded in Hindsight provenance metadata.
 	AnnotationTrustTier = "agentorca.io/trust-tier"
+
+	// AnnotationRepo identifies the primary git repository for a run (e.g.
+	// "owner/repo"), used by Hindsight bank templates with {repo}.
+	AnnotationRepo = "agentorca.io/repo"
 )
 
 // Operator-side Hindsight metrics reuse the same metric names and label schemas
@@ -123,7 +127,8 @@ func (r *AgentRunReconciler) ensureTerminalMemoryDigest(ctx context.Context, run
 		AgentName:      run.Spec.AgentRef,
 		RunName:        run.Name,
 		DeploymentName: run.Labels["agentorca.io/deployment"],
-		SessionID:      run.Labels["agentorca.io/session"],
+		SessionID:      runSessionID(run),
+		Repo:           runRepo(run, &agent),
 	})
 	if !memory.ValidBankID(bankID) {
 		logger.Info("skipping hindsight terminal digest due to invalid bank ID", "run", run.Name, "bankID", bankID)
@@ -193,7 +198,7 @@ func (r *AgentRunReconciler) buildTerminalDigestInput(ctx context.Context, run *
 		TrustTier:         trustTier,
 		DeploymentName:    run.Labels["agentorca.io/deployment"],
 		WorkflowName:      run.Labels["agentorca.io/workflow"],
-		SessionID:         run.Labels["agentorca.io/session"],
+		SessionID:         runSessionID(run),
 		ParentRunRef:      run.Spec.ParentRunRef,
 		Task:              run.Spec.Input,
 		Output:            r.outputOf(ctx, run),
@@ -248,6 +253,24 @@ func (r *AgentRunReconciler) markMemoryRetained(ctx context.Context, run *agento
 	if err := r.Status().Patch(ctx, run, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
 		log.FromContext(ctx).Error(err, "recording hindsight terminal digest condition", "run", run.Name)
 	}
+}
+
+// runRepo resolves the primary repository associated with run for {repo}
+// Hindsight bank templates. Explicit run annotations/labels win; otherwise if
+// the Agent's sandbox GitHub config scopes a single repository, that repo is
+// used.
+func runRepo(run *agentorcav1alpha1.AgentRun, agent *agentorcav1alpha1.Agent) string {
+	if repo := strings.TrimSpace(run.Annotations[AnnotationRepo]); repo != "" {
+		return repo
+	}
+	if repo := strings.TrimSpace(run.Labels[AnnotationRepo]); repo != "" {
+		return repo
+	}
+	if agent != nil && agent.Spec.Runtime.Sandbox != nil &&
+		agent.Spec.Runtime.Sandbox.GitHub != nil && len(agent.Spec.Runtime.Sandbox.GitHub.Repositories) == 1 {
+		return strings.TrimSpace(agent.Spec.Runtime.Sandbox.GitHub.Repositories[0])
+	}
+	return ""
 }
 
 func runTrustTier(run *agentorcav1alpha1.AgentRun) string {

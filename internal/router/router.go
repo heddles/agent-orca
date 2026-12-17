@@ -173,11 +173,21 @@ type Router struct {
 	// bank ID once it succeeds.
 	hindsightMu          sync.Mutex
 	hindsightEnsuredBank string
-	// hindsightTurnSeq and hindsightCompactSeq allocate unique boundary-scoped
-	// document IDs per run so later turns and compaction summaries never
-	// overwrite earlier ones in Hindsight.
-	hindsightTurnSeq    atomic.Int64
-	hindsightCompactSeq atomic.Int64
+	// hindsight*Seq allocate unique boundary-scoped document IDs per run so
+	// later turns, compactions, clarify Q&As, confirmed fixes, and handoffs
+	// never overwrite earlier ones in Hindsight.
+	hindsightTurnSeq       atomic.Int64
+	hindsightCompactSeq    atomic.Int64
+	hindsightClarifySeq    atomic.Int64
+	hindsightConfirmFixSeq atomic.Int64
+	hindsightHandoffSeq    atomic.Int64
+	// hindsightRecalled, hindsightRecallMsg, and hindsightClarifyAnswer (all
+	// guarded by r.mu) restrict automatic Hindsight recall to turn 0 and
+	// post-_clarify resume, reusing the recalled block on subsequent turns so
+	// provider prompt-cache prefixes stay stable without extra HTTP calls.
+	hindsightRecalled      bool
+	hindsightRecallMsg     *Message
+	hindsightClarifyAnswer string
 	// hindsightInFlight bounds concurrent background retain goroutines;
 	// hindsightWg lets Finalize drain them briefly on shutdown.
 	hindsightInFlight atomic.Int32
@@ -208,34 +218,33 @@ func New(cfg *Config, store state.Store, initialMessages []json.RawMessage, exec
 		}
 	}
 
-	// Trim orphaned tool_use messages from the checkpoint. This can happen when a
-	// prior run's safeguards tripped mid-tool-call or the run was interrupted.
-	msgs = sanitizeCheckpoint(msgs)
 	// Drop injected context stored by builds before #47; it is re-injected per request.
 	msgs = stripInjectedContext(msgs, cfg)
 
 	// An oversized checkpoint is not cut here: its first request summarizes
 	// it (compactStoredConversation), which keeps far more than a cut would.
 
-	// Check for a pending clarify answer (human-in-the-loop resume).
-	// When a previous pod called _clarify, the conversation was checkpointed with the
-	// assistant's _clarify tool call as the last message. The human's answer is stored
-	// in Redis by the UI API. Inject it as a tool result so the LLM continues naturally.
+	// Check for a pending clarify answer (human-in-the-loop resume) BEFORE
+	// sanitizeCheckpoint so an unresolved _clarify tool call gets its human
+	// answer injected as a tool result instead of being trimmed as orphaned.
 	//
 	// Two paths lead here:
 	//   1. Explicit tool call: checkpoint contains a _clarify tool call → inject as tool result
 	//   2. Safety-net auto-clarify: checkpoint has the LLM's question as plain text (no tool call)
 	//      → inject the answer as a user message so the LLM sees the Q&A exchange
 	answerInjected := false
+	clarifyQuestion := ""
+	clarifyAnswer := ""
 	if store != nil && cfg.RunName != "" {
 		answerKey := fmt.Sprintf("clarify-answer:%s:%s", cfg.RunNamespace, cfg.RunName)
 		answer, err := store.LoadAnswer(context.Background(), answerKey)
 		if err == nil && answer != "" {
+			clarifyAnswer = answer
 			// Path 1: Find the last assistant message with a _clarify tool call.
 			for i := len(msgs) - 1; i >= 0; i-- {
 				for _, tc := range msgs[i].ToolCalls {
 					if tc.Function.Name == "_clarify" { //nolint:goconst
-
+						clarifyQuestion = extractClarifyQuestion(tc.Function.Arguments)
 						msgs = append(msgs, Message{
 							Role:       "tool",
 							ToolCallID: tc.ID,
@@ -250,6 +259,9 @@ func New(cfg *Config, store state.Store, initialMessages []json.RawMessage, exec
 			}
 			// Path 2: No _clarify tool call found (safety-net path). The last assistant
 			// message IS the question. Inject the answer as a user message.
+			if len(msgs) > 0 && msgs[len(msgs)-1].Role == "assistant" {
+				clarifyQuestion = strings.TrimSpace(messageText(msgs[len(msgs)-1]))
+			}
 			msgs = append(msgs, Message{
 				Role:    "user",
 				Content: answer,
@@ -261,29 +273,38 @@ func New(cfg *Config, store state.Store, initialMessages []json.RawMessage, exec
 		}
 	}
 
+	// Trim any remaining orphaned tool_use messages from the checkpoint. This can
+	// happen when a prior run's safeguards tripped mid-tool-call or the run was
+	// interrupted.
+	msgs = sanitizeCheckpoint(msgs)
+
 	// TTL: run timeout + 1 hour resume window.
 	checkpointTTL := 6 * time.Hour // default; override from AgentRun timeout if available
 
 	cancelCtx, cancelFunc := context.WithCancel(context.Background())
 
 	r := &Router{
-		cfg:               cfg,
-		ruleRouter:        ruleRouter,
-		metaRouter:        metaRouter,
-		selector:          newLegacySelector(cfg, ruleRouter, metaRouter),
-		store:             store,
-		priorMessages:     msgs,
-		checkpointTTL:     checkpointTTL,
-		tokens:            NewTokenBroadcaster(),
-		resumedWithAnswer: answerInjected,
-		restartResume:     cfg.RestartResume,
-		guardrails:        NewGuardrailPipeline(cfg.Guardrails),
-		toolTimeout:       time.Duration(cfg.Safeguards.ToolExecutionTimeoutSec) * time.Second,
-		cancelCtx:         cancelCtx,
-		cancelFunc:        cancelFunc,
-		exec:              exec,
+		cfg:                    cfg,
+		ruleRouter:             ruleRouter,
+		metaRouter:             metaRouter,
+		selector:               newLegacySelector(cfg, ruleRouter, metaRouter),
+		store:                  store,
+		priorMessages:          msgs,
+		checkpointTTL:          checkpointTTL,
+		tokens:                 NewTokenBroadcaster(),
+		resumedWithAnswer:      answerInjected,
+		hindsightClarifyAnswer: clarifyAnswer,
+		restartResume:          cfg.RestartResume,
+		guardrails:             NewGuardrailPipeline(cfg.Guardrails),
+		toolTimeout:            time.Duration(cfg.Safeguards.ToolExecutionTimeoutSec) * time.Second,
+		cancelCtx:              cancelCtx,
+		cancelFunc:             cancelFunc,
+		exec:                   exec,
 		// Initialize incremental token counter for the loaded checkpoint.
 		liveBufferTokens: 0,
+	}
+	if answerInjected {
+		r.retainClarifyQA(clarifyQuestion, clarifyAnswer)
 	}
 
 	if cfg.RunName != "" && cfg.OperatorAPIURL != "" {
@@ -1975,22 +1996,51 @@ func (r *Router) buildPreamble(ctx context.Context, lastUserMsg string) []Messag
 		msgs = append(msgs, Message{Role: "system", Content: r.cfg.SystemPrompt})
 	}
 	msgs = r.injectBuiltinSystemHints(ChatCompletionRequest{Messages: msgs}).Messages
-	if lastUserMsg == "" {
-		return msgs
-	}
-	if ltmCtx := r.autoRetrieveLongTermMemory(ctx, lastUserMsg); ltmCtx != nil {
-		msgs = append(msgs, *ltmCtx)
+	if lastUserMsg != "" {
+		if ltmCtx := r.autoRetrieveLongTermMemory(ctx, lastUserMsg); ltmCtx != nil {
+			msgs = append(msgs, *ltmCtx)
+		}
 	}
 	if r.cfg.Hindsight.Enabled && r.cfg.Hindsight.URL != "" {
-		bankID := r.hindsightBankID()
-		recalled, items, elapsed, outcome, err := r.hindsightRecallDetailed(ctx, lastUserMsg)
-		if err == nil && recalled != "" {
-			msgs = append(msgs, Message{Role: "system", Content: hindsightRecallOpen + recalled + "\n</hindsight-recall>"})
-			slog.Info("hindsight recall success", "run", r.cfg.RunName, "bankID", bankID, "items", items, "durationMs", elapsed.Milliseconds())
-			r.emitHindsightTraceEventDetail(hindsightOpRecall, bankID, hindsightBoundaryRecall, "", outcome, elapsed, items, "")
-		} else if err != nil {
-			slog.Warn("hindsight recall failed", "run", r.cfg.RunName, "bankID", bankID, "outcome", outcome, "err", err)
-			r.emitHindsightTraceEventDetail(hindsightOpRecall, bankID, hindsightBoundaryRecall, "", outcome, elapsed, 0, err.Error())
+		r.mu.Lock()
+		alreadyRecalled := r.hindsightRecalled
+		cachedRecall := r.hindsightRecallMsg
+		clarifyAnswer := r.hindsightClarifyAnswer
+		r.mu.Unlock()
+
+		if alreadyRecalled {
+			if cachedRecall != nil {
+				msgs = append(msgs, *cachedRecall)
+			}
+		} else {
+			query := lastUserMsg
+			if clarifyAnswer != "" {
+				if query != "" && query != clarifyAnswer {
+					query = query + "\n" + clarifyAnswer
+				} else {
+					query = clarifyAnswer
+				}
+			}
+			if query != "" {
+				bankID := r.hindsightBankID()
+				recalled, items, elapsed, outcome, err := r.hindsightRecallDetailed(ctx, query)
+				var recallMsg *Message
+				if err == nil && recalled != "" {
+					m := Message{Role: "system", Content: hindsightRecallOpen + recalled + "\n</hindsight-recall>"}
+					recallMsg = &m
+					msgs = append(msgs, m)
+					slog.Info("hindsight recall success", "run", r.cfg.RunName, "bankID", bankID, "items", items, "durationMs", elapsed.Milliseconds())
+					r.emitHindsightTraceEventDetail(hindsightOpRecall, bankID, hindsightBoundaryRecall, "", outcome, elapsed, items, "")
+				} else if err != nil {
+					slog.Warn("hindsight recall failed", "run", r.cfg.RunName, "bankID", bankID, "outcome", outcome, "err", err)
+					r.emitHindsightTraceEventDetail(hindsightOpRecall, bankID, hindsightBoundaryRecall, "", outcome, elapsed, 0, err.Error())
+				}
+				r.mu.Lock()
+				r.hindsightRecalled = true
+				r.hindsightRecallMsg = recallMsg
+				r.hindsightClarifyAnswer = ""
+				r.mu.Unlock()
+			}
 		}
 	}
 	return msgs
@@ -2946,6 +2996,8 @@ func (r *Router) executeHandoff(ctx context.Context, args string) string {
 	r.mu.Lock()
 	r.handedOff = true
 	r.mu.Unlock()
+
+	r.retainHandoff(handoffArgs.TargetAgent, successorName, input)
 
 	slog.Info("handoff complete", "from", r.cfg.RunName, "to", handoffArgs.TargetAgent, "successor", successorName)
 	return fmt.Sprintf(`{"status": "handed_off", "successor_run": "%s"}`, successorName)
@@ -4848,6 +4900,7 @@ func (r *Router) ClaimRun(input WarmRunInput) {
 	r.cfg.SessionID = cmp.Or(input.SessionID, input.RunName)
 	r.cfg.ParentRunName = input.ParentRunName
 	r.cfg.WorkflowStep = input.WorkflowStep
+	r.cfg.Repo = input.Repo
 	if s, ok := r.selector.(sessionSelector); ok {
 		s.NewSession(r.cfg.SessionID)
 	}
@@ -4895,6 +4948,12 @@ func (r *Router) ClaimRun(input WarmRunInput) {
 	r.hindsightAnnounced.Store(false)
 	r.hindsightTurnSeq.Store(0)
 	r.hindsightCompactSeq.Store(0)
+	r.hindsightClarifySeq.Store(0)
+	r.hindsightConfirmFixSeq.Store(0)
+	r.hindsightHandoffSeq.Store(0)
+	r.hindsightRecalled = false
+	r.hindsightRecallMsg = nil
+	r.hindsightClarifyAnswer = ""
 
 	// Load the resume checkpoint (a prior chat turn, or this run's own state
 	// when it restarted) for warm-mode runs. This mirrors the checkpoint loading
@@ -4922,15 +4981,16 @@ func (r *Router) ClaimRun(input WarmRunInput) {
 					msgs = append(msgs, m)
 				}
 			}
-			msgs = sanitizeCheckpoint(msgs)
 			msgs = stripInjectedContext(msgs, r.cfg)
-			// Inject pending clarify answer, same logic as New().
+			// Inject pending clarify answer BEFORE sanitizeCheckpoint, same logic as New().
 			answerKey := fmt.Sprintf("clarify-answer:%s:%s", r.cfg.RunNamespace, input.RunName)
 			if answer, aErr := r.store.LoadAnswer(context.Background(), answerKey); aErr == nil && answer != "" {
+				clarifyQuestion := ""
 				injected := false
 				for i := len(msgs) - 1; i >= 0; i-- {
 					for _, tc := range msgs[i].ToolCalls {
 						if tc.Function.Name == "_clarify" {
+							clarifyQuestion = extractClarifyQuestion(tc.Function.Arguments)
 							msgs = append(msgs, Message{
 								Role:       "tool",
 								ToolCallID: tc.ID,
@@ -4946,11 +5006,17 @@ func (r *Router) ClaimRun(input WarmRunInput) {
 				}
 				if !injected {
 					// Safety-net: no _clarify tool call found; inject as user message.
+					if len(msgs) > 0 && msgs[len(msgs)-1].Role == "assistant" {
+						clarifyQuestion = strings.TrimSpace(messageText(msgs[len(msgs)-1]))
+					}
 					msgs = append(msgs, Message{Role: "user", Content: answer})
 				}
 				_ = r.store.DeleteKey(context.Background(), answerKey)
 				r.resumedWithAnswer = true
+				r.hindsightClarifyAnswer = answer
+				r.retainClarifyQA(clarifyQuestion, answer)
 			}
+			msgs = sanitizeCheckpoint(msgs)
 			r.priorMessages = msgs
 			// Seed the incremental token counter from the checkpoint.
 			r.liveBufferTokens = 0
