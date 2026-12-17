@@ -25,6 +25,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -50,6 +51,12 @@ const (
 	mcpToolArtifactPut   = "artifact_put"
 	mcpToolArtifactGet   = "artifact_get"
 	mcpToolArtifactList  = "artifact_list"
+
+	mcpToolRAGSearch     = "rag_search"
+	mcpToolRAGIngest     = "rag_ingest"
+	mcpToolMemoryRecall  = "memory_recall"
+	mcpToolMemoryRetain  = "memory_retain"
+	mcpToolMemoryReflect = "memory_reflect"
 )
 
 // mcpToolSpec describes one board/artifact tool exposed via POST /mcp and
@@ -310,10 +317,7 @@ func (r *Router) HandleMCP(w http.ResponseWriter, req *http.Request) {
 		}
 		writeJSONRPCResult(w, rpcReq.ID, map[string]any{})
 	case "tools/list":
-		tools := []mcpToolSpec{}
-		if r.BoardClient() != nil {
-			tools = boardToolSpecs
-		}
+		tools := r.listMCPTools()
 		writeJSONRPCResult(w, rpcReq.ID, map[string]any{"tools": tools})
 	case "tools/call":
 		r.handleMCPToolCall(w, req, rpcReq)
@@ -345,23 +349,48 @@ func (r *Router) handleMCPToolCall(w http.ResponseWriter, req *http.Request, rpc
 		return
 	}
 	toolName := strings.TrimPrefix(params.Name, "_")
-	if !isBoardToolName(toolName) {
+	switch {
+	case isBoardToolName(toolName):
+		if trip := r.recordBoardCall(toolName); trip != nil {
+			writeMCPToolError(w, rpcReq.ID, "safeguard: "+trip.Reason)
+			return
+		}
+		out, err := r.executeBoardToolJSON(req.Context(), toolName, params.Arguments)
+		if err != nil {
+			writeMCPToolError(w, rpcReq.ID, err.Error())
+			return
+		}
+		writeJSONRPCResult(w, rpcReq.ID, map[string]any{
+			"content": []map[string]string{{"type": "text", "text": string(out)}},
+			"isError": false,
+		})
+	case isRAGMCPToolName(toolName):
+		if trip := r.recordBoardCall(toolName); trip != nil {
+			writeMCPToolError(w, rpcReq.ID, "safeguard: "+trip.Reason)
+			return
+		}
+		out, isErr := r.executeRAGMCPTool(req.Context(), toolName, params.Arguments)
+		writeJSONRPCResult(w, rpcReq.ID, map[string]any{
+			"content": []map[string]string{{"type": "text", "text": out}},
+			"isError": isErr,
+		})
+	case isMemoryMCPToolName(toolName):
+		if trip := r.recordBoardCall(toolName); trip != nil {
+			writeMCPToolError(w, rpcReq.ID, "safeguard: "+trip.Reason)
+			return
+		}
+		out, err := r.executeMemoryMCPTool(req.Context(), toolName, params.Arguments)
+		if err != nil {
+			writeMCPToolError(w, rpcReq.ID, err.Error())
+			return
+		}
+		writeJSONRPCResult(w, rpcReq.ID, map[string]any{
+			"content": []map[string]string{{"type": "text", "text": string(out)}},
+			"isError": false,
+		})
+	default:
 		writeJSONRPCError(w, rpcReq.ID, -32602, fmt.Sprintf("unknown tool: %s", params.Name))
-		return
 	}
-	if trip := r.recordBoardCall(toolName); trip != nil {
-		writeMCPToolError(w, rpcReq.ID, "safeguard: "+trip.Reason)
-		return
-	}
-	out, err := r.executeBoardToolJSON(req.Context(), toolName, params.Arguments)
-	if err != nil {
-		writeMCPToolError(w, rpcReq.ID, err.Error())
-		return
-	}
-	writeJSONRPCResult(w, rpcReq.ID, map[string]any{
-		"content": []map[string]string{{"type": "text", "text": string(out)}},
-		"isError": false,
-	})
 }
 
 func writeJSONRPCResult(w http.ResponseWriter, id json.RawMessage, result any) {
@@ -406,6 +435,321 @@ func isBoardToolName(name string) bool {
 	default:
 		return false
 	}
+}
+
+func isRAGMCPToolName(name string) bool {
+	switch strings.TrimPrefix(name, "_") {
+	case mcpToolRAGSearch, mcpToolRAGIngest:
+		return true
+	default:
+		return false
+	}
+}
+
+func isMemoryMCPToolName(name string) bool {
+	switch strings.TrimPrefix(name, "_") {
+	case mcpToolMemoryRecall, mcpToolMemoryRetain, mcpToolMemoryReflect:
+		return true
+	default:
+		return false
+	}
+}
+
+func (r *Router) listMCPTools() []mcpToolSpec {
+	tools := []mcpToolSpec{}
+	if r.BoardClient() != nil {
+		tools = append(tools, boardToolSpecs...)
+	}
+	if len(r.cfg.KnowledgeBases) > 0 {
+		kbNames := make([]string, 0, len(r.cfg.KnowledgeBases))
+		directIngestKBs := make([]string, 0, len(r.cfg.KnowledgeBases))
+		for _, kb := range r.cfg.KnowledgeBases {
+			kbNames = append(kbNames, kb.Name)
+			if !slices.Contains(r.cfg.ConfirmRequiredKBs, kb.Name) {
+				directIngestKBs = append(directIngestKBs, kb.Name)
+			}
+		}
+		tools = append(tools, mcpToolSpec{
+			Name:        mcpToolRAGSearch,
+			Description: fmt.Sprintf("Search a KnowledgeBase using semantic vector search. Available knowledgeBases: %s.", strings.Join(kbNames, ", ")),
+			InputSchema: json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "knowledgeBase": {"type": "string", "description": "Name of the KnowledgeBase to search"},
+    "query": {"type": "string", "description": "Natural-language search query"},
+    "topK": {"type": "integer", "description": "Number of chunks to return (default 5)"}
+  },
+  "required": ["knowledgeBase", "query"]
+}`),
+		})
+		if len(directIngestKBs) > 0 {
+			tools = append(tools, mcpToolSpec{
+				Name:        mcpToolRAGIngest,
+				Description: fmt.Sprintf("Ingest new documents into a KnowledgeBase (chunk, embed, upsert). Writable knowledgeBases: %s.", strings.Join(directIngestKBs, ", ")),
+				InputSchema: json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "knowledgeBase": {"type": "string", "description": "Name of the KnowledgeBase to ingest into"},
+    "documents": {
+      "type": "array",
+      "description": "Documents to ingest",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string", "description": "Optional stable document ID"},
+          "content": {"type": "string", "description": "Document text content"},
+          "metadata": {"type": "object", "additionalProperties": {"type": "string"}}
+        },
+        "required": ["content"]
+      }
+    }
+  },
+  "required": ["knowledgeBase", "documents"]
+}`),
+			})
+		}
+	}
+	if r.cfg.Hindsight.Enabled && r.cfg.Hindsight.URL != "" {
+		tools = append(tools,
+			mcpToolSpec{
+				Name:        mcpToolMemoryRecall,
+				Description: "Recall relevant memories from this agent's scoped Hindsight memory bank.",
+				InputSchema: json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "query": {"type": "string", "description": "Query describing what memories to recall"},
+    "max_tokens": {"type": "integer", "description": "Optional max token budget for recalled memories"},
+    "budget": {"type": "integer", "description": "Optional max number of memories to return (capped at 20)"}
+  },
+  "required": ["query"]
+}`),
+			},
+			mcpToolSpec{
+				Name:        mcpToolMemoryRetain,
+				Description: "Store a high-signal fact, decision, or lesson into this agent's scoped Hindsight memory bank.",
+				InputSchema: json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "content": {"type": "string", "description": "Memory text to retain (capped at 16 KiB)"},
+    "context": {"type": "string", "description": "Optional short context label for the retained memory"}
+  },
+  "required": ["content"]
+}`),
+			},
+			mcpToolSpec{
+				Name:        mcpToolMemoryReflect,
+				Description: "Synthesize a contextual answer from this agent's Hindsight memory bank (facts, experiences, observations, mental models).",
+				InputSchema: json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "query": {"type": "string", "description": "Question to synthesize from memory"},
+    "budget": {"type": "string", "enum": ["low", "mid", "high"], "description": "Optional reflection reasoning budget"},
+    "max_tokens": {"type": "integer", "description": "Optional maximum response tokens"}
+  },
+  "required": ["query"]
+}`),
+			},
+		)
+	}
+	return tools
+}
+
+func (r *Router) executeRAGMCPTool(ctx context.Context, toolName string, rawArgs json.RawMessage) (string, bool) {
+	if len(r.cfg.KnowledgeBases) == 0 {
+		return `{"error": "no knowledgeBases configured for this agent"}`, true
+	}
+	switch toolName {
+	case mcpToolRAGSearch:
+		var p struct {
+			KnowledgeBase      string `json:"knowledgeBase"`
+			KnowledgeBaseSnake string `json:"knowledge_base"`
+			Query              string `json:"query"`
+			TopK               int    `json:"topK"`
+			TopKSnake          int    `json:"top_k"`
+		}
+		if err := json.Unmarshal(rawArgs, &p); err != nil {
+			return fmt.Sprintf(`{"error": "invalid arguments: %v"}`, err), true
+		}
+		kb := p.KnowledgeBase
+		if kb == "" {
+			kb = p.KnowledgeBaseSnake
+		}
+		topK := p.TopK
+		if topK <= 0 {
+			topK = p.TopKSnake
+		}
+		norm, _ := json.Marshal(map[string]any{
+			"knowledgeBase": kb,
+			"query":         p.Query,
+			"topK":          topK,
+		})
+		res := r.executeRAGSearch(ctx, string(norm))
+		return res, isErrorResult(res)
+	case mcpToolRAGIngest:
+		var p struct {
+			KnowledgeBase      string          `json:"knowledgeBase"`
+			KnowledgeBaseSnake string          `json:"knowledge_base"`
+			Documents          json.RawMessage `json:"documents"`
+		}
+		if err := json.Unmarshal(rawArgs, &p); err != nil {
+			return fmt.Sprintf(`{"error": "invalid arguments: %v"}`, err), true
+		}
+		kb := p.KnowledgeBase
+		if kb == "" {
+			kb = p.KnowledgeBaseSnake
+		}
+		if slices.Contains(r.cfg.ConfirmRequiredKBs, kb) {
+			return fmt.Sprintf(`{"error": "knowledgeBase %q requires user-confirmed fix ingestion; direct rag_ingest is disabled"}`, kb), true
+		}
+		norm, _ := json.Marshal(map[string]any{
+			"knowledgeBase": kb,
+			"documents":     p.Documents,
+		})
+		res := r.executeRAGIngest(ctx, string(norm))
+		return res, isErrorResult(res)
+	default:
+		return fmt.Sprintf(`{"error": "unknown RAG tool %q"}`, toolName), true
+	}
+}
+
+func (r *Router) executeMemoryMCPTool(ctx context.Context, toolName string, rawArgs json.RawMessage) ([]byte, error) {
+	if !r.cfg.Hindsight.Enabled || r.cfg.Hindsight.URL == "" {
+		return nil, errors.New("hindsight memory is not enabled for this agent")
+	}
+	switch toolName {
+	case mcpToolMemoryRecall:
+		return r.executeMemoryRecallMCP(ctx, rawArgs)
+	case mcpToolMemoryRetain:
+		return r.executeMemoryRetainMCP(ctx, rawArgs)
+	case mcpToolMemoryReflect:
+		return r.executeMemoryReflectMCP(ctx, rawArgs)
+	default:
+		return nil, fmt.Errorf("unknown memory tool %q", toolName)
+	}
+}
+
+func (r *Router) executeMemoryRecallMCP(ctx context.Context, rawArgs json.RawMessage) ([]byte, error) {
+	var p struct {
+		Query          string `json:"query"`
+		MaxTokens      int32  `json:"maxTokens"`
+		MaxTokensSnake int32  `json:"max_tokens"`
+		Budget         int    `json:"budget"`
+	}
+	if err := json.Unmarshal(rawArgs, &p); err != nil {
+		return nil, fmt.Errorf("invalid arguments: %w", err)
+	}
+	if strings.TrimSpace(p.Query) == "" {
+		return nil, errors.New("query is required")
+	}
+	maxTokens := p.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = p.MaxTokensSnake
+	}
+	if maxTokens <= 0 {
+		maxTokens = int32(r.cfg.Hindsight.RecallMaxTokens)
+	}
+	budget := p.Budget
+	if budget <= 0 {
+		budget = r.cfg.Hindsight.RecallBudget
+	}
+	if budget > 20 {
+		budget = 20
+	}
+	recallCtx, cancel := context.WithTimeout(ctx, r.hindsightRecallTimeout())
+	defer cancel()
+	bankID := r.hindsightBankID()
+	texts, elapsed, outcome, err := newMemoryClient(r.cfg.Hindsight).Recall(recallCtx, bankID, p.Query, maxTokens, budget)
+	if r.cfg.TenantID != "" && (err != nil || len(texts) == 0) && recallCtx.Err() == nil {
+		if ltexts, lelapsed, loutcome, lerr := newMemoryClient(r.cfg.Hindsight).Recall(recallCtx, r.legacyHindsightBankID(), p.Query, maxTokens, budget); lerr == nil && len(ltexts) > 0 {
+			texts, elapsed, outcome, err = ltexts, elapsed+lelapsed, loutcome, nil
+		}
+	}
+	r.metrics.RecordHindsightOp(hindsightOpRecall, hindsightBoundaryMCP, outcome, elapsed)
+	if err != nil {
+		r.emitHindsightTraceEventDetail(hindsightOpRecall, bankID, hindsightBoundaryMCP, "", outcome, elapsed, 0, err.Error())
+		return nil, err
+	}
+	sanitized := make([]string, 0, len(texts))
+	for _, t := range texts {
+		sanitized = append(sanitized, stripInjectionPatterns(t))
+	}
+	r.emitHindsightTraceEventDetail(hindsightOpRecall, bankID, hindsightBoundaryMCP, "", outcome, elapsed, len(sanitized), "")
+	return json.Marshal(map[string]any{
+		"bankId": bankID,
+		"items":  sanitized,
+		"count":  len(sanitized),
+	})
+}
+
+func (r *Router) executeMemoryRetainMCP(ctx context.Context, rawArgs json.RawMessage) ([]byte, error) {
+	var p struct {
+		Content string `json:"content"`
+		Context string `json:"context"`
+	}
+	if err := json.Unmarshal(rawArgs, &p); err != nil {
+		return nil, fmt.Errorf("invalid arguments: %w", err)
+	}
+	if strings.TrimSpace(p.Content) == "" {
+		return nil, errors.New("content is required")
+	}
+	bankID := r.hindsightRetainBankID()
+	seq := r.hindsightMCPSeq.Add(1)
+	retainCtx, cancel := context.WithTimeout(ctx, r.hindsightRetainTimeout())
+	defer cancel()
+
+	_, _ = r.ensureHindsightBankOnceForID(retainCtx, bankID)
+	req := r.buildRetainRequest(r.cfg.RunName, bankID, hindsightBoundaryMCP, seq, p.Content)
+	if strings.TrimSpace(p.Context) != "" {
+		req.Context = strings.TrimSpace(p.Context)
+	}
+	docID, elapsed, outcome, err := newMemoryClient(r.cfg.Hindsight).Retain(retainCtx, req)
+	r.metrics.RecordHindsightOp(hindsightOpRetain, hindsightBoundaryMCP, outcome, elapsed)
+	if err != nil {
+		r.emitHindsightTraceEventDetail(hindsightOpRetain, bankID, hindsightBoundaryMCP, docID, outcome, elapsed, 0, err.Error())
+		if ob := r.hindsightOutbox(); ob != nil {
+			if queued, qErr := ob.Enqueue(ctx, r.cfg.Hindsight.URL, req, err); qErr == nil && queued {
+				return json.Marshal(map[string]any{
+					"bankId":     bankID,
+					"documentId": req.DocumentID,
+					"status":     "queued",
+				})
+			}
+		}
+		return nil, err
+	}
+	r.emitHindsightTraceEventDetail(hindsightOpRetain, bankID, hindsightBoundaryMCP, docID, outcome, elapsed, 1, "")
+	return json.Marshal(map[string]any{
+		"bankId":     bankID,
+		"documentId": docID,
+		"status":     "retained",
+	})
+}
+
+func (r *Router) executeMemoryReflectMCP(ctx context.Context, rawArgs json.RawMessage) ([]byte, error) {
+	var p struct {
+		Query          string `json:"query"`
+		Budget         string `json:"budget"`
+		MaxTokens      int32  `json:"maxTokens"`
+		MaxTokensSnake int32  `json:"max_tokens"`
+	}
+	if err := json.Unmarshal(rawArgs, &p); err != nil {
+		return nil, fmt.Errorf("invalid arguments: %w", err)
+	}
+	if strings.TrimSpace(p.Query) == "" {
+		return nil, errors.New("query is required")
+	}
+	maxTokens := p.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = p.MaxTokensSnake
+	}
+	bankID, text, err := r.hindsightReflect(ctx, p.Query, p.Budget, maxTokens)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{
+		"bankId": bankID,
+		"text":   text,
+	})
 }
 
 // ---- Shared board operation dispatch (used by MCP + built-in LLM tools) ----

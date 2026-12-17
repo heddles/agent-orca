@@ -134,6 +134,7 @@ func (r *AgentRunReconciler) ensureSandbox(
 		ClassCredentials: classCreds,
 		RouterProvider:   routerAccess.Provider,
 		BoardsDenied:     routerAccess.Denied,
+		MCPAllowed:       routerAccess.MCPAllowed,
 		WireBoards:       routerAccess.Wire,
 	})
 	name := openshell.SandboxName(run.Namespace, run.Name, run.Status.RestartCount)
