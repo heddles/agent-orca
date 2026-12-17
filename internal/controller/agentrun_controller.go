@@ -1370,6 +1370,7 @@ func (r *AgentRunReconciler) buildRouterConfig( //nolint:gocyclo
 		WorkflowName:               run.Labels["agentorca.io/workflow"],
 		DeploymentName:             run.Labels["agentorca.io/deployment"],
 		Repo:                       runRepo(run, agent),
+		TrustTier:                  runTrustTier(run),
 		KnowledgeBases:             kbConfigs,
 		Safeguards:                 safeguards,
 		EpisodicMemory:             episodicMemory,
@@ -1378,6 +1379,9 @@ func (r *AgentRunReconciler) buildRouterConfig( //nolint:gocyclo
 		Filesystem:                 fsCfg,
 		Shell:                      shellCfg,
 		Terminal:                   terminalCfg,
+	}
+	if run.Annotations[AnnotationSkipMemory] == annotationTrue {
+		cfg.Hindsight = router.HindsightConfig{}
 	}
 	applyRunRoutingIdentity(cfg, run, selector.Name, time.Now())
 	if agent.Spec.Runtime.InputMode == "http" {
@@ -2447,6 +2451,7 @@ func warmRunInput(run *agentorcav1alpha1.AgentRun) router.WarmRunInput {
 		ParentRunName:       run.Spec.ParentRunRef,
 		WorkflowStep:        run.Labels[labelWorkflowStep],
 		Repo:                runRepo(run, nil),
+		TrustTier:           runTrustTier(run),
 	}
 }
 

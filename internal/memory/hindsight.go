@@ -69,6 +69,10 @@ const (
 	TrustTierStandard  = "standard"
 	TrustTierUntrusted = "untrusted"
 
+	// UntrustedBankSuffix isolates untrusted runs into a dedicated bank
+	// partition so external/untrusted inputs cannot poison shared agent banks.
+	UntrustedBankSuffix = "--untrusted"
+
 	truncationMarker = "\n...[truncated]"
 )
 
@@ -139,6 +143,40 @@ func ResolveBankID(tmpl string, vars BankTemplateVars) string {
 	return vars.TenantID + "--" + legacy
 }
 
+// NormalizeTrustTier canonicalizes raw into one of TrustTierTrusted,
+// TrustTierStandard, or TrustTierUntrusted, defaulting to TrustTierStandard.
+func NormalizeTrustTier(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case TrustTierTrusted:
+		return TrustTierTrusted
+	case TrustTierUntrusted:
+		return TrustTierUntrusted
+	default:
+		return TrustTierStandard
+	}
+}
+
+// RetainBankID resolves the bank ID a run writes memories to, partitioning
+// untrusted runs into "<bank>--untrusted" so untrusted one-shot or inbound
+// inputs cannot poison shared agent banks read by trusted runs.
+func RetainBankID(tmpl string, vars BankTemplateVars, trustTier string) string {
+	base := ResolveBankID(tmpl, vars)
+	if !ValidBankID(base) {
+		return base
+	}
+	if NormalizeTrustTier(trustTier) == TrustTierUntrusted && !strings.HasSuffix(base, UntrustedBankSuffix) {
+		return base + UntrustedBankSuffix
+	}
+	return base
+}
+
+// RecallBankID resolves the bank ID a run recalls memories from. It always
+// targets the shared (trusted/standard) bank and never reads from an untrusted
+// partition, keeping recalled memory free of untrusted writes.
+func RecallBankID(tmpl string, vars BankTemplateVars) string {
+	return ResolveBankID(tmpl, vars)
+}
+
 // ValidBankID reports whether bankID is usable in Hindsight API paths.
 func ValidBankID(bankID string) bool {
 	return bankID != "" && bankID != "/"
@@ -170,13 +208,13 @@ func TerminalDocumentID(runName string) string {
 // Provenance identifies the origin and trust tier of a retained Hindsight
 // memory item.
 type Provenance struct {
-	Run       string
-	Agent     string
-	Namespace string
-	Phase     string
-	Boundary  string
-	TrustTier string
-	TenantID  string
+	Run       string `json:"run,omitempty"`
+	Agent     string `json:"agent,omitempty"`
+	Namespace string `json:"namespace,omitempty"`
+	Phase     string `json:"phase,omitempty"`
+	Boundary  string `json:"boundary,omitempty"`
+	TrustTier string `json:"trustTier,omitempty"`
+	TenantID  string `json:"tenantId,omitempty"`
 }
 
 // Metadata returns the non-empty provenance fields formatted for Hindsight's
@@ -388,15 +426,15 @@ func (c *Client) Recall(ctx context.Context, bankID, query string, maxTokens int
 
 // RetainRequest describes one bounded, provenance-tagged Hindsight retain call.
 type RetainRequest struct {
-	BankID     string
-	RunName    string
-	Boundary   string
-	Seq        int64
-	DocumentID string
-	Content    string
-	Context    string
-	Provenance Provenance
-	Async      bool
+	BankID     string     `json:"bankId"`
+	RunName    string     `json:"runName,omitempty"`
+	Boundary   string     `json:"boundary,omitempty"`
+	Seq        int64      `json:"seq,omitempty"`
+	DocumentID string     `json:"documentId,omitempty"`
+	Content    string     `json:"content"`
+	Context    string     `json:"context,omitempty"`
+	Provenance Provenance `json:"provenance"`
+	Async      bool       `json:"async,omitempty"`
 }
 
 // Retain stores a single memory item in bankID, enforcing MaxContentBytes and

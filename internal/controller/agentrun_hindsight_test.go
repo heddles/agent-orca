@@ -265,6 +265,9 @@ func TestTerminalMemoryDigest_FailedRunIncludesDiagnostics(t *testing.T) {
 	if len(*retains) != 1 {
 		t.Fatalf("retains = %d, want 1", len(*retains))
 	}
+	if !strings.Contains((*retains)[0].Path, "/banks/default--fixer--untrusted/memories") {
+		t.Fatalf("untrusted retain Path = %q, want /banks/default--fixer--untrusted/memories", (*retains)[0].Path)
+	}
 	item := (*retains)[0].Items[0]
 	if item.Metadata["trust_tier"] != memory.TrustTierUntrusted {
 		t.Fatalf("trust_tier = %q, want untrusted", item.Metadata["trust_tier"])
@@ -479,5 +482,106 @@ func TestRunRepo(t *testing.T) {
 	}
 	if got := runRepo(&agentorcav1alpha1.AgentRun{}, multiRepoAgent); got != "" {
 		t.Fatalf("multi repo fallback = %q, want empty", got)
+	}
+}
+
+type kvOutboxTestStore struct {
+	state.Store
+	mu   sync.Mutex
+	data map[string]map[string][]byte
+}
+
+func newKVOutboxTestStore(t *testing.T) *kvOutboxTestStore {
+	t.Helper()
+	nop, err := state.NewStoreFromConfig(state.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &kvOutboxTestStore{Store: nop, data: map[string]map[string][]byte{}}
+}
+
+func (s *kvOutboxTestStore) SaveKV(_ context.Context, scope, key string, value []byte, _ time.Duration) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.data[scope] == nil {
+		s.data[scope] = map[string][]byte{}
+	}
+	cp := make([]byte, len(value))
+	copy(cp, value)
+	s.data[scope][key] = cp
+	return nil
+}
+
+func (s *kvOutboxTestStore) LoadKV(_ context.Context, scope, key string) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.data[scope][key]
+	if v == nil {
+		return nil, nil
+	}
+	cp := make([]byte, len(v))
+	copy(cp, v)
+	return cp, nil
+}
+
+func (s *kvOutboxTestStore) DeleteKV(_ context.Context, scope, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.data[scope], key)
+	return nil
+}
+
+func (s *kvOutboxTestStore) ListKV(_ context.Context, scope string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	keys := make([]string, 0, len(s.data[scope]))
+	for k := range s.data[scope] {
+		keys = append(keys, k)
+	}
+	return keys, nil
+}
+
+func TestTerminalMemoryDigest_OutboxQueuesOnFailure(t *testing.T) {
+	srv, _, _, _ := startStubHindsightServer(t, true)
+	scheme := warmReuseScheme(t)
+	kvStore := newKVOutboxTestStore(t)
+
+	agent := &agentorcav1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "ops", Namespace: "default"},
+		Spec: agentorcav1alpha1.AgentSpec{
+			Memory: &agentorcav1alpha1.AgentMemoryConfig{
+				Hindsight: &agentorcav1alpha1.HindsightMemoryConfig{Enabled: true},
+			},
+		},
+	}
+	run := &agentorcav1alpha1.AgentRun{
+		ObjectMeta: metav1.ObjectMeta{Name: "run-queue-1", Namespace: "default"},
+		Spec:       agentorcav1alpha1.AgentRunSpec{AgentRef: "ops", Input: "check cluster"},
+		Status:     agentorcav1alpha1.AgentRunStatus{Phase: agentorcav1alpha1.AgentRunPhaseSucceeded, Output: "all green"},
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&agentorcav1alpha1.AgentRun{}).
+		WithObjects(agent, run).Build()
+
+	rec := &AgentRunReconciler{
+		Client:       cl,
+		Scheme:       scheme,
+		StateStore:   kvStore,
+		HindsightURL: srv.URL,
+	}
+	rec.ensureTerminalMemoryDigest(context.Background(), run)
+
+	var updated agentorcav1alpha1.AgentRun
+	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(run), &updated); err != nil {
+		t.Fatal(err)
+	}
+	cond := meta.FindStatusCondition(updated.Status.Conditions, conditionMemoryRetained)
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != reasonMemoryQueued {
+		t.Fatalf("MemoryRetained condition = %+v, want False/%s", cond, reasonMemoryQueued)
+	}
+	keys, _ := kvStore.ListKV(context.Background(), memory.OutboxScope)
+	if len(keys) != 1 {
+		t.Fatalf("expected 1 outbox entry queued, got %d", len(keys))
 	}
 }

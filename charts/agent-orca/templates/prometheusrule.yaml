@@ -112,4 +112,24 @@ spec:
             description: >-
               {{ "{{ $value | printf \"%.0f\" }}" }} operator terminal digest retain(s) failed in the last 15m.
               Verify operator egress to hindsight-api:8888 and hindsight-api health.
+        - alert: AgentOrcaHindsightOutboxBacklog
+          expr: agentorca_hindsight_outbox_depth > 50
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Hindsight retry outbox backlog is growing
+            description: >-
+              {{ "{{ $value | printf \"%.0f\" }}" }} failed Hindsight retain entries are queued in the retry outbox
+              for over 10 minutes. Check hindsight-api availability and backend LLM reachability.
+        - alert: AgentOrcaHindsightOutboxDrops
+          expr: sum(increase(agentorca_hindsight_outbox_total{event="dropped"}[15m])) > 0
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: Hindsight retry outbox dropped entries after exhausting retries
+            description: >-
+              {{ "{{ $value | printf \"%.0f\" }}" }} Hindsight retain entries exhausted retries and were dropped
+              in the last 15m. Check hindsight-api health and operator logs.
 {{- end }}
