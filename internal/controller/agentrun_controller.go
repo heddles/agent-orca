@@ -1342,6 +1342,7 @@ func (r *AgentRunReconciler) buildRouterConfig( //nolint:gocyclo
 		AgentName:                  agent.Name,
 		DisableClarify:             agent.Spec.DisableClarify,
 		LocalTools:                 agent.Spec.Runtime.LocalTools,
+		TelemetryThinkingMode:      harnessParseOptions(agent).ThinkingMode,
 		Providers:                  providers,
 		Strategy:                   routing.Strategy,
 		Switchyard:                 routing.Switchyard,

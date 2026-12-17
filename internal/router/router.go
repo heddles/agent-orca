@@ -182,6 +182,10 @@ type Router struct {
 	// hindsightWg lets Finalize drain them briefly on shutdown.
 	hindsightInFlight atomic.Int32
 	hindsightWg       sync.WaitGroup
+
+	// traceIngest holds bounded per-run deduplication, cap accounting, and
+	// caller-verification cache for POST /v1/trace-events.
+	traceIngest traceIngestState
 }
 
 // New creates a Router with the given configuration.
@@ -4895,6 +4899,7 @@ func (r *Router) ClaimRun(input WarmRunInput) {
 	r.hindsightAnnounced.Store(false)
 	r.hindsightTurnSeq.Store(0)
 	r.hindsightCompactSeq.Store(0)
+	r.traceIngest.reset()
 
 	// Load the resume checkpoint (a prior chat turn, or this run's own state
 	// when it restarted) for warm-mode runs. This mirrors the checkpoint loading
