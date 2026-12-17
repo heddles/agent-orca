@@ -83,6 +83,14 @@ func BoardEnv(routerHost string) map[string]string {
 	}
 }
 
+// MCPEnv returns the model-router Streamable HTTP MCP endpoint for a sandbox
+// that uses router-hosted RAG or Hindsight memory tools without Agent Boards.
+func MCPEnv(routerHost string) map[string]string {
+	return map[string]string{
+		EnvMCPURL: "http://" + routerHost + ":8080/mcp",
+	}
+}
+
 // harnessBinary is the executable each harness runs as.
 var harnessBinary = map[string]string{HarnessClaudeCode: "claude", HarnessAgy: "agy", HarnessCodex: "codex"}
 

@@ -182,6 +182,7 @@ type Router struct {
 	hindsightClarifySeq    atomic.Int64
 	hindsightConfirmFixSeq atomic.Int64
 	hindsightHandoffSeq    atomic.Int64
+	hindsightMCPSeq        atomic.Int64
 	// hindsightRecalled, hindsightRecallMsg, and hindsightClarifyAnswer (all
 	// guarded by r.mu) restrict automatic Hindsight recall to turn 0 and
 	// post-_clarify resume, reusing the recalled block on subsequent turns so
@@ -4957,6 +4958,7 @@ func (r *Router) ClaimRun(input WarmRunInput) {
 	r.hindsightClarifySeq.Store(0)
 	r.hindsightConfirmFixSeq.Store(0)
 	r.hindsightHandoffSeq.Store(0)
+	r.hindsightMCPSeq.Store(0)
 	r.hindsightRecalled = false
 	r.hindsightRecallMsg = nil
 	r.hindsightClarifyAnswer = ""

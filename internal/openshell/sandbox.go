@@ -130,9 +130,14 @@ type SpecInput struct {
 	// run's router bearer token; the router endpoint is bound to it (see
 	// ApplyRouterAuth) so the workload only ever holds a placeholder.
 	RouterProvider string
-	// BoardsDenied blocks the board surfaces (/mcp, /v1/boards) at the sandbox
-	// proxy: the Agent's board policy is isolated (see ApplyBoardPolicy).
+	// BoardsDenied blocks the board surfaces (/v1/boards, and /mcp unless
+	// MCPAllowed is true) at the sandbox proxy: the Agent's board policy is
+	// isolated (see ApplyBoardPolicyWithMCP).
 	BoardsDenied bool
+	// MCPAllowed leaves /mcp open and wires the harness CLI's agentorca MCP
+	// server even when BoardsDenied is true, so sandboxed harnesses can call
+	// router-hosted RAG and Hindsight memory tools without board access.
+	MCPAllowed bool
 	// WireBoards wraps a harness CLI command with its board MCP config and
 	// session-resume flags (see WireHarnessCommand).
 	WireBoards bool
@@ -160,7 +165,7 @@ func BuildSpec(in SpecInput) *osv1.SandboxSpec {
 	}
 	ApplyGitAccess(policy, in.Git)
 	ApplyRouterAuth(policy, in.RouterHost, in.RouterProvider)
-	ApplyBoardPolicy(policy, in.RouterHost, in.BoardsDenied)
+	ApplyBoardPolicyWithMCP(policy, in.RouterHost, in.BoardsDenied, in.MCPAllowed)
 	applyVolumePaths(policy, in.Placement.Volumes)
 	return &osv1.SandboxSpec{
 		Template: &osv1.SandboxTemplate{
@@ -547,7 +552,7 @@ func oneLine(name, v string) string {
 // for board access when the operator asked for it.
 func harnessCommand(in SpecInput, rt agentorcav1alpha1.AgentRuntime) []string {
 	cmd := slices.Concat(rt.Command, rt.Args)
-	if in.WireBoards && !in.BoardsDenied && rt.Harness != "" {
+	if ((in.WireBoards && !in.BoardsDenied) || in.MCPAllowed) && rt.Harness != "" {
 		return WireHarnessCommand(rt.Harness, cmd)
 	}
 	return cmd

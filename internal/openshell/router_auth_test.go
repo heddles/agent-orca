@@ -120,4 +120,22 @@ func TestBuildSpec_WiresHarnessCommandOnlyWhenAsked(t *testing.T) {
 	if denied.Command[0] != "claude" {
 		t.Fatalf("an isolated agent's command must stay untouched: %v", denied.Command)
 	}
+	mcpOnly := BuildSpec(SpecInput{Agent: agent, RouterHost: testRouterHost, BoardsDenied: true, MCPAllowed: true})
+	if mcpOnly.Command[0] != "/bin/sh" || mcpOnly.Command[len(mcpOnly.Command)-1] != "go" {
+		t.Fatalf("MCPAllowed harness must be wired even when boards are denied: %v", mcpOnly.Command)
+	}
+	denyPaths := make([]string, 0, 2)
+	for _, ep := range mcpOnly.Policy.NetworkPolicies["agentorca-router"].Endpoints {
+		for _, d := range ep.DenyRules {
+			denyPaths = append(denyPaths, d.Path)
+		}
+	}
+	for _, p := range denyPaths {
+		if p == "/mcp" {
+			t.Fatalf("MCPAllowed must not deny /mcp, got deny rules %v", denyPaths)
+		}
+	}
+	if len(denyPaths) != 2 {
+		t.Fatalf("MCPAllowed with BoardsDenied must deny only /v1/boards and /v1/boards/**, got %v", denyPaths)
+	}
 }

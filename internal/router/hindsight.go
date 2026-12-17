@@ -43,17 +43,20 @@ const (
 	// Hindsight is slow under rapid turns.
 	maxConcurrentHindsightRetains = 16
 
-	hindsightOpBank   = memory.OpBank
-	hindsightOpRecall = memory.OpRecall
-	hindsightOpRetain = memory.OpRetain
+	hindsightOpBank    = memory.OpBank
+	hindsightOpRecall  = memory.OpRecall
+	hindsightOpRetain  = memory.OpRetain
+	hindsightOpReflect = memory.OpReflect
 
 	hindsightBoundaryBank       = memory.BoundaryBank
 	hindsightBoundaryRecall     = memory.BoundaryRecall
+	hindsightBoundaryReflect    = memory.BoundaryReflect
 	hindsightBoundaryTurn       = memory.BoundaryTurn
 	hindsightBoundaryCompact    = memory.BoundaryCompact
 	hindsightBoundaryClarify    = memory.BoundaryClarify
 	hindsightBoundaryConfirmFix = memory.BoundaryConfirmFix
 	hindsightBoundaryHandoff    = memory.BoundaryHandoff
+	hindsightBoundaryMCP        = memory.BoundaryMCP
 
 	hindsightOutcomeOK      = memory.OutcomeOK
 	hindsightOutcomeTimeout = memory.OutcomeTimeout
@@ -420,6 +423,28 @@ func (r *Router) retainHandoff(targetAgent, successorRun, contextSummary string)
 	}
 	seq := r.hindsightHandoffSeq.Add(1)
 	r.retainAsync(r.cfg.RunName, hindsightBoundaryHandoff, seq, b.String())
+}
+
+// hindsightReflect queries Hindsight's reflect endpoint over the run's recall
+// bank (never reading an "--untrusted" partition), sanitizes the result, and
+// records Prometheus metrics and a trace event.
+func (r *Router) hindsightReflect(ctx context.Context, query, budget string, maxTokens int32) (string, string, error) {
+	if !r.cfg.Hindsight.Enabled || r.cfg.Hindsight.URL == "" {
+		return "", "", errors.New("hindsight is disabled or the URL is empty")
+	}
+	bankID := r.hindsightBankID()
+	if maxTokens <= 0 {
+		maxTokens = int32(r.cfg.Hindsight.RecallMaxTokens)
+	}
+	text, elapsed, outcome, err := newMemoryClient(r.cfg.Hindsight).Reflect(ctx, bankID, query, budget, maxTokens)
+	r.metrics.RecordHindsightOp(hindsightOpReflect, hindsightBoundaryReflect, outcome, elapsed)
+	if err != nil {
+		r.emitHindsightTraceEventDetail(hindsightOpReflect, bankID, hindsightBoundaryReflect, "", outcome, elapsed, 0, err.Error())
+		return bankID, "", err
+	}
+	sanitized := stripInjectionPatterns(text)
+	r.emitHindsightTraceEventDetail(hindsightOpReflect, bankID, hindsightBoundaryReflect, "", outcome, elapsed, 1, "")
+	return bankID, sanitized, nil
 }
 
 // waitHindsight waits up to hindsightFinalizeWait for any in-flight background
