@@ -38,6 +38,9 @@ const (
 	DefaultRecallTimeout = 2 * time.Second
 	// DefaultRetainTimeout caps background and terminal-digest retain calls.
 	DefaultRetainTimeout = 10 * time.Second
+	// DefaultReflectTimeout caps explicit memory_reflect calls (which invoke
+	// Hindsight's extraction/synthesis LLM).
+	DefaultReflectTimeout = 15 * time.Second
 	// DefaultMaxContentBytes caps retained document payloads to bound storage
 	// and extraction latency.
 	DefaultMaxContentBytes = 16 * 1024
@@ -45,19 +48,22 @@ const (
 	DefaultBankIDTemplate = "{namespace}--{agent-name}"
 
 	// Operation label values for Prometheus metrics and trace events.
-	OpBank   = "bank"
-	OpRecall = "recall"
-	OpRetain = "retain"
+	OpBank    = "bank"
+	OpRecall  = "recall"
+	OpRetain  = "retain"
+	OpReflect = "reflect"
 
 	// Boundary label values for Prometheus metrics, document IDs, and provenance.
 	BoundaryBank       = "bank"
 	BoundaryRecall     = "recall"
+	BoundaryReflect    = "reflect"
 	BoundaryTurn       = "turn"
 	BoundaryCompact    = "compact"
 	BoundaryTerminal   = "terminal"
 	BoundaryClarify    = "clarify"
 	BoundaryConfirmFix = "confirm_fix"
 	BoundaryHandoff    = "handoff"
+	BoundaryMCP        = "mcp"
 
 	// Outcome label values for Prometheus metrics and trace events.
 	OutcomeOK      = "ok"
@@ -365,10 +371,14 @@ func (c *Client) MaxContentBytes() int {
 	return DefaultMaxContentBytes
 }
 
-// HTTPClientTimeout returns a bounded HTTP client timeout covering both recall
-// and retain calls so no call can hang indefinitely even with an unbounded context.
+// HTTPClientTimeout returns a bounded HTTP client timeout covering recall,
+// retain, and reflect calls so no call can hang indefinitely even with an
+// unbounded context.
 func (c *Client) HTTPClientTimeout() time.Duration {
-	timeout := c.RetainTimeout()
+	timeout := DefaultReflectTimeout
+	if rt := c.RetainTimeout(); rt > timeout {
+		timeout = rt
+	}
 	if rt := c.RecallTimeout(); rt > timeout {
 		timeout = rt
 	}
@@ -422,6 +432,37 @@ func (c *Client) Recall(ctx context.Context, bankID, query string, maxTokens int
 		}
 	}
 	return texts, elapsed, outcome, nil
+}
+
+// Reflect asks Hindsight to synthesize an answer over bankID's world facts,
+// experiences, observations, and mental models within a bounded timeout.
+func (c *Client) Reflect(ctx context.Context, bankID, query, budget string, maxTokens int32) (string, time.Duration, string, error) {
+	if c.cfg.URL == "" {
+		return "", 0, OutcomeError, errors.New("hindsight URL is empty")
+	}
+	if !ValidBankID(bankID) {
+		return "", 0, OutcomeError, errors.New("hindsight bankID is invalid")
+	}
+	reflectCtx, cancel := context.WithTimeout(ctx, DefaultReflectTimeout)
+	defer cancel()
+
+	req := hindsight.NewReflectRequest(query)
+	if maxTokens > 0 {
+		req.SetMaxTokens(maxTokens)
+	}
+	switch strings.ToLower(strings.TrimSpace(budget)) {
+	case "low", "mid", "high":
+		req.SetBudget(hindsight.Budget(strings.ToLower(strings.TrimSpace(budget))))
+	}
+
+	start := time.Now()
+	resp, _, err := c.api.MemoryAPI.Reflect(reflectCtx, bankID).ReflectRequest(*req).Execute()
+	elapsed := time.Since(start)
+	outcome := ClassifyOutcome(reflectCtx, err)
+	if err != nil {
+		return "", elapsed, outcome, fmt.Errorf("hindsight reflect failed for url %s: %w", c.cfg.URL, err)
+	}
+	return resp.GetText(), elapsed, outcome, nil
 }
 
 // RetainRequest describes one bounded, provenance-tagged Hindsight retain call.
