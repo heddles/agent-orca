@@ -20,22 +20,21 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
-	"net"
-	"net/http"
 	"strings"
 	"time"
 
 	hindsight "github.com/vectorize-io/hindsight/hindsight-clients/go"
+
+	"github.com/heddles/agent-orca/internal/memory"
 )
 
 const (
 	// defaultHindsightRecallTimeout caps recall and bank-ensure calls on the
 	// LLM request hot path so a slow Hindsight backend never stalls a turn.
-	defaultHindsightRecallTimeout = 2 * time.Second
+	defaultHindsightRecallTimeout = memory.DefaultRecallTimeout
 	// defaultHindsightRetainTimeout caps background retain calls.
-	defaultHindsightRetainTimeout = 10 * time.Second
+	defaultHindsightRetainTimeout = memory.DefaultRetainTimeout
 	// hindsightFinalizeWait bounds how long Finalize waits for in-flight
 	// background retain goroutines before shutting down.
 	hindsightFinalizeWait = 2 * time.Second
@@ -43,32 +42,19 @@ const (
 	// Hindsight is slow under rapid turns.
 	maxConcurrentHindsightRetains = 16
 
-	hindsightOpBank   = "bank"
-	hindsightOpRecall = "recall"
-	hindsightOpRetain = "retain"
+	hindsightOpBank   = memory.OpBank
+	hindsightOpRecall = memory.OpRecall
+	hindsightOpRetain = memory.OpRetain
 
-	hindsightBoundaryBank    = "bank"
-	hindsightBoundaryRecall  = "recall"
-	hindsightBoundaryTurn    = "turn"
-	hindsightBoundaryCompact = "compact"
+	hindsightBoundaryBank    = memory.BoundaryBank
+	hindsightBoundaryRecall  = memory.BoundaryRecall
+	hindsightBoundaryTurn    = memory.BoundaryTurn
+	hindsightBoundaryCompact = memory.BoundaryCompact
 
-	hindsightOutcomeOK      = "ok"
-	hindsightOutcomeTimeout = "timeout"
-	hindsightOutcomeError   = "error"
+	hindsightOutcomeOK      = memory.OutcomeOK
+	hindsightOutcomeTimeout = memory.OutcomeTimeout
+	hindsightOutcomeError   = memory.OutcomeError
 )
-
-// hindsightDocumentID builds a unique, boundary-scoped Hindsight document ID
-// so later turns and compaction summaries in the same run never overwrite
-// earlier ones (Hindsight treats document_id as an upsert key).
-func hindsightDocumentID(runName, boundary string, seq int64) string {
-	if runName == "" {
-		runName = "unnamed"
-	}
-	if boundary == "" {
-		boundary = hindsightBoundaryTurn
-	}
-	return fmt.Sprintf("run:%s:%s:%d", runName, boundary, seq)
-}
 
 func (r *Router) hindsightRecallTimeout() time.Duration {
 	if r.cfg != nil && r.cfg.Hindsight.RecallTimeout > 0 {
@@ -84,34 +70,19 @@ func (r *Router) hindsightRetainTimeout() time.Duration {
 	return defaultHindsightRetainTimeout
 }
 
-// hindsightHTTPClientTimeout picks a bounded HTTP client timeout for the
-// generated Hindsight client so no call can hang indefinitely even if a caller
-// passes an unbounded context.
-func hindsightHTTPClientTimeout(hc HindsightConfig) time.Duration {
-	timeout := defaultHindsightRetainTimeout
-	if hc.RetainTimeout > 0 {
-		timeout = hc.RetainTimeout
-	}
-	if hc.RecallTimeout > timeout {
-		timeout = hc.RecallTimeout
-	}
-	return timeout
-}
-
 // classifyHindsightOutcome maps a Hindsight call error onto the low-cardinality
 // Prometheus outcome label ("ok", "timeout", "error").
 func classifyHindsightOutcome(ctx context.Context, err error) string {
-	if err == nil {
-		return hindsightOutcomeOK
-	}
-	if errors.Is(err, context.DeadlineExceeded) || (ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
-		return hindsightOutcomeTimeout
-	}
-	var netErr net.Error
-	if errors.As(err, &netErr) && netErr.Timeout() {
-		return hindsightOutcomeTimeout
-	}
-	return hindsightOutcomeError
+	return memory.ClassifyOutcome(ctx, err)
+}
+
+func newMemoryClient(hc HindsightConfig) *memory.Client {
+	return memory.NewClient(memory.ClientConfig{
+		URL:           hc.URL,
+		APIKey:        hc.APIKey,
+		RecallTimeout: hc.RecallTimeout,
+		RetainTimeout: hc.RetainTimeout,
+	})
 }
 
 // newHindsightClient builds a hindsight API client for the configured URL with
@@ -119,13 +90,17 @@ func classifyHindsightOutcome(ctx context.Context, err error) string {
 // token on every request, which hindsight's ApiKeyTenantExtension requires for
 // both REST and MCP.
 func newHindsightClient(hc HindsightConfig) *hindsight.APIClient {
-	cfg := hindsight.NewConfiguration()
-	cfg.Servers[0].URL = hc.URL
-	cfg.HTTPClient = &http.Client{Timeout: hindsightHTTPClientTimeout(hc)}
-	if hc.APIKey != "" {
-		cfg.AddDefaultHeader("Authorization", "Bearer "+hc.APIKey)
+	return newMemoryClient(hc).APIClient()
+}
+
+func (r *Router) hindsightBankVars() memory.BankTemplateVars {
+	return memory.BankTemplateVars{
+		TenantID:       r.cfg.TenantID,
+		Namespace:      r.cfg.RunNamespace,
+		AgentName:      r.cfg.AgentName,
+		RunName:        r.cfg.RunName,
+		DeploymentName: r.cfg.DeploymentName,
 	}
-	return hindsight.NewAPIClient(cfg)
 }
 
 // ensureHindsightBank creates the bank if it does not exist.
@@ -135,20 +110,13 @@ func (r *Router) ensureHindsightBank(ctx context.Context) (string, error) {
 		return "", nil
 	}
 	bankID := r.hindsightBankID()
-	if bankID == "" || bankID == "/" {
+	if !memory.ValidBankID(bankID) {
 		err := errors.New("hindsight bankID Invalid")
 		slog.Warn("Invalid hindsight bankID")
 		return bankID, err
 	}
 
-	bankCtx, cancel := context.WithTimeout(ctx, r.hindsightRecallTimeout())
-	defer cancel()
-
-	start := time.Now()
-	client := newHindsightClient(r.cfg.Hindsight)
-	_, _, err := client.BanksAPI.CreateOrUpdateBank(bankCtx, bankID).CreateBankRequest(hindsight.CreateBankRequest{}).Execute()
-	elapsed := time.Since(start)
-	outcome := classifyHindsightOutcome(bankCtx, err)
+	elapsed, outcome, err := newMemoryClient(r.cfg.Hindsight).EnsureBank(ctx, bankID)
 	r.metrics.RecordHindsightOp(hindsightOpBank, hindsightBoundaryBank, outcome, elapsed)
 	if err != nil {
 		return bankID, err
@@ -168,7 +136,7 @@ func (r *Router) ensureHindsightBankOnce(ctx context.Context) (string, error) {
 		return "", nil
 	}
 	bankID := r.hindsightBankID()
-	if bankID == "" || bankID == "/" {
+	if !memory.ValidBankID(bankID) {
 		return bankID, errors.New("hindsight bankID Invalid")
 	}
 	r.hindsightMu.Lock()
@@ -186,26 +154,14 @@ func (r *Router) ensureHindsightBankOnce(ctx context.Context) (string, error) {
 // no tenant ID (labels not stamped, or tenant key prefixes off) keeps the
 // unprefixed bank.
 func (r *Router) hindsightBankID() string {
-	if r.cfg.TenantID == "" {
-		return r.legacyHindsightBankID()
-	}
-	return r.cfg.TenantID + "--" + r.legacyHindsightBankID()
+	return memory.ResolveBankID(r.cfg.Hindsight.BankIDTemplate, r.hindsightBankVars())
 }
 
 // legacyHindsightBankID expands the configured bank template (default
 // "{namespace}--{agent-name}": one bank per Agent, scoped by namespace). It is
 // the bank name before banks were scoped by tenant.
 func (r *Router) legacyHindsightBankID() string {
-	tmpl := r.cfg.Hindsight.BankIDTemplate
-	if tmpl == "" {
-		tmpl = "{namespace}--{agent-name}"
-	}
-	return strings.NewReplacer(
-		"{namespace}", r.cfg.RunNamespace,
-		"{agent-name}", r.cfg.AgentName, "{agentName}", r.cfg.AgentName,
-		"{run-name}", r.cfg.RunName, "{runName}", r.cfg.RunName,
-		"{deployment}", r.cfg.DeploymentName,
-	).Replace(tmpl)
+	return memory.ResolveLegacyBankID(r.cfg.Hindsight.BankIDTemplate, r.hindsightBankVars())
 }
 
 // hindsightRecall queries hindsight for relevant memories before an LLM call,
@@ -241,29 +197,21 @@ func (r *Router) hindsightRecallBank(ctx context.Context, bankID, query string) 
 		return "", 0, errors.New("hindsight is disabled or the URL is empty")
 	}
 
-	client := newHindsightClient(r.cfg.Hindsight)
-
-	// Build recall request.
-	recallReq := hindsight.NewRecallRequest(query)
-	recallReq.MaxTokens = new(int32(r.cfg.Hindsight.RecallMaxTokens))
-
-	// Call hindsight recall API.
-	resp, _, err := client.MemoryAPI.RecallMemories(ctx, bankID).RecallRequest(*recallReq).Execute()
+	texts, _, _, err := newMemoryClient(r.cfg.Hindsight).Recall(
+		ctx,
+		bankID,
+		query,
+		int32(r.cfg.Hindsight.RecallMaxTokens),
+		r.cfg.Hindsight.RecallBudget,
+	)
 	if err != nil {
-		return "", 0, fmt.Errorf("hindsight recall failed for url %s: %w", r.cfg.Hindsight.URL, err)
+		return "", 0, err
 	}
 
-	// Concatenate sanitized fact texts from results up to RecallBudget.
-	var results []string
-	for _, result := range resp.Results {
-		if r.cfg.Hindsight.RecallBudget > 0 && len(results) == r.cfg.Hindsight.RecallBudget {
-			break
-		}
-		if result.Text != "" {
-			results = append(results, stripInjectionPatterns(result.Text))
-		}
+	results := make([]string, 0, len(texts))
+	for _, text := range texts {
+		results = append(results, stripInjectionPatterns(text))
 	}
-
 	return strings.Join(results, "\n\n"), len(results), nil
 }
 
@@ -280,35 +228,24 @@ func (r *Router) hindsightRetainBoundary(ctx context.Context, runName, bankID, b
 		return "", 0, hindsightOutcomeError, errors.New("hindsight is disabled or the URL is empty")
 	}
 
-	// Use a detached/bounded timeout so a cancelled HTTP stream does not abort
-	// a background retain while still bounding how long a stuck endpoint can hold
-	// a goroutine.
-	retainCtx, retainCancel := context.WithTimeout(ctx, r.hindsightRetainTimeout())
-	defer retainCancel()
-
-	docID := hindsightDocumentID(runName, boundary, seq)
-	client := newHindsightClient(r.cfg.Hindsight)
-
-	async := true
-	retainReq := hindsight.NewRetainRequest([]hindsight.MemoryItem{
-		{
-			Content:    hindsight.Content{String: new(content)},
-			Context:    stringToNullable("agent-run-" + runName),
-			DocumentId: stringToNullable(docID),
+	docID, elapsed, outcome, err := newMemoryClient(r.cfg.Hindsight).Retain(ctx, memory.RetainRequest{
+		BankID:   bankID,
+		RunName:  runName,
+		Boundary: boundary,
+		Seq:      seq,
+		Content:  content,
+		Async:    true,
+		Provenance: memory.Provenance{
+			Run:       runName,
+			Agent:     r.cfg.AgentName,
+			Namespace: r.cfg.RunNamespace,
+			Boundary:  boundary,
+			TrustTier: memory.TrustTierStandard,
+			TenantID:  r.cfg.TenantID,
 		},
 	})
-	retainReq.Async = &async
-
-	start := time.Now()
-	_, _, err := client.MemoryAPI.RetainMemories(retainCtx, bankID).RetainRequest(*retainReq).Execute()
-	elapsed := time.Since(start)
-	outcome := classifyHindsightOutcome(retainCtx, err)
 	r.metrics.RecordHindsightOp(hindsightOpRetain, boundary, outcome, elapsed)
-	if err != nil {
-		return docID, elapsed, outcome, fmt.Errorf("hindsight retain failed for url %s: %w", r.cfg.Hindsight.URL, err)
-	}
-
-	return docID, elapsed, outcome, nil
+	return docID, elapsed, outcome, err
 }
 
 // retainAsync dispatches a Hindsight retain call in a bounded background
@@ -423,9 +360,4 @@ func (r *Router) announceHindsightBank() {
 		return
 	}
 	r.emitHindsightTraceEventDetail(hindsightOpBank, r.hindsightBankID(), hindsightBoundaryBank, "", hindsightOutcomeOK, 0, 0, "")
-}
-
-// stringToNullable converts a string to a hindsight NullableString.
-func stringToNullable(s string) hindsight.NullableString {
-	return *hindsight.NewNullableString(&s)
 }

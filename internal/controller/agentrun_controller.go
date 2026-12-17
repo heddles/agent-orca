@@ -205,6 +205,7 @@ func (r *AgentRunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			return ctrl.Result{}, err
 		}
 		result := r.ensureCleanup(ctx, &run)
+		r.ensureTerminalMemoryDigest(ctx, &run)
 		// The archive is the last step: a failure returns an error so the reconcile
 		// is retried with backoff, and nothing else here depends on it.
 		archiveResult, err := r.ensureArchived(ctx, &run)

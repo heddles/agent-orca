@@ -127,4 +127,18 @@ spec:
         - port: {{ .Values.openshell.gateway.port }}
           protocol: TCP
     {{- end }}
+    {{- if and .Values.hindsight.enabled .Values.hindsight.url }}
+    # Hindsight memory API, for operator-side terminal run digests.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "agent-orca.hindsight.namespace" . }}
+        {{- range .Values.hindsight.networkPolicy.cidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ .Values.hindsight.port | default 8888 }}
+          protocol: TCP
+    {{- end }}
     {{- end }}

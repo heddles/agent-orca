@@ -68,4 +68,48 @@ spec:
             description: >-
               Redis memory has exceeded 85% of maxmemory for 5 minutes.
               Confirm durable checkpoints/spend are routed to PostgreSQL and consider external HA Redis.
+    - name: agent-orca-hindsight
+      rules:
+        - alert: AgentOrcaHindsightHighErrorRate
+          expr: >-
+            (sum(rate(agentorca_hindsight_errors_total[5m])) / clamp_min(sum(rate(agentorca_hindsight_ops_total[5m])), 0.001)) > 0.1
+            and sum(increase(agentorca_hindsight_errors_total[5m])) >= 3
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Hindsight memory operations are failing at an elevated rate
+            description: >-
+              More than 10% of Hindsight memory operations (at least 3 errors in 5m) failed or timed out
+              over the last 5 minutes. Check hindsight-api health, auth secret alignment, and backend LLM reachability.
+        - alert: AgentOrcaHindsightRecallTimeouts
+          expr: sum(increase(agentorca_hindsight_errors_total{op="recall",reason="timeout"}[5m])) >= 3
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Hindsight memory recall calls are timing out on the LLM hot path
+            description: >-
+              {{ "{{ $value | printf \"%.0f\" }}" }} Hindsight recall call(s) hit the hot-path timeout in the last 5m.
+              Runs degrade safely without memory, but recall quality is impacted. Check hindsight-api latency.
+        - alert: AgentOrcaHindsightRecallLatencyHigh
+          expr: histogram_quantile(0.95, sum(rate(agentorca_hindsight_op_duration_seconds_bucket{op="recall"}[5m])) by (le)) > 1.5
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Hindsight p95 recall latency exceeds 1.5s
+            description: >-
+              Hindsight p95 recall latency has exceeded 1.5s for 10 minutes ({{ "{{ $value | humanizeDuration }}" }}),
+              approaching the 2s recall timeout budget.
+        - alert: AgentOrcaHindsightTerminalDigestErrors
+          expr: sum(increase(agentorca_hindsight_errors_total{boundary="terminal"}[15m])) >= 3
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Operator terminal Hindsight digests are failing
+            description: >-
+              {{ "{{ $value | printf \"%.0f\" }}" }} operator terminal digest retain(s) failed in the last 15m.
+              Verify operator egress to hindsight-api:8888 and hindsight-api health.
 {{- end }}

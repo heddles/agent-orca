@@ -18,12 +18,13 @@ package controller
 
 import (
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
+	"github.com/heddles/agent-orca/internal/memory"
 	"github.com/heddles/agent-orca/internal/router"
 )
 
 // defaultHindsightBankTemplate gives each Agent one bank, shared by its runs
 // and deployments.
-const defaultHindsightBankTemplate = "{namespace}--{agent-name}"
+const defaultHindsightBankTemplate = memory.DefaultBankIDTemplate
 
 // hindsightConfig is the model-router's hindsight settings for an Agent.
 // Hindsight is opt-in: it runs only when the Agent sets spec.memory.hindsight

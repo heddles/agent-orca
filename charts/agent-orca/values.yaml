@@ -664,7 +664,11 @@ hindsight:
   # cluster has a default-deny egress policy.
   # Example: "http://hindsight.local"
   url: "http://hindsight-api.hindsight.svc.cluster.local:8888"
-  namespace: agent-orca-system
+  # namespace of the Hindsight service for operator NetworkPolicy egress.
+  # Leave empty to derive automatically from an in-cluster hindsight.url
+  # (e.g. "hindsight" from http://hindsight-api.hindsight.svc.cluster.local:8888),
+  # falling back to the release namespace.
+  namespace: ""
   port: 8888
   # apiKeySecret references an existing Secret holding the hindsight tenant API
   # key (the value hindsight runs with as HINDSIGHT_API_TENANT_API_KEY when
