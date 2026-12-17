@@ -57,6 +57,9 @@ type Config struct {
 	// SessionID groups the runs of one conversation. It falls back to RunName
 	// when the run has no session label.
 	SessionID string
+	// Repo identifies the primary git repository associated with this run (e.g.
+	// "owner/repo"), used by Hindsight bank templates with {repo}.
+	Repo string
 	// ParentRunName is set for a run spawned by another run (a subagent).
 	ParentRunName string
 	// WorkflowStep is the AgentWorkflow step this run executes, if any.
@@ -482,8 +485,9 @@ type HindsightConfig struct {
 	// URL is the hindsight API endpoint (e.g. http://hindsight.hindsight.svc.cluster.local:8888).
 	URL string `json:"url,omitempty"`
 	// BankIDTemplate is the template for the hindsight bank ID. Placeholders:
-	// {namespace}, {agent-name}, {run-name} and {deployment} (camelCase spellings
-	// are accepted too). Default "{namespace}--{agent-name}".
+	// {namespace}, {agent-name}, {run-name}, {deployment}, {sessionId}, and
+	// {repo} (camelCase/kebab-case spellings are accepted too).
+	// Default "{namespace}--{agent-name}".
 	BankIDTemplate string `json:"bankIdTemplate,omitempty"`
 	// RecallBudget is the maximum number of memories recalled per turn.
 	RecallBudget int `json:"recallBudget,omitempty"`
@@ -547,6 +551,8 @@ type WarmRunInput struct {
 	ParentRunName string `json:"parentRunName,omitempty"`
 	// WorkflowStep is the AgentWorkflow step the run executes, if any.
 	WorkflowStep string `json:"workflowStep,omitempty"`
+	// Repo identifies the primary git repository for this run (optional).
+	Repo string `json:"repo,omitempty"`
 }
 
 // checkpointKeyForRun is the state-store key of a run's conversation checkpoint.

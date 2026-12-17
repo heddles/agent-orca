@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -46,10 +47,13 @@ const (
 	hindsightOpRecall = memory.OpRecall
 	hindsightOpRetain = memory.OpRetain
 
-	hindsightBoundaryBank    = memory.BoundaryBank
-	hindsightBoundaryRecall  = memory.BoundaryRecall
-	hindsightBoundaryTurn    = memory.BoundaryTurn
-	hindsightBoundaryCompact = memory.BoundaryCompact
+	hindsightBoundaryBank       = memory.BoundaryBank
+	hindsightBoundaryRecall     = memory.BoundaryRecall
+	hindsightBoundaryTurn       = memory.BoundaryTurn
+	hindsightBoundaryCompact    = memory.BoundaryCompact
+	hindsightBoundaryClarify    = memory.BoundaryClarify
+	hindsightBoundaryConfirmFix = memory.BoundaryConfirmFix
+	hindsightBoundaryHandoff    = memory.BoundaryHandoff
 
 	hindsightOutcomeOK      = memory.OutcomeOK
 	hindsightOutcomeTimeout = memory.OutcomeTimeout
@@ -100,6 +104,8 @@ func (r *Router) hindsightBankVars() memory.BankTemplateVars {
 		AgentName:      r.cfg.AgentName,
 		RunName:        r.cfg.RunName,
 		DeploymentName: r.cfg.DeploymentName,
+		SessionID:      r.cfg.SessionID,
+		Repo:           r.cfg.Repo,
 	}
 }
 
@@ -288,6 +294,76 @@ func (r *Router) retainAsync(runName, boundary string, seq int64, content string
 			"boundary", boundary, "documentId", docID, "durationMs", elapsed.Milliseconds())
 		r.emitHindsightTraceEventDetail(hindsightOpRetain, bankID, boundary, docID, outcome, elapsed, 0, "")
 	})
+}
+
+// extractClarifyQuestion extracts the human-facing question from a _clarify
+// tool call's JSON arguments, returning "" if unavailable.
+func extractClarifyQuestion(args string) string {
+	var p struct {
+		Question string `json:"question"`
+	}
+	if err := json.Unmarshal([]byte(args), &p); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(p.Question)
+}
+
+// retainClarifyQA asynchronously retains a human clarification Q&A exchange to
+// Hindsight at the _clarify resume boundary (independent of RetainOnEveryTurn).
+func (r *Router) retainClarifyQA(question, answer string) {
+	if !r.cfg.Hindsight.Enabled || r.cfg.Hindsight.URL == "" {
+		return
+	}
+	answer = strings.TrimSpace(answer)
+	if answer == "" {
+		return
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Clarification Q&A (run %s):\n", r.cfg.RunName)
+	if q := strings.TrimSpace(question); q != "" {
+		fmt.Fprintf(&b, "Question: %s\n", q)
+	}
+	fmt.Fprintf(&b, "Answer: %s", answer)
+	seq := r.hindsightClarifySeq.Add(1)
+	r.retainAsync(r.cfg.RunName, hindsightBoundaryClarify, seq, b.String())
+}
+
+// retainConfirmedFix asynchronously retains a user-confirmed fix to Hindsight
+// at the _confirm_fix boundary (independent of RetainOnEveryTurn).
+func (r *Router) retainConfirmedFix(fix stagedFix) {
+	if !r.cfg.Hindsight.Enabled || r.cfg.Hindsight.URL == "" {
+		return
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Confirmed fix (run %s, proposal %s, knowledgeBase %s):\n",
+		r.cfg.RunName, fix.ProposalID, fix.KnowledgeBase)
+	for i, doc := range fix.Documents {
+		if i > 0 {
+			b.WriteString("\n---\n")
+		}
+		if doc.ID != "" {
+			fmt.Fprintf(&b, "Document %s:\n", doc.ID)
+		}
+		b.WriteString(strings.TrimSpace(doc.Content))
+	}
+	seq := r.hindsightConfirmFixSeq.Add(1)
+	r.retainAsync(r.cfg.RunName, hindsightBoundaryConfirmFix, seq, b.String())
+}
+
+// retainHandoff asynchronously retains an agent handoff decision and context
+// summary to Hindsight at the _handoff boundary (independent of RetainOnEveryTurn).
+func (r *Router) retainHandoff(targetAgent, successorRun, contextSummary string) {
+	if !r.cfg.Hindsight.Enabled || r.cfg.Hindsight.URL == "" {
+		return
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Agent handoff (run %s, from %s to %s, successor %s):\n",
+		r.cfg.RunName, r.cfg.AgentName, targetAgent, successorRun)
+	if summary := strings.TrimSpace(contextSummary); summary != "" {
+		b.WriteString(summary)
+	}
+	seq := r.hindsightHandoffSeq.Add(1)
+	r.retainAsync(r.cfg.RunName, hindsightBoundaryHandoff, seq, b.String())
 }
 
 // waitHindsight waits up to hindsightFinalizeWait for any in-flight background

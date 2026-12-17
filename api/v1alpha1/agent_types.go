@@ -643,8 +643,8 @@ type HindsightMemoryConfig struct {
 	// +optional
 	URL string `json:"url,omitempty"`
 	// BankIDTemplate is the template for the hindsight bank ID. Placeholders:
-	// {namespace}, {agent-name}, {run-name} and {deployment}. Default
-	// "{namespace}--{agent-name}". A per-run bank is never read again.
+	// {namespace}, {agent-name}, {run-name}, {deployment}, {sessionId}, and
+	// {repo}. Default "{namespace}--{agent-name}". A per-run bank is never read again.
 	// +optional
 	BankIDTemplate string `json:"bankIdTemplate,omitempty"`
 	// RecallBudget is the maximum number of memories recalled per turn.
@@ -657,7 +657,10 @@ type HindsightMemoryConfig struct {
 	// +optional
 	RecallMaxTokens int `json:"recallMaxTokens,omitempty"`
 	// RetainOnEveryTurn is true to retain conversation after every LLM turn.
-	// +kubebuilder:default=true
+	// Defaults to false so memory is retained at high-signal boundaries
+	// (terminal digest, compaction, clarify Q&A, confirmed fix, handoff)
+	// rather than every streamed turn.
+	// +kubebuilder:default=false
 	// +optional
 	RetainOnEveryTurn bool `json:"retainOnEveryTurn,omitempty"`
 }

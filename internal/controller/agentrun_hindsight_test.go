@@ -444,3 +444,40 @@ func TestRunTrustTier(t *testing.T) {
 		})
 	}
 }
+
+func TestRunRepo(t *testing.T) {
+	singleRepoAgent := &agentorcav1alpha1.Agent{
+		Spec: agentorcav1alpha1.AgentSpec{
+			Runtime: agentorcav1alpha1.AgentRuntime{
+				Sandbox: &agentorcav1alpha1.SandboxSpec{
+					GitHub: &agentorcav1alpha1.SandboxGitHub{
+						Repositories: []string{"heddles/agent-orca"},
+					},
+				},
+			},
+		},
+	}
+	multiRepoAgent := &agentorcav1alpha1.Agent{
+		Spec: agentorcav1alpha1.AgentSpec{
+			Runtime: agentorcav1alpha1.AgentRuntime{
+				Sandbox: &agentorcav1alpha1.SandboxSpec{
+					GitHub: &agentorcav1alpha1.SandboxGitHub{
+						Repositories: []string{"heddles/agent-orca", "heddles/homelab"},
+					},
+				},
+			},
+		},
+	}
+
+	if got := runRepo(&agentorcav1alpha1.AgentRun{
+		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{AnnotationRepo: "org/explicit"}},
+	}, singleRepoAgent); got != "org/explicit" {
+		t.Fatalf("annotation override = %q, want org/explicit", got)
+	}
+	if got := runRepo(&agentorcav1alpha1.AgentRun{}, singleRepoAgent); got != "heddles/agent-orca" {
+		t.Fatalf("single repo fallback = %q, want heddles/agent-orca", got)
+	}
+	if got := runRepo(&agentorcav1alpha1.AgentRun{}, multiRepoAgent); got != "" {
+		t.Fatalf("multi repo fallback = %q, want empty", got)
+	}
+}

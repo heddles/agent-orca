@@ -692,5 +692,6 @@ hindsight:
   bankIdTemplate: "{namespace}--{agent-name}"
   # Recall budget per LLM turn
   recallBudget: 5
-  # Retain conversation after every turn
-  retainOnEveryTurn: true
+  # Retain conversation after every turn (defaults to false; boundary retentions
+  # handle terminal digests, compaction, clarify Q&A, confirmed fixes, and handoffs)
+  retainOnEveryTurn: false
