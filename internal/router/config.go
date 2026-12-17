@@ -493,6 +493,12 @@ type HindsightConfig struct {
 	RecallMaxTokens int `json:"recallMaxTokens,omitempty"`
 	// RetainOnEveryTurn is true to retain conversation after every LLM turn.
 	RetainOnEveryTurn bool `json:"retainOnEveryTurn,omitempty"`
+	// RecallTimeout caps hindsight recall (and bank-ensure) calls on the LLM
+	// request hot path. Defaults to 2s when <= 0.
+	RecallTimeout time.Duration `json:"recallTimeout,omitempty"`
+	// RetainTimeout caps background hindsight retain calls. Defaults to 10s
+	// when <= 0.
+	RetainTimeout time.Duration `json:"retainTimeout,omitempty"`
 	// APIKey authenticates the router to a hindsight API running with the
 	// ApiKeyTenantExtension (sent as "Authorization: Bearer <key>"). It is read
 	// from the HINDSIGHT_API_KEY env var, never from the config file, so the
@@ -692,9 +698,9 @@ func ConfigFromEnv() (*Config, error) {
 	if cfg.Hindsight.RecallMaxTokens <= 0 {
 		cfg.Hindsight.RecallMaxTokens = 1024
 	}
-	if !cfg.Hindsight.RetainOnEveryTurn {
-		cfg.Hindsight.RetainOnEveryTurn = true
-	}
+	// RetainOnEveryTurn is honored as configured (the Agent CRD applies
+	// +kubebuilder:default=true when omitted, while explicit false must be
+	// preserved rather than overwritten here).
 
 	return &cfg, nil
 }
