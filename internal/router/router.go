@@ -43,6 +43,7 @@ import (
 
 	"github.com/heddles/agent-orca/internal/executor"
 	"github.com/heddles/agent-orca/internal/mcp"
+	"github.com/heddles/agent-orca/internal/memory"
 	"github.com/heddles/agent-orca/internal/redact"
 	"github.com/heddles/agent-orca/internal/state"
 	tiktoken "github.com/pkoukk/tiktoken-go"
@@ -192,6 +193,10 @@ type Router struct {
 	// hindsightWg lets Finalize drain them briefly on shutdown.
 	hindsightInFlight atomic.Int32
 	hindsightWg       sync.WaitGroup
+	// hindsightOutboxStore is the shared (unprefixed) KV store where failed
+	// Hindsight retains are queued so the operator's outbox drainer can replay
+	// them even after this pod exits. Falls back to r.store when unset.
+	hindsightOutboxStore memory.OutboxStore
 }
 
 // New creates a Router with the given configuration.
@@ -4901,6 +4906,7 @@ func (r *Router) ClaimRun(input WarmRunInput) {
 	r.cfg.ParentRunName = input.ParentRunName
 	r.cfg.WorkflowStep = input.WorkflowStep
 	r.cfg.Repo = input.Repo
+	r.cfg.TrustTier = input.TrustTier
 	if s, ok := r.selector.(sessionSelector); ok {
 		s.NewSession(r.cfg.SessionID)
 	}

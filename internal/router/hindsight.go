@@ -109,13 +109,44 @@ func (r *Router) hindsightBankVars() memory.BankTemplateVars {
 	}
 }
 
-// ensureHindsightBank creates the bank if it does not exist.
+// SetOutboxStore configures the shared KV store used to queue failed Hindsight
+// retain requests for background retry by the operator's outbox drainer.
+func (r *Router) SetOutboxStore(store memory.OutboxStore) {
+	r.hindsightMu.Lock()
+	r.hindsightOutboxStore = store
+	r.hindsightMu.Unlock()
+}
+
+func (r *Router) hindsightOutbox() *memory.Outbox {
+	r.hindsightMu.Lock()
+	store := r.hindsightOutboxStore
+	r.hindsightMu.Unlock()
+	if store == nil && r.store != nil {
+		store = r.store
+	}
+	if store == nil {
+		return nil
+	}
+	return memory.NewOutbox(store, memory.OutboxConfig{
+		DefaultURL: r.cfg.Hindsight.URL,
+		APIKey:     r.cfg.Hindsight.APIKey,
+	})
+}
+
+func (r *Router) hindsightTrustTier() string {
+	return memory.NormalizeTrustTier(r.cfg.TrustTier)
+}
+
+// ensureHindsightBank creates the recall bank if it does not exist.
 // If the bank already exists, it exits gracefully and continues.
 func (r *Router) ensureHindsightBank(ctx context.Context) (string, error) {
+	return r.ensureHindsightBankForID(ctx, r.hindsightBankID())
+}
+
+func (r *Router) ensureHindsightBankForID(ctx context.Context, bankID string) (string, error) {
 	if !r.cfg.Hindsight.Enabled || r.cfg.Hindsight.URL == "" {
 		return "", nil
 	}
-	bankID := r.hindsightBankID()
 	if !memory.ValidBankID(bankID) {
 		err := errors.New("hindsight bankID Invalid")
 		slog.Warn("Invalid hindsight bankID")
@@ -134,14 +165,16 @@ func (r *Router) ensureHindsightBank(ctx context.Context) (string, error) {
 	return bankID, nil
 }
 
-// ensureHindsightBankOnce ensures the current bank exists at most once per
-// bank ID until an attempt succeeds, avoiding a redundant round-trip on every
-// LLM turn while still retrying if an earlier attempt failed.
+// ensureHindsightBankOnce ensures the recall bank exists at most once per
+// bank ID until an attempt succeeds.
 func (r *Router) ensureHindsightBankOnce(ctx context.Context) (string, error) {
+	return r.ensureHindsightBankOnceForID(ctx, r.hindsightBankID())
+}
+
+func (r *Router) ensureHindsightBankOnceForID(ctx context.Context, bankID string) (string, error) {
 	if !r.cfg.Hindsight.Enabled || r.cfg.Hindsight.URL == "" {
 		return "", nil
 	}
-	bankID := r.hindsightBankID()
 	if !memory.ValidBankID(bankID) {
 		return bankID, errors.New("hindsight bankID Invalid")
 	}
@@ -151,16 +184,22 @@ func (r *Router) ensureHindsightBankOnce(ctx context.Context) (string, error) {
 	if already {
 		return bankID, nil
 	}
-	return r.ensureHindsightBank(ctx)
+	return r.ensureHindsightBankForID(ctx, bankID)
 }
 
-// hindsightBankID is the run's memory bank: the tenant's ID, then the expanded
-// bank template. Every tenant gets its own banks, so a namespace two tenants
-// share, or a tenant name an operator reuses, never shares memories. A run with
-// no tenant ID (labels not stamped, or tenant key prefixes off) keeps the
-// unprefixed bank.
+// hindsightBankID is the run's recall memory bank: the tenant's ID, then the
+// expanded bank template. Every tenant gets its own banks, so a namespace two
+// tenants share, or a tenant name an operator reuses, never shares memories.
+// Recall never reads from an "--untrusted" partition.
 func (r *Router) hindsightBankID() string {
-	return memory.ResolveBankID(r.cfg.Hindsight.BankIDTemplate, r.hindsightBankVars())
+	return memory.RecallBankID(r.cfg.Hindsight.BankIDTemplate, r.hindsightBankVars())
+}
+
+// hindsightRetainBankID is the run's retain memory bank. Untrusted runs write
+// into "<bank>--untrusted" so external/untrusted inputs cannot poison shared
+// agent banks recalled by trusted runs.
+func (r *Router) hindsightRetainBankID() string {
+	return memory.RetainBankID(r.cfg.Hindsight.BankIDTemplate, r.hindsightBankVars(), r.cfg.TrustTier)
 }
 
 // legacyHindsightBankID expands the configured bank template (default
@@ -225,8 +264,28 @@ func (r *Router) hindsightRecallBank(ctx context.Context, bankID, query string) 
 // per-turn document ID.
 func (r *Router) hindsightRetain(runName, content string) error {
 	seq := r.hindsightTurnSeq.Add(1)
-	_, _, _, err := r.hindsightRetainBoundary(context.Background(), runName, r.hindsightBankID(), hindsightBoundaryTurn, seq, content)
+	_, _, _, err := r.hindsightRetainBoundary(context.Background(), runName, r.hindsightRetainBankID(), hindsightBoundaryTurn, seq, content)
 	return err
+}
+
+func (r *Router) buildRetainRequest(runName, bankID, boundary string, seq int64, content string) memory.RetainRequest {
+	return memory.RetainRequest{
+		BankID:     bankID,
+		RunName:    runName,
+		Boundary:   boundary,
+		Seq:        seq,
+		DocumentID: memory.DocumentID(runName, boundary, seq),
+		Content:    content,
+		Async:      true,
+		Provenance: memory.Provenance{
+			Run:       runName,
+			Agent:     r.cfg.AgentName,
+			Namespace: r.cfg.RunNamespace,
+			Boundary:  boundary,
+			TrustTier: r.hindsightTrustTier(),
+			TenantID:  r.cfg.TenantID,
+		},
+	}
 }
 
 func (r *Router) hindsightRetainBoundary(ctx context.Context, runName, bankID, boundary string, seq int64, content string) (string, time.Duration, string, error) {
@@ -234,28 +293,15 @@ func (r *Router) hindsightRetainBoundary(ctx context.Context, runName, bankID, b
 		return "", 0, hindsightOutcomeError, errors.New("hindsight is disabled or the URL is empty")
 	}
 
-	docID, elapsed, outcome, err := newMemoryClient(r.cfg.Hindsight).Retain(ctx, memory.RetainRequest{
-		BankID:   bankID,
-		RunName:  runName,
-		Boundary: boundary,
-		Seq:      seq,
-		Content:  content,
-		Async:    true,
-		Provenance: memory.Provenance{
-			Run:       runName,
-			Agent:     r.cfg.AgentName,
-			Namespace: r.cfg.RunNamespace,
-			Boundary:  boundary,
-			TrustTier: memory.TrustTierStandard,
-			TenantID:  r.cfg.TenantID,
-		},
-	})
+	docID, elapsed, outcome, err := newMemoryClient(r.cfg.Hindsight).Retain(ctx, r.buildRetainRequest(runName, bankID, boundary, seq, content))
 	r.metrics.RecordHindsightOp(hindsightOpRetain, boundary, outcome, elapsed)
 	return docID, elapsed, outcome, err
 }
 
 // retainAsync dispatches a Hindsight retain call in a bounded background
 // goroutine so retaining never blocks the streaming or compaction hot path.
+// On transient failure, the request is queued into the shared Redis retry
+// outbox so the operator can replay it once Hindsight recovers.
 func (r *Router) retainAsync(runName, boundary string, seq int64, content string) {
 	if !r.cfg.Hindsight.Enabled || r.cfg.Hindsight.URL == "" {
 		return
@@ -267,14 +313,14 @@ func (r *Router) retainAsync(runName, boundary string, seq int64, content string
 		r.metrics.RecordHindsightOp(hindsightOpRetain, boundary, hindsightOutcomeError, 0)
 		return
 	}
-	bankID := r.hindsightBankID()
+	bankID := r.hindsightRetainBankID()
 	r.hindsightWg.Go(func() {
 		defer r.hindsightInFlight.Add(-1)
 
 		ctx, cancel := context.WithTimeout(context.Background(), r.hindsightRetainTimeout())
 		defer cancel()
 
-		if ensuredID, err := r.ensureHindsightBankOnce(ctx); err != nil {
+		if ensuredID, err := r.ensureHindsightBankOnceForID(ctx, bankID); err != nil {
 			slog.Warn("hindsight bank ensure failed before retain",
 				"run", runName, "bankID", ensuredID, "boundary", boundary, "err", err)
 		} else if ensuredID != "" {
@@ -286,6 +332,16 @@ func (r *Router) retainAsync(runName, boundary string, seq int64, content string
 			slog.Warn("hindsight retain failed",
 				"run", runName, "bankID", bankID,
 				"boundary", boundary, "documentId", docID, "outcome", outcome, "err", err)
+			if ob := r.hindsightOutbox(); ob != nil {
+				req := r.buildRetainRequest(runName, bankID, boundary, seq, content)
+				if queued, qErr := ob.Enqueue(ctx, r.cfg.Hindsight.URL, req, err); qErr != nil {
+					slog.Warn("hindsight outbox enqueue failed",
+						"run", runName, "bankID", bankID, "boundary", boundary, "err", qErr)
+				} else if queued {
+					slog.Info("hindsight retain queued in retry outbox",
+						"run", runName, "bankID", bankID, "boundary", boundary, "documentId", req.DocumentID)
+				}
+			}
 			r.emitHindsightTraceEventDetail(hindsightOpRetain, bankID, boundary, docID, outcome, elapsed, 0, err.Error())
 			return
 		}

@@ -655,6 +655,19 @@ func main() {
 		setupLog.Error(err, "Failed to create controller", "controller", "AgentDeployment")
 		os.Exit(1)
 	}
+	if stateStore != nil && os.Getenv("HINDSIGHT_URL") != "" {
+		hindsightOutbox := controller.NewHindsightOutbox(
+			stateStore, os.Getenv("HINDSIGHT_URL"), os.Getenv("HINDSIGHT_API_KEY"),
+		)
+		if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+			return hindsightOutbox.Run(ctx, 30*time.Second)
+		})); err != nil {
+			setupLog.Error(err, "Unable to schedule Hindsight retry outbox drainer")
+			os.Exit(1)
+		}
+		setupLog.Info("Hindsight retry outbox drainer enabled")
+	}
+
 	// Register validating webhooks for CRD admission control.
 	allowedRegistries := strings.Split(os.Getenv("ALLOWED_REGISTRIES"), ",")
 	if len(allowedRegistries) == 1 && allowedRegistries[0] == "" {

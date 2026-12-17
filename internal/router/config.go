@@ -60,6 +60,10 @@ type Config struct {
 	// Repo identifies the primary git repository associated with this run (e.g.
 	// "owner/repo"), used by Hindsight bank templates with {repo}.
 	Repo string
+	// TrustTier classifies the provenance trust tier of this run ("trusted",
+	// "standard", "untrusted"). Untrusted runs retain into a partitioned
+	// "<bank>--untrusted" bank so they cannot poison shared agent memory.
+	TrustTier string `json:"trustTier,omitempty"`
 	// ParentRunName is set for a run spawned by another run (a subagent).
 	ParentRunName string
 	// WorkflowStep is the AgentWorkflow step this run executes, if any.
@@ -553,6 +557,8 @@ type WarmRunInput struct {
 	WorkflowStep string `json:"workflowStep,omitempty"`
 	// Repo identifies the primary git repository for this run (optional).
 	Repo string `json:"repo,omitempty"`
+	// TrustTier classifies the run's Hindsight provenance trust tier (optional).
+	TrustTier string `json:"trustTier,omitempty"`
 }
 
 // checkpointKeyForRun is the state-store key of a run's conversation checkpoint.

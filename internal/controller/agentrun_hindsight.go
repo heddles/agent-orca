@@ -41,6 +41,7 @@ const (
 	// digest for a finished AgentRun has been sent to Hindsight.
 	conditionMemoryRetained  = "MemoryRetained"
 	reasonMemoryRetained     = "Retained"
+	reasonMemoryQueued       = "QueuedForRetry"
 	reasonMemoryRetainFailed = "RetainFailed"
 
 	// AnnotationSkipMemory, set to "true", opts a single run out of terminal
@@ -72,10 +73,39 @@ var (
 		Name: "agentorca_hindsight_errors_total",
 		Help: "Failed or timed-out Hindsight memory operations by operation, boundary, and reason.",
 	}, []string{"op", "boundary", "reason"})
+	operatorHindsightOutboxEvents = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "agentorca_hindsight_outbox_total",
+		Help: "Hindsight retry outbox lifecycle events (enqueued, delivered, retry_failed, dropped, full).",
+	}, []string{"event"})
+	operatorHindsightOutboxDepth = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "agentorca_hindsight_outbox_depth",
+		Help: "Current number of pending Hindsight retain entries awaiting retry in the outbox.",
+	})
 )
 
 func init() {
-	ctrlmetrics.Registry.MustRegister(operatorHindsightOps, operatorHindsightDuration, operatorHindsightErrors)
+	ctrlmetrics.Registry.MustRegister(
+		operatorHindsightOps,
+		operatorHindsightDuration,
+		operatorHindsightErrors,
+		operatorHindsightOutboxEvents,
+		operatorHindsightOutboxDepth,
+	)
+}
+
+// NewHindsightOutbox constructs the operator's shared Hindsight retry outbox
+// wired to operator Prometheus metrics. Returns nil when store is nil.
+func NewHindsightOutbox(store memory.OutboxStore, defaultURL, apiKey string) *memory.Outbox {
+	return memory.NewOutbox(store, memory.OutboxConfig{
+		DefaultURL: defaultURL,
+		APIKey:     apiKey,
+		OnEvent: func(event string) {
+			operatorHindsightOutboxEvents.WithLabelValues(event).Inc()
+		},
+		OnDepth: func(depth int) {
+			operatorHindsightOutboxDepth.Set(float64(depth))
+		},
+	})
 }
 
 func recordOperatorHindsightOp(op, boundary, outcome string, duration time.Duration) {
@@ -121,7 +151,8 @@ func (r *AgentRunReconciler) ensureTerminalMemoryDigest(ctx context.Context, run
 		return
 	}
 
-	bankID := memory.ResolveBankID(cfg.BankIDTemplate, memory.BankTemplateVars{
+	trustTier := runTrustTier(run)
+	bankID := memory.RetainBankID(cfg.BankIDTemplate, memory.BankTemplateVars{
 		TenantID:       run.Labels[tenancy.LabelTenantID],
 		Namespace:      run.Namespace,
 		AgentName:      run.Spec.AgentRef,
@@ -129,13 +160,12 @@ func (r *AgentRunReconciler) ensureTerminalMemoryDigest(ctx context.Context, run
 		DeploymentName: run.Labels["agentorca.io/deployment"],
 		SessionID:      runSessionID(run),
 		Repo:           runRepo(run, &agent),
-	})
+	}, trustTier)
 	if !memory.ValidBankID(bankID) {
 		logger.Info("skipping hindsight terminal digest due to invalid bank ID", "run", run.Name, "bankID", bankID)
 		return
 	}
 
-	trustTier := runTrustTier(run)
 	digest := memory.BuildTerminalDigest(r.buildTerminalDigestInput(ctx, run, trustTier))
 
 	memClient := memory.NewClient(memory.ClientConfig{
@@ -151,7 +181,7 @@ func (r *AgentRunReconciler) ensureTerminalMemoryDigest(ctx context.Context, run
 		recordOperatorHindsightOp(memory.OpBank, memory.BoundaryBank, bankOutcome, bankElapsed)
 	}
 
-	docID, elapsed, outcome, err := memClient.Retain(ctx, memory.RetainRequest{
+	retainReq := memory.RetainRequest{
 		BankID:     bankID,
 		RunName:    run.Name,
 		Boundary:   memory.BoundaryTerminal,
@@ -168,18 +198,29 @@ func (r *AgentRunReconciler) ensureTerminalMemoryDigest(ctx context.Context, run
 			TrustTier: trustTier,
 			TenantID:  run.Labels[tenancy.LabelTenantID],
 		},
-	})
+	}
+
+	docID, elapsed, outcome, err := memClient.Retain(ctx, retainReq)
 	recordOperatorHindsightOp(memory.OpRetain, memory.BoundaryTerminal, outcome, elapsed)
 
 	if err != nil {
 		logger.Error(err, "hindsight terminal digest retain failed",
 			"run", run.Name, "bankID", bankID, "documentID", docID, "outcome", outcome)
+		reason := reasonMemoryRetainFailed
+		msg := memory.TruncateUTF8(err.Error(), 256)
+		if ob := NewHindsightOutbox(r.StateStore, r.HindsightURL, r.HindsightAPIKey); ob != nil {
+			if queued, qErr := ob.Enqueue(ctx, cfg.URL, retainReq, err); qErr != nil {
+				logger.Error(qErr, "hindsight outbox enqueue failed", "run", run.Name, "bankID", bankID)
+			} else if queued {
+				reason = reasonMemoryQueued
+				msg = memory.TruncateUTF8("queued in retry outbox: "+err.Error(), 256)
+			}
+		}
 		if r.Recorder != nil {
 			r.Recorder.Eventf(run, corev1.EventTypeWarning, "HindsightDigestFailed",
-				"retaining terminal digest to Hindsight bank %s failed: %v", bankID, err)
+				"retaining terminal digest to Hindsight bank %s failed (%s): %v", bankID, reason, err)
 		}
-		r.markMemoryRetained(ctx, run, metav1.ConditionFalse, reasonMemoryRetainFailed,
-			memory.TruncateUTF8(err.Error(), 256))
+		r.markMemoryRetained(ctx, run, metav1.ConditionFalse, reason, msg)
 		return
 	}
 
