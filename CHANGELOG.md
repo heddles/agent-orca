@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Schedules page shows where each schedule sends its messages, why when they cannot be sent, and whether the destination comes from Git or was changed in the UI.
 
 ### Fixed
+- **Split-pod runs wait for their router.** An ordinary sandboxed run could start its agent before the model-router was Ready, so a harness failed to connect to the `agentorca` MCP server (`ECONNRESET`) and ran without board tools. Every split-pod topology (sandbox, workflow sandbox, board sandbox, agent pod) now waits at one gate, and a run whose router has exited fails with that reason.
 - The output of a **sandboxed run** no longer includes the sandbox supervisor's own log lines (`... WARN openshell_sandbox::...`). They shared the workload log with the agent, so automations that read a run's output got them mixed in with the agent's answer. They are removed from the output of every sandboxed run, with or without a harness.
 
 ### Changed
