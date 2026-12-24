@@ -187,18 +187,31 @@ func TestFreshWorkflowSandboxSurvivesUntilLastContinuation(t *testing.T) {
 	}
 }
 
-func TestRouterPodReady(t *testing.T) {
-	pod := func(name string, ready corev1.ConditionStatus) *corev1.Pod {
-		return &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
-			Status:     corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: ready}}},
+func TestRouterPodState(t *testing.T) {
+	ready := func(s corev1.ConditionStatus) []corev1.PodCondition {
+		return []corev1.PodCondition{{Type: corev1.PodReady, Status: s}}
+	}
+	cases := map[string]struct {
+		status        corev1.PodStatus
+		ready, exited bool
+	}{
+		"up":       {status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: ready(corev1.ConditionTrue)}, ready: true},
+		"starting": {status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: ready(corev1.ConditionFalse)}},
+		"crashed":  {status: corev1.PodStatus{Phase: corev1.PodFailed}, exited: true},
+	}
+	var pods []client.Object
+	for name, tc := range cases {
+		pods = append(pods, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}, Status: tc.status})
+	}
+	r, _ := sandboxReconciler(t, newStubGateway(), pods...)
+	for name, tc := range cases {
+		got, exited, err := r.routerPodState(context.Background(), "default", name)
+		if err != nil || got != tc.ready || exited != tc.exited {
+			t.Errorf("routerPodState(%q) = %v, %v, %v; want %v, %v", name, got, exited, err, tc.ready, tc.exited)
 		}
 	}
-	r, _ := sandboxReconciler(t, newStubGateway(), pod("up", corev1.ConditionTrue), pod("starting", corev1.ConditionFalse))
-	for name, want := range map[string]bool{"up": true, "starting": false, "missing": false} {
-		got, err := r.routerPodReady(context.Background(), "default", name)
-		if err != nil || got != want {
-			t.Errorf("routerPodReady(%q) = %v, %v; want %v", name, got, err, want)
-		}
+	// A pod the cache has not seen yet is waited for.
+	if got, exited, err := r.routerPodState(context.Background(), "default", "missing"); got || exited || err != nil {
+		t.Errorf("routerPodState(missing) = %v, %v, %v", got, exited, err)
 	}
 }
