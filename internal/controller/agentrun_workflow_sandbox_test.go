@@ -199,7 +199,7 @@ func TestRouterPodState(t *testing.T) {
 		"starting": {status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: ready(corev1.ConditionFalse)}},
 		"crashed":  {status: corev1.PodStatus{Phase: corev1.PodFailed}, exited: true},
 	}
-	var pods []client.Object
+	pods := make([]client.Object, 0, len(cases))
 	for name, tc := range cases {
 		pods = append(pods, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}, Status: tc.status})
 	}
