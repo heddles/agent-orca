@@ -14,7 +14,13 @@ applyTheme(getPreferredTheme())
 // Inject global markdown rendering styles (aoPulse keyframe now lives in the design system).
 const styleEl = document.createElement('style')
 styleEl.textContent = `
-  .ao-md table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 13px; }
+  .ao-md-table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 12px 0; }
+  .ao-md-table-wrap table { margin: 0; }
+  .ao-md table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 13px; max-width: 100%; }
+  @media (max-width: 767px) {
+    .ao-md table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    .ao-md-table-wrap table { display: table; }
+  }
   .ao-md th, .ao-md td { border: 1px solid var(--ds-border); padding: 6px 12px; text-align: left; vertical-align: top; }
   .ao-md th { background: var(--ds-surface); color: var(--ds-text-secondary); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
   .ao-md tr:nth-child(even) td { background: var(--ds-md-table-bg); }

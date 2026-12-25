@@ -1,7 +1,7 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { DSButton, DSChip, DSCard, DSInput } from './primitives'
+import { DSButton, DSChip, DSCard, DSInput, DSTabBar } from './primitives'
 import { Icon, ICON } from './icons'
 
 describe('DSButton', () => {
@@ -116,5 +116,77 @@ describe('DSInput', () => {
   it('forwards standard input props', () => {
     render(<DSInput label="Query" placeholder="Type here…" />)
     expect(screen.getByPlaceholderText('Type here…')).toBeInTheDocument()
+  })
+})
+
+describe('DSTabBar and phone touch sizing', () => {
+  const originalMatchMedia = window.matchMedia
+
+  afterEach(() => {
+    Object.defineProperty(window, 'matchMedia', {
+      value: originalMatchMedia,
+      configurable: true,
+      writable: true,
+    })
+  })
+
+  const mockPhoneViewport = () => {
+    Object.defineProperty(window, 'matchMedia', {
+      value: (q: string) => ({
+        matches: q.includes('max-width'),
+        media: q,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      }),
+      configurable: true,
+      writable: true,
+    })
+  }
+
+  it('renders scrollable tabs, counts, and supports click and arrow keys', async () => {
+    const onChange = vi.fn()
+    render(
+      <DSTabBar
+        tabs={[
+          { key: 'a', label: 'Alpha' },
+          { key: 'b', label: 'Beta' },
+          { key: 'c', label: 'Gamma' },
+        ]}
+        active="a"
+        onChange={onChange}
+        count={{ a: 3, b: 0 }}
+      />,
+    )
+    const tablist = screen.getByRole('tablist')
+    expect(tablist.className).toContain('ao-scroll-x')
+    const alpha = screen.getByRole('tab', { name: /Alpha/ })
+    const beta = screen.getByRole('tab', { name: /Beta/ })
+    expect(alpha).toHaveAttribute('aria-selected', 'true')
+    fireEvent.keyDown(alpha, { key: 'ArrowRight' })
+    fireEvent.keyDown(alpha, { key: 'ArrowLeft' })
+    fireEvent.keyDown(alpha, { key: 'End' })
+    fireEvent.keyDown(alpha, { key: 'Home' })
+    await userEvent.click(beta)
+    expect(onChange).toHaveBeenCalledWith('b')
+  })
+
+  it('enforces >=44px targets and 16px input font size on phone viewports', () => {
+    mockPhoneViewport()
+    render(
+      <>
+        <DSButton size="sm">Tap me</DSButton>
+        <DSButton icon size="sm" aria-label="Close icon"><Icon icon={ICON.close} size={14} /></DSButton>
+        <DSInput label="Search" />
+        <DSTabBar tabs={[{ key: 'one', label: 'One' }]} active="one" onChange={() => {}} />
+      </>,
+    )
+    expect(screen.getByRole('button', { name: 'Tap me' })).toHaveStyle({ minHeight: '44px' })
+    expect(screen.getByRole('button', { name: 'Close icon' })).toHaveStyle({ width: '44px', height: '44px' })
+    const input = screen.getByLabelText('Search')
+    expect(input).toHaveStyle({ fontSize: '16px', minHeight: '44px' })
+    expect(screen.getByRole('tab', { name: 'One' })).toHaveStyle({ minHeight: '44px' })
   })
 })

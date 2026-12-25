@@ -14,6 +14,7 @@
 import React, { type CSSProperties } from 'react'
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   Bell,
   Book,
@@ -33,6 +34,7 @@ import {
   Headphones,
   Home,
   History,
+  Menu,
   MessageCircle,
   MoreHorizontal,
   Octagon,
@@ -173,6 +175,8 @@ export const ICON = {
   chevronDown: ChevronDown,
 
   // Misc
+  menu: Menu,
+  arrowLeft: ArrowLeft,
   library: Library,
   message: MessageCircle,
   help: HelpCircle,
