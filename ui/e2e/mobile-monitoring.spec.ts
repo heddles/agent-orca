@@ -269,7 +269,7 @@ test.describe('Mobile Monitoring & Data Views (390x844 touch)', () => {
     await expect(page.getByRole('table')).toHaveCount(0)
     await assertPhoneMetrics(page)
 
-    const filterBtn = page.getByRole('button', { name: 'Filters' })
+    const filterBtn = page.getByRole('button', { name: 'Filters', exact: true })
     await expect(filterBtn).toHaveAttribute('aria-expanded', 'false')
     const filterBox = await filterBtn.boundingBox()
     expect(filterBox!.height).toBeGreaterThanOrEqual(44)
@@ -289,7 +289,7 @@ test.describe('Mobile Monitoring & Data Views (390x844 touch)', () => {
     await expect(page.getByRole('button', { name: 'View run run-triage-42-sub1' })).toBeVisible()
 
     // 2. Open live run detail (/runs/live/team-a/run-triage-42)
-    await page.getByRole('button', { name: 'View run run-triage-42' }).tap()
+    await page.getByRole('button', { name: 'View run run-triage-42', exact: true }).tap()
     await expect(page).toHaveURL(/\/runs\/live\/team-a\/run-triage-42/)
     await expect(page.getByRole('heading', { name: /Investigate checkout API latency/ })).toBeVisible()
     await assertPhoneMetrics(page)
