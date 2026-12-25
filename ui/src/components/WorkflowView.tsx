@@ -16,6 +16,7 @@ import { EventSources } from './EventSources'
 import { WorkflowRunForm } from './WorkflowRunForm'
 import { DESIGN } from '../lib/designSystem'
 import { Icon, ICON } from '../lib/icons'
+import { useViewport } from '../lib/viewport'
 
 interface Props {
   name: string
@@ -23,6 +24,7 @@ interface Props {
 }
 
 export function WorkflowView({ name, namespace }: Props) {
+  const { isPhone } = useViewport()
   const [detail, setDetail] = useState<AgentWorkflowDetail | null>(null)
   const [selectedStep, setSelectedStep] = useState<WorkflowStepSummary | null>(null)
   // A past pass picked in the pass selector; null follows the step's current state.
@@ -234,10 +236,10 @@ export function WorkflowView({ name, namespace }: Props) {
   }
 
   return (
-    <div style={s.root}>
+    <div style={isPhone ? { ...s.root, padding: '14px 16px 24px', gap: 16 } : s.root}>
       {/* Header */}
       <div style={s.header}>
-        <div>
+        <div style={{ minWidth: 0 }}>
           <div style={s.title}>{name}</div>
           {detail.description && <div style={s.description}>{detail.description}</div>}
           <div style={s.subtitle}>
@@ -309,7 +311,7 @@ export function WorkflowView({ name, namespace }: Props) {
       {(detail.loops ?? []).map((loop) => <LoopBanner key={loop.id} loop={loop} />)}
 
       {/* Horizontal step pipeline */}
-      <div style={s.pipeline}>
+      <div className="ao-scroll-x" style={s.pipeline}>
         {detail.steps.map((step, i) => (
           <div key={step.name} style={s.pipelineItem}>
             {i > 0 && <div style={s.connector}><Icon icon={ICON.routed} size={16} ariaHidden={true} /></div>}
@@ -339,14 +341,14 @@ export function WorkflowView({ name, namespace }: Props) {
           {/* Input */}
           {selectedStep.input && !viewedPassRun && (
             <div style={s.stepOutput}>
-              <button type="button" style={{ ...s.stepOutputHeader, cursor: 'pointer', userSelect: 'none', background: 'transparent', border: 'none', color: 'inherit', font: 'inherit', textAlign: 'left' }} onClick={() => setInputOpen((prev: boolean) => !prev)} aria-expanded={inputOpen} aria-controls="input-body">
-                <div style={{ ...s.stepOutputLabel, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button type="button" style={{ ...s.stepOutputHeader, width: '100%', cursor: 'pointer', userSelect: 'none', background: 'transparent', border: 'none', color: 'inherit', font: 'inherit', textAlign: 'left' }} onClick={() => setInputOpen((prev: boolean) => !prev)} aria-expanded={inputOpen} aria-controls="input-body">
+                <div style={{ ...s.stepOutputLabel, display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                   <Icon icon={ICON.chevronRight} size={11} style={{ ...s.chevron, transform: inputOpen ? 'rotate(90deg)' : undefined }} ariaHidden={true} />
-                  Input: <span style={{ color: 'var(--ds-text-primary)' }}>{selectedStep.name}</span>
+                  Input: <span style={{ color: 'var(--ds-text-primary)', overflowWrap: 'anywhere' }}>{selectedStep.name}</span>
                 </div>
                 <button
                   type="button"
-                  style={s.iconBtn}
+                  style={isPhone ? { ...s.iconBtn, width: 44, height: 44, flexShrink: 0 } : s.iconBtn}
                   onClick={(e: React.MouseEvent) => { e.stopPropagation(); navigator.clipboard.writeText(selectedStep.input!) }}
                   title="Copy input"
                   aria-label="Copy input"
@@ -354,7 +356,7 @@ export function WorkflowView({ name, namespace }: Props) {
                   <Icon icon={ICON.copy} size={14} />
                 </button>
               </button>
-              {inputOpen && <div id="input-body" style={s.stepOutputBody}>{selectedStep.input}</div>}
+              {inputOpen && <div id="input-body" style={isPhone ? { ...s.stepOutputBody, padding: 12 } : s.stepOutputBody}>{selectedStep.input}</div>}
             </div>
           )}
 
@@ -365,10 +367,10 @@ export function WorkflowView({ name, namespace }: Props) {
 
           {/* Clarification card */}
           {selectedStep.phase === 'WaitingForInput' && clarifyQuestion && clarifyRunName && (
-            <div style={s.clarifyCard}>
+            <div style={isPhone ? { ...s.clarifyCard, padding: '14px 12px' } : s.clarifyCard}>
               <div style={s.clarifyTitle}>Agent needs your input</div>
               <div style={s.clarifyBody}>{clarifyQuestion}</div>
-              <div style={s.clarifyInputArea}>
+              <div style={isPhone ? { ...s.clarifyInputArea, flexDirection: 'column', alignItems: 'stretch' } : s.clarifyInputArea}>
                 <textarea
                   style={s.clarifyTextarea}
                   value={clarifyInput}
@@ -384,7 +386,7 @@ export function WorkflowView({ name, namespace }: Props) {
                   disabled={clarifySubmitting}
                 />
                 <button
-                  style={{ ...s.clarifyBtn, opacity: clarifyInput.trim() && !clarifySubmitting ? 1 : 0.4 }}
+                  style={{ ...s.clarifyBtn, ...(isPhone ? { minHeight: 44 } : {}), opacity: clarifyInput.trim() && !clarifySubmitting ? 1 : 0.4 }}
                   disabled={!clarifyInput.trim() || clarifySubmitting}
                   onClick={submitClarifyAnswer}
                 >
@@ -395,10 +397,10 @@ export function WorkflowView({ name, namespace }: Props) {
           )}
 
           {selectedStep.phase === 'Failed' && (
-            <div style={s.retryRow}>
+            <div style={{ ...s.retryRow, flexWrap: 'wrap' }}>
               <button
                 type="button"
-                style={{ ...s.clarifyBtn, opacity: retrying ? 0.4 : 1 }}
+                style={{ ...s.clarifyBtn, ...(isPhone ? { minHeight: 44 } : {}), opacity: retrying ? 0.4 : 1 }}
                 disabled={retrying}
                 onClick={() => retryStep(selectedStep.name)}
                 title={selectedStep.loop ? 'Runs the loop again with a full set of passes' : 'Runs this step again'}
@@ -411,15 +413,15 @@ export function WorkflowView({ name, namespace }: Props) {
 
           {/* Output */}
           <div style={s.stepOutput}>
-            <button type="button" style={{ ...s.stepOutputHeader, cursor: 'pointer', userSelect: 'none', background: 'transparent', border: 'none', color: 'inherit', font: 'inherit', textAlign: 'left' }} onClick={() => setOutputOpen((prev: boolean) => !prev)} aria-expanded={outputOpen} aria-controls="output-step-body">
-              <div style={{ ...s.stepOutputLabel, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button type="button" style={{ ...s.stepOutputHeader, width: '100%', cursor: 'pointer', userSelect: 'none', background: 'transparent', border: 'none', color: 'inherit', font: 'inherit', textAlign: 'left' }} onClick={() => setOutputOpen((prev: boolean) => !prev)} aria-expanded={outputOpen} aria-controls="output-step-body">
+              <div style={{ ...s.stepOutputLabel, display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                 <Icon icon={ICON.chevronRight} size={11} style={{ ...s.chevron, transform: outputOpen ? 'rotate(90deg)' : undefined }} ariaHidden={true} />
-                Output: <span style={{ color: 'var(--ds-text-primary)' }}>{selectedStep.name}</span>
+                Output: <span style={{ color: 'var(--ds-text-primary)', overflowWrap: 'anywhere' }}>{selectedStep.name}</span>
               </div>
               {(viewedPassRun?.output ?? selectedStep.output) && (
                 <button
                   type="button"
-                  style={s.iconBtn}
+                  style={isPhone ? { ...s.iconBtn, width: 44, height: 44, flexShrink: 0 } : s.iconBtn}
                   onClick={(e: React.MouseEvent) => { e.stopPropagation(); navigator.clipboard.writeText((viewedPassRun?.output ?? selectedStep.output)!) }}
                   title="Copy output"
                   aria-label="Copy output"
@@ -429,7 +431,7 @@ export function WorkflowView({ name, namespace }: Props) {
               )}
             </button>
             {outputOpen && (
-              <div id="output-step-body" style={s.stepOutputBody}>
+              <div id="output-step-body" style={isPhone ? { ...s.stepOutputBody, padding: 12 } : s.stepOutputBody}>
                 {viewedPassRun
                   ? (viewedPassRun.output || <span style={{ color: 'var(--ds-text-muted)', fontStyle: 'italic' }}>{viewedPassRun.phase === 'Running' ? 'Running…' : 'No output'}</span>)
                   : selectedStep.staleOutput
@@ -463,15 +465,21 @@ export function WorkflowView({ name, namespace }: Props) {
 }
 
 function TemplatePanel({ namespace, name, parameters }: { namespace: string; name: string; parameters: WorkflowParameter[] }) {
+  const { isPhone } = useViewport()
   const [tab, setTab] = useState<'run' | 'triggers' | 'replay'>('run')
+  const chipStyle = (active: boolean) => ({
+    ...s.passChip,
+    ...(isPhone ? { minHeight: 44, padding: '8px 14px', fontSize: 13 } : {}),
+    ...(active ? s.passChipActive : {}),
+  })
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div role="tablist" aria-label="Template actions" style={{ display: 'flex', gap: 6 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+      <div role="tablist" aria-label="Template actions" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
         <button
           type="button"
           role="tab"
           aria-selected={tab === 'run'}
-          style={{ ...s.passChip, ...(tab === 'run' ? s.passChipActive : {}) }}
+          style={chipStyle(tab === 'run')}
           onClick={() => setTab('run')}
         >
           Run
@@ -480,7 +488,7 @@ function TemplatePanel({ namespace, name, parameters }: { namespace: string; nam
           type="button"
           role="tab"
           aria-selected={tab === 'triggers'}
-          style={{ ...s.passChip, ...(tab === 'triggers' ? s.passChipActive : {}) }}
+          style={chipStyle(tab === 'triggers')}
           onClick={() => setTab('triggers')}
         >
           Event sources
@@ -489,7 +497,7 @@ function TemplatePanel({ namespace, name, parameters }: { namespace: string; nam
           type="button"
           role="tab"
           aria-selected={tab === 'replay'}
-          style={{ ...s.passChip, ...(tab === 'replay' ? s.passChipActive : {}) }}
+          style={chipStyle(tab === 'replay')}
           onClick={() => setTab('replay')}
         >
           Replay dataset
@@ -635,7 +643,7 @@ const s: Record<string, React.CSSProperties> = {
     flexWrap: 'wrap',
     gap: 12,
   },
-  title: { fontSize: 18, fontWeight: 700, color: 'var(--ds-text-primary)' },
+  title: { fontSize: 18, fontWeight: 700, color: 'var(--ds-text-primary)', overflowWrap: 'anywhere' },
   description: { fontSize: 13, color: 'var(--ds-text-secondary)', marginTop: 4, lineHeight: 1.5 },
   subtitle: { fontSize: 12, color: 'var(--ds-text-muted)', marginTop: 4 },
   stats: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
@@ -680,6 +688,7 @@ const s: Record<string, React.CSSProperties> = {
     display: 'flex',
     alignItems: 'stretch',
     overflowX: 'auto',
+    maxWidth: '100%',
     paddingBottom: 4,
     gap: 0,
   },

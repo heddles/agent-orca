@@ -16,10 +16,12 @@ import { ds } from '../lib/designSystem'
 import { DSButton, DSChip } from '../lib/primitives'
 import { EmptyState, Page, PageHeader } from '../lib/layout'
 import { ICON } from '../lib/icons'
+import { useViewport } from '../lib/viewport'
 
 const key = (ns: string, name: string) => `${ns}/${name}`
 
 export function ConnectionsView() {
+  const { isPhone } = useViewport()
   const roles = useRoles()
   const runner = roles === null || roles.includes('runner')
   const admin = canSee(roles, 'settings')
@@ -56,19 +58,19 @@ export function ConnectionsView() {
     <Page>
       <PageHeader title="Connections" description="Let an agent act on your own account at another service, such as your files or your repositories." />
       {outcome && (
-        <p role={outcome.ok ? 'status' : 'alert'} style={{ margin: '0 24px 12px', fontSize: 13, color: outcome.ok ? 'var(--ds-success)' : 'var(--ds-error, #b00020)' }}>
+        <p role={outcome.ok ? 'status' : 'alert'} style={{ margin: isPhone ? '0 16px 12px' : '0 24px 12px', fontSize: 13, color: outcome.ok ? 'var(--ds-success)' : 'var(--ds-error, #b00020)' }}>
           {outcome.text}{' '}
-          <button type="button" style={linkBtn} onClick={() => setParams({}, { replace: true })}>Dismiss</button>
+          <button type="button" style={isPhone ? { ...linkBtn, minHeight: 44, padding: '0 6px' } : linkBtn} onClick={() => setParams({}, { replace: true })}>Dismiss</button>
         </p>
       )}
-      {error && <p role="alert" style={{ margin: '0 24px 12px', fontSize: 13, color: 'var(--ds-error, #b00020)' }}>{error}</p>}
-      {servers === null && <div role="status" style={{ padding: 24, color: ds.textMuted, fontSize: 13 }}>Loading connections…</div>}
+      {error && <p role="alert" style={{ margin: isPhone ? '0 16px 12px' : '0 24px 12px', fontSize: 13, color: 'var(--ds-error, #b00020)' }}>{error}</p>}
+      {servers === null && <div role="status" style={{ padding: isPhone ? 16 : 24, color: ds.textMuted, fontSize: 13 }}>Loading connections…</div>}
       {servers?.length === 0 && !error && (
         <EmptyState icon={ICON.tool} title="No services to connect yet">
           {admin ? 'Set a server to connection mode maintainer or invoker under Settings, Connections, and register its OAuth app.' : 'An administrator has not set up any service that uses your own account.'}
         </EmptyState>
       )}
-      <ul style={{ listStyle: 'none', margin: 0, padding: '0 24px', display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 760 }}>
+      <ul style={{ listStyle: 'none', margin: 0, padding: isPhone ? '0 16px 24px' : '0 24px', display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 760 }}>
         {servers?.map((m) => {
           const c = conns.find((x) => x.namespace === m.namespace && x.server === m.name)
           return (
@@ -106,6 +108,6 @@ export function ConnectionChip({ status }: { status: string }) {
 }
 
 const row = { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } as const
-const muted = { margin: 0, fontSize: 12, color: ds.textMuted } as const
-const card = { border: '1px solid var(--ds-border)', borderRadius: 8, padding: 12, display: 'flex', flexDirection: 'column', gap: 8 } as const
+const muted = { margin: 0, fontSize: 12, color: ds.textMuted, overflowWrap: 'anywhere' } as const
+const card = { border: '1px solid var(--ds-border)', borderRadius: 8, padding: 12, display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 } as const
 const linkBtn = { background: 'none', border: 'none', color: ds.accent, cursor: 'pointer', fontSize: 12 } as const

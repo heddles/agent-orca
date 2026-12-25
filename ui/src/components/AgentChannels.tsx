@@ -17,12 +17,14 @@ import { canWriteEvals, useRoles } from '../lib/access'
 import { ds, DESIGN } from '../lib/designSystem'
 import { Dialog } from '../lib/dialog'
 import { DSButton, DSChip } from '../lib/primitives'
+import { useViewport } from '../lib/viewport'
 import { Field, field } from './BuilderParts'
 import { CopyButton } from './AgentTriggers'
 import { AgentChatApps } from './AgentChatApps'
 import { ChannelSetup } from './ChannelSetup'
 
 export function AgentChannels({ namespace, name }: { namespace: string; name: string }) {
+  const { isPhone } = useViewport()
   const builder = canWriteEvals(useRoles())
   const [items, setItems] = useState<InboundConnection[] | null>(null)
   const [error, setError] = useState('')
@@ -66,7 +68,7 @@ export function AgentChannels({ namespace, name }: { namespace: string; name: st
   return (
     <>
     <AgentChatApps namespace={namespace} name={name} kinds={kinds} />
-    <section aria-label="Channels" style={s.wrap}>
+    <section aria-label="Channels" style={isPhone ? { ...s.wrap, padding: '12px 16px' } : s.wrap}>
       <p style={s.lead}>
         A channel lets people write to this agent where they already are. For email, people write to an address and the agent
         answers in the same conversation. Only the senders you list can start a run, and a message is only ever the agent’s

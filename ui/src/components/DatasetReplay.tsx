@@ -16,9 +16,10 @@ import { listWorkflows, type AgentWorkflowSummary, type WorkflowParameter } from
 import { ds } from '../lib/designSystem'
 import { Dialog } from '../lib/dialog'
 import { armWords, isActive, STATUS_VARIANT, STATUS_WORDS, usd, when } from '../lib/evalFormat'
-import { Section } from '../lib/layout'
+import { ScrollTable, Section } from '../lib/layout'
 import { DSButton, DSChip } from '../lib/primitives'
 import { experimentPath, experimentsListPath } from '../lib/routes'
+import { useViewport } from '../lib/viewport'
 import { Field, field } from './BuilderParts'
 import { table, td, th } from './EvalDatasets'
 
@@ -33,6 +34,7 @@ interface FormProps {
 }
 
 export function DatasetReplayForm({ dataset, workflowTemplate, onClose }: FormProps) {
+  const { isPhone } = useViewport()
   const navigate = useNavigate()
   const [datasets, setDatasets] = useState<EvalDataset[]>([])
   const [templates, setTemplates] = useState<AgentWorkflowSummary[]>([])
@@ -167,7 +169,7 @@ export function DatasetReplayForm({ dataset, workflowTemplate, onClose }: FormPr
           )}
         </Field>
       )}
-      <div style={s.grid}>
+      <div style={isPhone ? s.gridPhone : s.grid}>
         <Field label="Batch size (in flight)" help="Concurrent workflows kept running (1–50) until all cases finish.">
           {(p) => <input {...p} type="number" min={1} max={50} style={field.control} value={batchSize} onChange={(e) => setBatchSize(e.target.value)} />}
         </Field>
@@ -217,6 +219,7 @@ export function outcomesOf(rows: OutcomeRow[]): Record<string, string> | undefin
  * graders can check. Each row says which case reference that route stands for.
  */
 function DecisionOutcomesEditor({ rows, onChange }: { rows: OutcomeRow[]; onChange: (rows: OutcomeRow[]) => void }) {
+  const { isPhone } = useViewport()
   const set = (i: number, patch: Partial<OutcomeRow>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)))
   return (
     <fieldset style={s.fieldset}>
@@ -227,7 +230,7 @@ function DecisionOutcomesEditor({ rows, onChange }: { rows: OutcomeRow[]; onChan
         graders are not applied to the route. Unmapped routes fail.
       </p>
       {rows.map((r, i) => (
-        <div key={i} style={s.outcomeRow}>
+        <div key={i} style={isPhone ? s.outcomeRowPhone : s.outcomeRow}>
           <input
             aria-label={`Decision route ${i + 1}`}
             style={field.control}
@@ -336,44 +339,46 @@ export function DatasetRunsSection({
           </p>
         )
       ) : (
-        <table style={table} aria-label={title}>
-          <thead>
-            <tr>
-              <th style={th}>Run</th>
-              <th style={th}>Status</th>
-              <th style={th}>Target</th>
-              <th style={th}>Progress</th>
-              <th style={th}>Batch</th>
-              <th style={th}>Spent</th>
-              <th style={th}>Started</th>
-            </tr>
-          </thead>
-          <tbody>
-            {runs.slice(0, RUNS_PREVIEW).map((e) => {
-              const frac = e.resultsTotal > 0 ? Math.min(1, e.resultsDone / e.resultsTotal) : 0
-              return (
-                <tr key={e.id}>
-                  <td style={td}>
-                    <Link to={experimentPath(e.id)} style={s.link}>
-                      {e.name || `Run #${e.id}`}
-                    </Link>
-                  </td>
-                  <td style={td}>
-                    <DSChip size="sm" variant={STATUS_VARIANT[e.status]}>{STATUS_WORDS[e.status] ?? e.status}</DSChip>
-                  </td>
-                  <td style={td}>{e.arms.map((a, i) => <div key={i}>{armWords(a)}</div>)}</td>
-                  <td style={td}>
-                    <div>{e.resultsDone} of {e.resultsTotal}</div>
-                    <progress value={frac} max={1} style={{ width: 96, height: 6 }} />
-                  </td>
-                  <td style={td}>{e.concurrency ?? '-'}</td>
-                  <td style={td}>{usd(e.spentUsd)} / {usd(e.budgetUsd)}</td>
-                  <td style={td}>{when(e.startedAt ?? e.createdAt)}</td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+        <ScrollTable ariaLabel={title}>
+          <table style={table} aria-label={title}>
+            <thead>
+              <tr>
+                <th style={th}>Run</th>
+                <th style={th}>Status</th>
+                <th style={th}>Target</th>
+                <th style={th}>Progress</th>
+                <th style={th}>Batch</th>
+                <th style={th}>Spent</th>
+                <th style={th}>Started</th>
+              </tr>
+            </thead>
+            <tbody>
+              {runs.slice(0, RUNS_PREVIEW).map((e) => {
+                const frac = e.resultsTotal > 0 ? Math.min(1, e.resultsDone / e.resultsTotal) : 0
+                return (
+                  <tr key={e.id}>
+                    <td style={td}>
+                      <Link to={experimentPath(e.id)} style={s.link}>
+                        {e.name || `Run #${e.id}`}
+                      </Link>
+                    </td>
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                      <DSChip size="sm" variant={STATUS_VARIANT[e.status]}>{STATUS_WORDS[e.status] ?? e.status}</DSChip>
+                    </td>
+                    <td style={td}>{e.arms.map((a, i) => <div key={i}>{armWords(a)}</div>)}</td>
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                      <div>{e.resultsDone} of {e.resultsTotal}</div>
+                      <progress value={frac} max={1} style={{ width: 96, height: 6 }} />
+                    </td>
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}>{e.concurrency ?? '-'}</td>
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}>{usd(e.spentUsd)} / {usd(e.budgetUsd)}</td>
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}>{when(e.startedAt ?? e.createdAt)}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </ScrollTable>
       )}
     </Section>
   )
@@ -383,11 +388,13 @@ const s: Record<string, CSSProperties> = {
   form: { display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 640 },
   lead: { margin: 0, fontSize: 13, color: ds.textSecondary },
   grid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 },
-  row: { display: 'flex', gap: 8, alignItems: 'center' },
+  gridPhone: { display: 'grid', gridTemplateColumns: '1fr', gap: 10 },
+  row: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' },
   link: { color: ds.accent, fontWeight: 600, textDecoration: 'none' },
-  fieldset: { border: `1px solid ${ds.border}`, borderRadius: 6, padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6, margin: 0 },
+  fieldset: { border: `1px solid ${ds.border}`, borderRadius: 6, padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6, margin: 0, minWidth: 0 },
   legend: { fontSize: 13, fontWeight: 600, padding: '0 4px' },
   help: { margin: 0, fontSize: 12, color: ds.textSecondary },
   outcomeRow: { display: 'grid', gridTemplateColumns: '1fr auto 1fr auto', gap: 6, alignItems: 'center' },
+  outcomeRowPhone: { display: 'grid', gridTemplateColumns: '1fr', gap: 6, alignItems: 'stretch' },
   arrow: { fontSize: 12, color: ds.textMuted },
 }

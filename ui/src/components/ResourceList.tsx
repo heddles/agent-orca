@@ -18,6 +18,7 @@ import { PHASE_COLOR } from '../lib/phaseColors'
 import { DESIGN, ds } from '../lib/designSystem'
 import { Icon, ICON } from '../lib/icons'
 import { experimentsListPath } from '../lib/routes'
+import { useViewport } from '../lib/viewport'
 
 export type ResourceTab = 'runs' | 'deployments' | 'workflows' | 'agents' | 'tools' | 'mcpservers' | 'modelproviders' | 'knowledgebases' | 'modelselectors'
 
@@ -74,9 +75,15 @@ interface AccordionProps {
 }
 
 function Accordion({ label, count, color, open, onToggle, children }: AccordionProps) {
+  const { isPhone } = useViewport()
   return (
     <div style={s.accordion}>
-      <button style={s.accordionHeader} onClick={onToggle} aria-expanded={open} aria-controls={`accordion-body-${label}`}>
+      <button
+        style={isPhone ? { ...s.accordionHeader, minHeight: 44, padding: '8px 6px' } : s.accordionHeader}
+        onClick={onToggle}
+        aria-expanded={open}
+        aria-controls={`accordion-body-${label}`}
+      >
         <span style={{ ...s.groupDot, background: color }} />
         <span style={s.groupLabel}>{label}</span>
         <span style={s.groupCount}>{count}</span>
@@ -96,6 +103,7 @@ function useAccordionState(keys: string[]) {
 }
 
 export function ResourceList({ tab, namespace = 'default', selection, onSelect }: Props) {
+  const { isPhone } = useViewport()
   const [runs, setRuns] = useState<AgentRunSummary[]>([])
   const [deployments, setDeployments] = useState<AgentDeploymentSummary[]>([])
   const [workflows, setWorkflows] = useState<AgentWorkflowSummary[]>([])
@@ -159,6 +167,12 @@ export function ResourceList({ tab, namespace = 'default', selection, onSelect }
   }
 
   const q = filterText.trim().toLowerCase()
+  const itemStyle = (active: boolean) => ({
+    ...s.item,
+    ...(isPhone ? { minHeight: 44, padding: '10px 12px' } : {}),
+    ...(active ? s.itemActive : {}),
+  })
+
   const filterInput = (
     <div style={s.filterWrapper}>
       <Icon icon={ICON.search} size={12} style={s.filterIcon} ariaHidden={true} />
@@ -167,12 +181,12 @@ export function ResourceList({ tab, namespace = 'default', selection, onSelect }
         placeholder="Filter by name…"
         value={filterText}
         onChange={(e) => setFilterText((e.target as HTMLInputElement).value)}
-        style={s.filterInput}
+        style={isPhone ? { ...s.filterInput, minHeight: 44, padding: '8px 34px 8px 28px', fontSize: 16 } : s.filterInput}
       />
       {filterText && (
         <button
           type="button"
-          style={s.filterClear}
+          style={isPhone ? { ...s.filterClear, width: 32, height: 32 } : s.filterClear}
           onClick={() => setFilterText('')}
           aria-label="Clear filter"
           title="Clear filter"
@@ -209,7 +223,7 @@ export function ResourceList({ tab, namespace = 'default', selection, onSelect }
                   <button
                     key={run.name}
                     type="button"
-                    style={{ ...s.item, ...(active ? s.itemActive : {}) }}
+                    style={itemStyle(active)}
                     onClick={() => onSelect({ kind: 'run', name: run.name, namespace: run.namespace })}
                   >
                     <div style={s.itemName}>{run.name}</div>
@@ -254,7 +268,7 @@ export function ResourceList({ tab, namespace = 'default', selection, onSelect }
                   <button
                     key={dep.name}
                     type="button"
-                    style={{ ...s.item, ...(active ? s.itemActive : {}) }}
+                    style={itemStyle(active)}
                     onClick={() => onSelect({ kind: 'deployment', name: dep.name, namespace: dep.namespace })}
                   >
                     <div style={s.itemName}>{dep.name}</div>
@@ -282,7 +296,11 @@ export function ResourceList({ tab, namespace = 'default', selection, onSelect }
             key={m}
             type="button"
             aria-pressed={wfMode === m}
-            style={{ ...s.segment, ...(wfMode === m ? s.segmentActive : {}) }}
+            style={{
+              ...s.segment,
+              ...(isPhone ? { minHeight: 44, padding: '8px 10px', fontSize: 13 } : {}),
+              ...(wfMode === m ? s.segmentActive : {}),
+            }}
             onClick={() => { if (m !== wfMode) { setWorkflows([]); setWfMode(m) } }}
           >
             {m === 'workflow' ? 'Runs' : 'Templates'}
@@ -290,7 +308,10 @@ export function ResourceList({ tab, namespace = 'default', selection, onSelect }
         ))}
       </div>
       {/* Dataset runs on workflows are experiments: they live in one list, under Evaluate. */}
-      <Link to={experimentsListPath({ kind: 'workflow' })} style={s.experimentsLink}>
+      <Link
+        to={experimentsListPath({ kind: 'workflow' })}
+        style={isPhone ? { ...s.experimentsLink, minHeight: 44, display: 'inline-flex', alignItems: 'center', fontSize: 13 } : s.experimentsLink}
+      >
         Dataset runs and experiments →
       </Link>
     </>
@@ -308,7 +329,7 @@ export function ResourceList({ tab, namespace = 'default', selection, onSelect }
             <button
               key={wf.name}
               type="button"
-              style={{ ...s.item, ...(active ? s.itemActive : {}) }}
+              style={itemStyle(active)}
               onClick={() => onSelect({ kind: 'workflow', name: wf.name, namespace: wf.namespace })}
             >
               <div style={s.itemName}>{wf.name}</div>
@@ -344,7 +365,7 @@ export function ResourceList({ tab, namespace = 'default', selection, onSelect }
                 <button
                   key={wf.name}
                   type="button"
-                  style={{ ...s.item, ...(active ? s.itemActive : {}) }}
+                  style={itemStyle(active)}
                   onClick={() => onSelect({ kind: 'workflow', name: wf.name, namespace: wf.namespace })}
                 >
                   <div style={s.itemName}>{wf.name}</div>

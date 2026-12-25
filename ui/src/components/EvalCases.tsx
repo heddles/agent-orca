@@ -7,7 +7,7 @@ import {
 import { Dialog } from '../lib/dialog'
 import { ds } from '../lib/designSystem'
 import { ICON } from '../lib/icons'
-import { EmptyState, Section } from '../lib/layout'
+import { EmptyState, ScrollTable, Section } from '../lib/layout'
 import { DSButton, DSChip } from '../lib/primitives'
 import { Field, field } from './BuilderParts'
 import { actionsRow, table, td, th } from './EvalDatasets'
@@ -68,32 +68,34 @@ export function EvalCases({ datasetId, caseCount, writable, onChanged }: {
           </EmptyState>
         )
       ) : (
-        <table style={table}>
-          <thead>
-            <tr>
-              <th style={th}>Input</th><th style={th}>Expected</th><th style={th}>Tags</th><th style={th}>Weight</th>
-              {writable && <th style={th}><span style={{ position: 'absolute', left: -9999 }}>Actions</span></th>}
-            </tr>
-          </thead>
-          <tbody>
-            {cases.map((c) => (
-              <tr key={c.id}>
-                <td style={td}>{c.input}{c.redacted && <> <DSChip size="sm" variant="info">Redacted</DSChip></>}</td>
-                <td style={td}>
-                  {c.reference ? <>{c.reference} <DSChip size="sm" variant="neutral">{KIND_LABEL[c.referenceKind] ?? c.referenceKind}</DSChip></> : '-'}
-                </td>
-                <td style={td}>{c.tags.length ? c.tags.map((t) => <DSChip key={t} size="sm" variant="neutral">{t}</DSChip>) : '-'}</td>
-                <td style={td}>{c.weight}</td>
-                {writable && (
-                  <td style={{ ...td, whiteSpace: 'nowrap' }}>
-                    <DSButton size="sm" aria-label={`Edit case ${c.id}`} onClick={() => setDialog({ edit: c })}>Edit</DSButton>{' '}
-                    <DSButton size="sm" variant="danger" aria-label={`Delete case ${c.id}`} onClick={() => setRemoving(c)}>Delete</DSButton>
-                  </td>
-                )}
+        <ScrollTable ariaLabel="Cases">
+          <table style={table}>
+            <thead>
+              <tr>
+                <th style={th}>Input</th><th style={th}>Expected</th><th style={th}>Tags</th><th style={th}>Weight</th>
+                {writable && <th style={th}><span style={{ position: 'absolute', left: -9999 }}>Actions</span></th>}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {cases.map((c) => (
+                <tr key={c.id}>
+                  <td style={{ ...td, minWidth: 160 }}>{c.input}{c.redacted && <> <DSChip size="sm" variant="info">Redacted</DSChip></>}</td>
+                  <td style={{ ...td, minWidth: 140 }}>
+                    {c.reference ? <>{c.reference} <DSChip size="sm" variant="neutral">{KIND_LABEL[c.referenceKind] ?? c.referenceKind}</DSChip></> : '-'}
+                  </td>
+                  <td style={td}>{c.tags.length ? c.tags.map((t) => <DSChip key={t} size="sm" variant="neutral">{t}</DSChip>) : '-'}</td>
+                  <td style={{ ...td, whiteSpace: 'nowrap' }}>{c.weight}</td>
+                  {writable && (
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                      <DSButton size="sm" aria-label={`Edit case ${c.id}`} onClick={() => setDialog({ edit: c })}>Edit</DSButton>{' '}
+                      <DSButton size="sm" variant="danger" aria-label={`Delete case ${c.id}`} onClick={() => setRemoving(c)}>Delete</DSButton>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </ScrollTable>
       )}
       {next && <div style={{ marginTop: 8 }}><DSButton size="sm" onClick={more}>Show more cases</DSButton></div>}
       {dialog && <CaseDialog datasetId={datasetId} edit={dialog.edit} onClose={() => setDialog(null)} onSaved={changed} />}

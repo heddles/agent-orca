@@ -7,10 +7,11 @@ import {
 import { Dialog } from '../lib/dialog'
 import { ds } from '../lib/designSystem'
 import { ICON } from '../lib/icons'
-import { EmptyState, Section } from '../lib/layout'
+import { EmptyState, ScrollTable, Section } from '../lib/layout'
 import { DSButton, DSChip } from '../lib/primitives'
 import { configFromForm, emptyGraderForm, formFromConfig, KIND_INFO, NORMALIZERS, summarizeGrader, type GraderForm } from '../lib/graderForm'
 import { DESIGN } from '../lib/designSystem'
+import { useViewport } from '../lib/viewport'
 import { Field, field } from './BuilderParts'
 import { actionsRow, table, td, th } from './EvalDatasets'
 
@@ -53,30 +54,32 @@ export function EvalGraders({ datasetId, writable, canGrade }: { datasetId: numb
             </EmptyState>
           )
         ) : (
-          <table style={table}>
-            <thead>
-              <tr>
-                <th style={th}>Name</th><th style={th}>Check</th><th style={th}>Weight</th><th style={th}>Required</th>
-                {writable && <th style={th}><span style={{ position: 'absolute', left: -9999 }}>Actions</span></th>}
-              </tr>
-            </thead>
-            <tbody>
-              {graders.map((g) => (
-                <tr key={g.id}>
-                  <td style={td}>{g.name}</td>
-                  <td style={td}><strong>{KIND_INFO[g.kind]?.label ?? g.kind}</strong><div style={{ fontSize: 12, color: ds.textSecondary }}>{summarizeGrader(g.kind, g.config)}</div></td>
-                  <td style={td}>{g.weight}</td>
-                  <td style={td}>{g.required ? <DSChip size="sm" variant="warning">Required</DSChip> : 'No'}</td>
-                  {writable && (
-                    <td style={{ ...td, whiteSpace: 'nowrap' }}>
-                      <DSButton size="sm" aria-label={`Edit grader ${g.name}`} onClick={() => setDialog({ edit: g })}>Edit</DSButton>{' '}
-                      <DSButton size="sm" variant="danger" aria-label={`Delete grader ${g.name}`} onClick={() => setRemoving(g)}>Delete</DSButton>
-                    </td>
-                  )}
+          <ScrollTable ariaLabel="Graders">
+            <table style={table}>
+              <thead>
+                <tr>
+                  <th style={th}>Name</th><th style={th}>Check</th><th style={th}>Weight</th><th style={th}>Required</th>
+                  {writable && <th style={th}><span style={{ position: 'absolute', left: -9999 }}>Actions</span></th>}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {graders.map((g) => (
+                  <tr key={g.id}>
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}>{g.name}</td>
+                    <td style={{ ...td, minWidth: 160 }}><strong>{KIND_INFO[g.kind]?.label ?? g.kind}</strong><div style={{ fontSize: 12, color: ds.textSecondary }}>{summarizeGrader(g.kind, g.config)}</div></td>
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}>{g.weight}</td>
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}>{g.required ? <DSChip size="sm" variant="warning">Required</DSChip> : 'No'}</td>
+                    {writable && (
+                      <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                        <DSButton size="sm" aria-label={`Edit grader ${g.name}`} onClick={() => setDialog({ edit: g })}>Edit</DSButton>{' '}
+                        <DSButton size="sm" variant="danger" aria-label={`Delete grader ${g.name}`} onClick={() => setRemoving(g)}>Delete</DSButton>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </ScrollTable>
         )}
         {dialog && <GraderDialog datasetId={datasetId} edit={dialog.edit} onClose={() => setDialog(null)} onSaved={changed} />}
         {removing && <RemoveGraderDialog datasetId={datasetId} grader={removing} onClose={() => setRemoving(null)} onRemoved={changed} />}
@@ -288,6 +291,7 @@ function RemoveGraderDialog({ datasetId, grader, onClose, onRemoved }: { dataset
 
 /** Grades pasted output with every grader of the dataset, to see how they behave. */
 function TryGrader({ datasetId, canGrade, graderCount }: { datasetId: number; canGrade: boolean; graderCount: number }) {
+  const { isPhone } = useViewport()
   const [output, setOutput] = useState('')
   const [reference, setReference] = useState('')
   const [tools, setTools] = useState('')
@@ -340,7 +344,7 @@ function TryGrader({ datasetId, canGrade, graderCount }: { datasetId: number; ca
         <Field label="Tools called (optional)" help="Names separated by commas.">
           {(p) => <input {...p} style={field.control} value={tools} onChange={(e) => setTools(e.target.value)} />}
         </Field>
-        <div style={{ display: 'flex', gap: 12 }}>
+        <div style={isPhone ? { display: 'flex', flexDirection: 'column', gap: 10 } : { display: 'flex', gap: 12 }}>
           <Field label="Cost in US dollars (optional)" error={numBad(cost) ? 'Enter a number, 0 or more.' : ''}>
             {(p) => <input {...p} type="number" step="any" style={field.control} value={cost} onChange={(e) => setCost(e.target.value)} />}
           </Field>
@@ -368,25 +372,27 @@ function TryGrader({ datasetId, canGrade, graderCount }: { datasetId: number; ca
               ? <DSChip variant="warning">Abstains</DSChip>
               : <DSChip variant={result.casePass ? 'success' : 'error'}>{result.casePass ? 'Passes' : 'Fails'}</DSChip>}
           </p>
-          <table style={table}>
-            <thead><tr><th style={th}>Grader</th><th style={th}>Result</th><th style={th}>Score</th><th style={th}>Detail</th></tr></thead>
-            <tbody>
-              {result.grades.map((g) => (
-                <tr key={g.graderId}>
-                  <td style={td}>{g.grader}</td>
-                  <td style={td}>
-                    {g.abstained
-                      ? <DSChip size="sm" variant="warning">Abstained</DSChip>
-                      : g.notGraded
-                      ? <DSChip size="sm" variant="warning">Not graded</DSChip>
-                      : <DSChip size="sm" variant={g.pass ? 'success' : 'error'}>{g.pass ? 'Pass' : 'Fail'}</DSChip>}
-                  </td>
-                  <td style={td}>{g.score}</td>
-                  <td style={td}>{g.detail}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <ScrollTable ariaLabel="Grader scores">
+            <table style={table}>
+              <thead><tr><th style={th}>Grader</th><th style={th}>Result</th><th style={th}>Score</th><th style={th}>Detail</th></tr></thead>
+              <tbody>
+                {result.grades.map((g) => (
+                  <tr key={g.graderId}>
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}>{g.grader}</td>
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                      {g.abstained
+                        ? <DSChip size="sm" variant="warning">Abstained</DSChip>
+                        : g.notGraded
+                        ? <DSChip size="sm" variant="warning">Not graded</DSChip>
+                        : <DSChip size="sm" variant={g.pass ? 'success' : 'error'}>{g.pass ? 'Pass' : 'Fail'}</DSChip>}
+                    </td>
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}>{g.score}</td>
+                    <td style={{ ...td, minWidth: 160 }}>{g.detail}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </ScrollTable>
         </div>
       )}
     </Section>

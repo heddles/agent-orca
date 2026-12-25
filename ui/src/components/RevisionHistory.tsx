@@ -11,10 +11,12 @@ import {
 } from '../api/revisions'
 import { DESIGN, ds } from '../lib/designSystem'
 import { Dialog } from '../lib/dialog'
+import { ScrollTable } from '../lib/layout'
 import { diffLines } from '../lib/lineDiff'
 import { DSButton } from '../lib/primitives'
 import { agentChanges, FIELDS, fieldValues, yamlOf, type FieldChange } from '../lib/revisionDiff'
 import { formFromObject } from '../lib/agentForm'
+import { useViewport } from '../lib/viewport'
 import { field } from './BuilderParts'
 
 const PAGE_SIZE = 20
@@ -98,6 +100,7 @@ function messageOf(e: unknown): string {
 export function RevisionHistory({
   kind, namespace, name, isAgent, refreshKey, live, canRestore, readOnlyNote, dirty, onLoaded, onRestored, onReload,
 }: Props) {
+  const { isPhone } = useViewport()
   const [items, setItems] = useState<RevisionSummary[]>([])
   const [next, setNext] = useState('')
   const [list, setList] = useState<ListState>({ state: 'loading' })
@@ -195,14 +198,23 @@ export function RevisionHistory({
       )}
 
       {list.state === 'ready' && items.length > 0 && (
-        <div style={st.columns}>
-          <div style={st.listCol}>
+        <div style={isPhone ? st.columnsPhone : st.columns}>
+          <div style={isPhone ? st.listColPhone : st.listCol}>
             <ol aria-label="Versions, newest first" style={st.list}>
               {items.map((r) => {
                 const on = r.revision === selected
                 return (
                   <li key={r.revision}>
-                    <button type="button" aria-current={on ? 'true' : undefined} onClick={() => select(r.revision)} style={{ ...st.row, border: `1px solid ${on ? ds.accent : 'var(--ds-border)'}` }}>
+                    <button
+                      type="button"
+                      aria-current={on ? 'true' : undefined}
+                      onClick={() => select(r.revision)}
+                      style={{
+                        ...st.row,
+                        ...(isPhone ? { minHeight: 44, padding: '10px 12px' } : {}),
+                        border: `1px solid ${on ? ds.accent : 'var(--ds-border)'}`,
+                      }}
+                    >
                       <span style={{ fontWeight: 600 }}>Version {r.revision}</span>
                       <span style={st.meta}>
                         {r.userId} · <Time iso={r.createdAt} />
@@ -221,7 +233,7 @@ export function RevisionHistory({
             {more.error && <p role="alert" style={field.error}>{more.error}</p>}
           </div>
 
-          <div style={st.detailCol}>
+          <div style={isPhone ? st.detailColPhone : st.detailCol}>
             {selected === null && !compare && <p style={field.help}>Choose a version to see what the agent was then, or to compare it with another.</p>}
 
             {selected !== null && (
@@ -316,16 +328,17 @@ function VersionView({ revision, detail, error, isAgent, isLatest, canRestore, o
 
 /** What the agent was at a version, in the form's own words. */
 export function AgentSummary({ obj }: { obj: KubeObject }) {
+  const { isPhone } = useViewport()
   const f = formFromObject(obj)
   return (
-    <dl style={st.dl}>
-      <dt style={st.dt}>Name</dt>
+    <dl style={isPhone ? st.dlPhone : st.dl}>
+      <dt style={isPhone ? st.dtPhone : st.dt}>Name</dt>
       <dd style={st.dd}>{f.name || 'Not set'}</dd>
       {FIELDS.map(({ key, label }) => {
         const v = fieldValues(f, key)
         return (
           <div key={key} style={{ display: 'contents' }}>
-            <dt style={st.dt}>{label}</dt>
+            <dt style={isPhone ? { ...st.dtPhone, marginTop: 8 } : st.dt}>{label}</dt>
             <dd style={st.dd}>
               {v.length === 0 ? <span style={{ color: ds.textMuted }}>None</span>
                 : key === 'instructions' ? <span style={{ whiteSpace: 'pre-wrap' }}>{v[0]}</span>
@@ -395,50 +408,53 @@ function CompareView({ items, compare, onChange, onClose, isAgent, asYAML, onTog
 }
 
 function FieldCompare({ changes, beforeLabel, afterLabel }: { changes: FieldChange[]; beforeLabel: string; afterLabel: string }) {
+  const { isPhone } = useViewport()
   const changed = changes.filter((c) => c.changed).length
   return (
     <>
       <p role="status" style={{ ...field.help, margin: 0 }}>
         {changed === 0 ? 'No differences between these two versions.' : `${changed} ${changed === 1 ? 'field' : 'fields'} changed.`}
       </p>
-      <table style={st.table}>
-        <thead>
-          <tr>
-            <th scope="col" style={st.th}>Field</th>
-            <th scope="col" style={st.th}>{beforeLabel}</th>
-            <th scope="col" style={st.th}>{afterLabel}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {changes.map((c) => {
-            const added = c.after.filter((v) => !c.before.includes(v))
-            const removed = c.before.filter((v) => !c.after.includes(v))
-            const multi = c.key === 'connections' || c.key === 'knowledgeBases' || c.key === 'exampleInputs'
-            const cell = (vals: string[], mark: string[], sign: string, word: string) => (
-              vals.length === 0 ? <span style={{ color: ds.textMuted }}>None</span>
-                : multi ? (
-                  <ul style={st.ul}>
-                    {vals.map((v, i) => (
-                      <li key={`${v}-${i}`}>
-                        {c.changed && mark.includes(v) ? <><span aria-hidden="true">{sign} </span><span style={srOnly}>{word}: </span><strong>{v}</strong></> : v}
-                      </li>
-                    ))}
-                  </ul>
-                ) : <span style={{ whiteSpace: 'pre-wrap' }}>{vals.join('\n')}</span>
-            )
-            return (
-              <tr key={c.key} style={c.changed ? { background: 'rgba(210,153,34,0.14)' } : undefined}>
-                <th scope="row" style={st.th2}>
-                  {c.label}
-                  <div style={{ fontWeight: 400, fontSize: 11, color: c.changed ? ds.textPrimary : ds.textMuted }}>{c.changed ? 'Changed' : 'Unchanged'}</div>
-                </th>
-                <td style={st.td}>{cell(c.before, removed, '-', 'Removed')}</td>
-                <td style={st.td}>{cell(c.after, added, '+', 'Added')}</td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
+      <ScrollTable ariaLabel="Version differences">
+        <table style={isPhone ? { ...st.table, minWidth: 440 } : st.table}>
+          <thead>
+            <tr>
+              <th scope="col" style={st.th}>Field</th>
+              <th scope="col" style={st.th}>{beforeLabel}</th>
+              <th scope="col" style={st.th}>{afterLabel}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {changes.map((c) => {
+              const added = c.after.filter((v) => !c.before.includes(v))
+              const removed = c.before.filter((v) => !c.after.includes(v))
+              const multi = c.key === 'connections' || c.key === 'knowledgeBases' || c.key === 'exampleInputs'
+              const cell = (vals: string[], mark: string[], sign: string, word: string) => (
+                vals.length === 0 ? <span style={{ color: ds.textMuted }}>None</span>
+                  : multi ? (
+                    <ul style={st.ul}>
+                      {vals.map((v, i) => (
+                        <li key={`${v}-${i}`}>
+                          {c.changed && mark.includes(v) ? <><span aria-hidden="true">{sign} </span><span style={srOnly}>{word}: </span><strong>{v}</strong></> : v}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : <span style={{ whiteSpace: 'pre-wrap' }}>{vals.join('\n')}</span>
+              )
+              return (
+                <tr key={c.key} style={c.changed ? { background: 'rgba(210,153,34,0.14)' } : undefined}>
+                  <th scope="row" style={st.th2}>
+                    {c.label}
+                    <div style={{ fontWeight: 400, fontSize: 11, color: c.changed ? ds.textPrimary : ds.textMuted }}>{c.changed ? 'Changed' : 'Unchanged'}</div>
+                  </th>
+                  <td style={st.td}>{cell(c.before, removed, '-', 'Removed')}</td>
+                  <td style={st.td}>{cell(c.after, added, '+', 'Added')}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </ScrollTable>
     </>
   )
 }
@@ -530,26 +546,31 @@ function RestoreDialog({ n, latest, dirty, resourceVersion, onClose, onReload, r
 const srOnly: CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }
 
 const st: Record<string, CSSProperties> = {
-  wrap: { display: 'flex', flexDirection: 'column', gap: 10 },
+  wrap: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 },
   h2: { margin: 0, fontSize: 16, fontWeight: 600, color: ds.textPrimary },
   h3: { margin: 0, fontSize: 14, fontWeight: 600, color: ds.textPrimary },
   columns: { display: 'flex', gap: 24, alignItems: 'flex-start', flexWrap: 'wrap' },
+  columnsPhone: { display: 'flex', flexDirection: 'column', gap: 16, alignItems: 'stretch' },
   listCol: { flex: '1 1 280px', maxWidth: 380, display: 'flex', flexDirection: 'column', gap: 8 },
+  listColPhone: { width: '100%', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 },
   detailCol: { flex: '3 1 420px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 },
+  detailColPhone: { width: '100%', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 },
   list: { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 6 },
   row: {
     width: '100%', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 2, padding: '8px 10px', cursor: 'pointer',
     background: ds.surface, color: ds.textPrimary, border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.md, font: 'inherit',
   },
   meta: { fontSize: 12, color: ds.textSecondary },
-  panel: { display: 'flex', flexDirection: 'column', gap: 8, padding: 14, background: ds.surface, border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.xl },
+  panel: { display: 'flex', flexDirection: 'column', gap: 8, padding: 14, background: ds.surface, border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.xl, minWidth: 0 },
   dl: { margin: 0, display: 'grid', gridTemplateColumns: 'minmax(110px, 160px) 1fr', gap: '6px 12px', fontSize: 13 },
+  dlPhone: { margin: 0, display: 'grid', gridTemplateColumns: '1fr', rowGap: 2, fontSize: 13 },
   dt: { fontWeight: 600, color: ds.textSecondary },
+  dtPhone: { fontSize: 11, fontWeight: 600, color: ds.textSecondary, textTransform: 'uppercase', letterSpacing: '0.04em' },
   dd: { margin: 0, minWidth: 0, overflowWrap: 'anywhere' },
   ul: { margin: 0, paddingLeft: 18 },
-  pre: { margin: 0, padding: 10, fontFamily: DESIGN.font.mono, fontSize: 12, overflow: 'auto', maxHeight: 480, border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.md },
+  pre: { margin: 0, padding: 10, fontFamily: DESIGN.font.mono, fontSize: 12, overflow: 'auto', maxHeight: 480, maxWidth: '100%', border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.md },
   table: { borderCollapse: 'collapse', width: '100%', fontSize: 13 },
-  th: { textAlign: 'left', padding: '6px 8px', borderBottom: '1px solid var(--ds-border)', color: ds.textSecondary, fontSize: 12 },
+  th: { textAlign: 'left', padding: '6px 8px', borderBottom: '1px solid var(--ds-border)', color: ds.textSecondary, fontSize: 12, whiteSpace: 'nowrap' },
   th2: { textAlign: 'left', verticalAlign: 'top', padding: '6px 8px', borderBottom: '1px solid var(--ds-border)', fontWeight: 600, width: 130 },
   td: { verticalAlign: 'top', padding: '6px 8px', borderBottom: '1px solid var(--ds-border)', overflowWrap: 'anywhere' },
 }

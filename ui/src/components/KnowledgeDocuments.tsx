@@ -102,7 +102,7 @@ export function KnowledgeDocuments({ namespace, items }: { namespace: string; it
           ) : (
             <ul aria-label="Documents" style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: ds.textPrimary }}>
               {docs.documents.map((d) => (
-                <li key={d.name}>
+                <li key={d.name} style={{ overflowWrap: 'anywhere' }}>
                   {d.name} <span style={{ color: ds.textSecondary }}>({kb(d.bytes)})</span>{' '}
                   {editable && (
                     <DSButton type="button" variant="ghost" size="sm" disabled={busy} aria-label={`Remove ${d.name}`}
@@ -120,9 +120,9 @@ export function KnowledgeDocuments({ namespace, items }: { namespace: string; it
                 Up to {docs.limits.maxDocs} documents of {kb(docs.limits.maxDocBytes)} each, {kb(docs.limits.maxTotalBytes)} in all. Do not add anything
                 that people who use this agent should not see: what is in a document can be quoted in answers.
               </p>
-              <div>
-                <label style={field.label} htmlFor="kb-files">Choose files</label>{' '}
-                <input id="kb-files" ref={fileRef} type="file" multiple accept={accept} disabled={busy} onChange={(e) => { void onFiles(e.target.files) }} />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+                <label style={field.label} htmlFor="kb-files">Choose files</label>
+                <input id="kb-files" ref={fileRef} type="file" multiple accept={accept} disabled={busy} style={{ maxWidth: '100%', width: '100%' }} onChange={(e) => { void onFiles(e.target.files) }} />
               </div>
               <Field label="Or paste text: file name" help="For example returns-policy.md">
                 {(p) => <input {...p} style={field.control} value={pasteName} disabled={busy} onChange={(e) => setPasteName(e.target.value)} />}

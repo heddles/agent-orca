@@ -22,6 +22,7 @@ import { DSButton, DSChip } from '../lib/primitives'
 import { ICON } from '../lib/icons'
 import { parseYAML, stringifyYAML } from '../lib/yaml'
 import { publishedAgentPath, ROUTES, buildPath } from '../lib/routes'
+import { useViewport } from '../lib/viewport'
 import { RevisionHistory } from './RevisionHistory'
 import { BuilderTestPanel } from './BuilderTestPanel'
 import { BuilderCheckPanel } from './BuilderCheckPanel'
@@ -73,6 +74,7 @@ interface Props {
 export function AgentBuilder({ namespace, name }: Props) {
   const isNew = !name
   const navigate = useNavigate()
+  const { isPhone } = useViewport()
   const { workspaces, primary, loaded: workspacesLoaded, roles } = useWorkspaces()
   const [params, setParams] = useSearchParams()
   type Tab = 'edit' | 'history' | 'quality'
@@ -410,14 +412,23 @@ export function AgentBuilder({ namespace, name }: Props) {
 
   return (
     <Page>
-      <nav aria-label="Breadcrumb" style={{ padding: '10px 24px 0', fontSize: 12 }}>
-        <Link to={ROUTES.build} style={{ color: ds.accent, textDecoration: 'none' }}>Build</Link>
+      <nav
+        aria-label="Breadcrumb"
+        style={isPhone ? { padding: '2px 16px 0', fontSize: 13, display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' } : { padding: '10px 24px 0', fontSize: 12 }}
+      >
+        <Link
+          to={ROUTES.build}
+          style={isPhone ? { color: ds.accent, textDecoration: 'none', minHeight: 44, display: 'inline-flex', alignItems: 'center', padding: '0 4px', fontWeight: 500 } : { color: ds.accent, textDecoration: 'none' }}
+        >
+          Build
+        </Link>
         <span style={{ color: ds.textMuted }}> / </span>
-        <span style={{ color: ds.textSecondary }}>{isNew ? 'New agent' : name}</span>
+        <span style={{ color: ds.textSecondary, overflowWrap: 'anywhere' }}>{isNew ? 'New agent' : name}</span>
       </nav>
       <PageHeader
         title={isNew ? 'New agent' : (name ?? '')}
         description={isNew ? 'Describe what the agent should do. You can try it before anyone else uses it.' : 'Change what this agent does, then save and try it.'}
+        compactOnMobile
         actions={
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             {latestVersion !== null && <DSChip size="sm" variant="neutral">Version {latestVersion}</DSChip>}
@@ -427,7 +438,7 @@ export function AgentBuilder({ namespace, name }: Props) {
         }
       />
 
-      <div style={s.body}>
+      <div style={isPhone ? { ...s.body, padding: '8px 16px 24px' } : s.body}>
         {banner && (
           <div role="status" style={{ ...s.banner, border: `1px solid ${ds.warning}` }}>
             <strong>{banner}</strong>
@@ -463,7 +474,12 @@ export function AgentBuilder({ namespace, name }: Props) {
         <div role="status" aria-live="polite" style={{ fontSize: 12, color: ds.textSecondary, minHeight: 16 }}>{notice}</div>
 
         {!isNew && (
-          <div role="tablist" aria-label="Agent sections" style={{ display: 'flex', gap: 4, borderBottom: '1px solid var(--ds-border)' }}>
+          <div
+            role="tablist"
+            aria-label="Agent sections"
+            className="ao-scroll-x"
+            style={{ display: 'flex', flexWrap: 'nowrap', gap: 4, borderBottom: '1px solid var(--ds-border)', maxWidth: '100%' }}
+          >
             {(['edit', 'history', 'quality'] as const).map((t) => (
               <button
                 key={t} type="button" role="tab" id={`tab-${t}`} aria-selected={tab === t} aria-controls={`panel-${t}`}
@@ -476,7 +492,18 @@ export function AgentBuilder({ namespace, name }: Props) {
                   setTab(next)
                   document.getElementById(`tab-${next}`)?.focus()
                 }}
-                style={{ ...toggleBtn(false), padding: '8px 14px', fontSize: 13, background: 'transparent', color: tab === t ? ds.textPrimary : ds.textSecondary, borderBottom: `2px solid ${tab === t ? ds.accent : 'transparent'}`, fontWeight: tab === t ? 600 : 400 }}
+                style={{
+                  ...toggleBtn(false),
+                  padding: isPhone ? '10px 14px' : '8px 14px',
+                  minHeight: isPhone ? 44 : undefined,
+                  fontSize: 13,
+                  flexShrink: 0,
+                  whiteSpace: 'nowrap',
+                  background: 'transparent',
+                  color: tab === t ? ds.textPrimary : ds.textSecondary,
+                  borderBottom: `2px solid ${tab === t ? ds.accent : 'transparent'}`,
+                  fontWeight: tab === t ? 600 : 400,
+                }}
               >
                 {t === 'edit' ? 'Edit' : t === 'history' ? 'History' : 'Quality'}
               </button>
@@ -508,12 +535,18 @@ export function AgentBuilder({ namespace, name }: Props) {
           </div>
         )}
 
-        <div style={tab === 'edit' ? s.columns : { display: 'none' }} role={isNew ? undefined : 'tabpanel'} id="panel-edit" aria-labelledby={isNew ? undefined : 'tab-edit'} hidden={tab !== 'edit'}>
-          <div style={s.main}>
+        <div
+          style={tab === 'edit' ? (isPhone ? s.columnsPhone : s.columns) : { display: 'none' }}
+          role={isNew ? undefined : 'tabpanel'}
+          id="panel-edit"
+          aria-labelledby={isNew ? undefined : 'tab-edit'}
+          hidden={tab !== 'edit'}
+        >
+          <div style={isPhone ? s.mainPhone : s.main}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
               <div role="group" aria-label="View" style={s.toggle}>
-                <button type="button" aria-pressed={mode === 'form'} style={toggleBtn(mode === 'form')} disabled={mode === 'yaml' && !!yamlError} title={yamlError ? 'Fix the YAML first' : undefined} onClick={() => setMode('form')}>Form</button>
-                <button type="button" aria-pressed={mode === 'yaml'} style={toggleBtn(mode === 'yaml')} onClick={showYAML}>YAML</button>
+                <button type="button" aria-pressed={mode === 'form'} style={toggleBtn(mode === 'form', isPhone)} disabled={mode === 'yaml' && !!yamlError} title={yamlError ? 'Fix the YAML first' : undefined} onClick={() => setMode('form')}>Form</button>
+                <button type="button" aria-pressed={mode === 'yaml'} style={toggleBtn(mode === 'yaml', isPhone)} onClick={showYAML}>YAML</button>
               </div>
               {!readOnly && savedExists && (
                 <>
@@ -535,7 +568,7 @@ export function AgentBuilder({ namespace, name }: Props) {
                   onChange={(e) => onYAMLChange(e.target.value)}
                   aria-invalid={yamlError ? true : undefined}
                   aria-describedby={yamlError ? 'agent-yaml-error' : undefined}
-                  style={{ ...field.control, fontFamily: DESIGN.font.mono, minHeight: 460, resize: 'vertical' }}
+                  style={{ ...field.control, fontFamily: DESIGN.font.mono, minHeight: isPhone ? 280 : 460, resize: 'vertical' }}
                 />
                 {yamlError && <p id="agent-yaml-error" role="alert" style={field.error}>{yamlError}</p>}
               </div>
@@ -670,7 +703,7 @@ export function AgentBuilder({ namespace, name }: Props) {
             )}
           </div>
 
-          <aside aria-label="Check and test" style={s.side}>
+          <aside aria-label="Check and test" style={isPhone ? s.sidePhone : s.side}>
             <div role="status" aria-live="polite" style={s.check2}>
               {dryText && <p style={{ ...field.help, margin: 0 }}>{dryText}</p>}
               {dry.state === 'invalid' && (
@@ -764,6 +797,7 @@ function extraSelected(selected: string[], options: BuilderOptions | null, keys:
 function CheckGroup({ legend, items, selected, onToggle, empty }: {
   legend: string; items: OptionItem[] | undefined; selected: string[]; onToggle: (name: string) => void; empty: string
 }) {
+  const { isPhone } = useViewport()
   return (
     <fieldset style={{ border: 'none', margin: 0, padding: 0, minInlineSize: 0 }}>
       <legend style={{ ...field.label, padding: 0, marginBottom: 6 }}>{legend}</legend>
@@ -776,11 +810,18 @@ function CheckGroup({ legend, items, selected, onToggle, empty }: {
           {items.map((it) => {
             const on = selected.includes(it.name)
             return (
-              <label key={`${it.namespace}/${it.name}`} style={{ ...s.optionCard, border: `1px solid ${on ? ds.accent : 'var(--ds-border)'}` }}>
-                <input type="checkbox" checked={on} onChange={() => onToggle(it.name)} />
-                <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                  <span style={{ fontSize: 13, fontWeight: 600 }}>{it.name}</span>
-                  {it.description && <span style={field.help}>{it.description}</span>}
+              <label
+                key={`${it.namespace}/${it.name}`}
+                style={{
+                  ...s.optionCard,
+                  ...(isPhone ? { minHeight: 44 } : {}),
+                  border: `1px solid ${on ? ds.accent : 'var(--ds-border)'}`,
+                }}
+              >
+                <input type="checkbox" checked={on} onChange={() => onToggle(it.name)} style={{ flexShrink: 0, marginTop: 2 }} />
+                <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                  <span style={{ fontSize: 13, fontWeight: 600, overflowWrap: 'anywhere' }}>{it.name}</span>
+                  {it.description && <span style={{ ...field.help, overflowWrap: 'anywhere' }}>{it.description}</span>}
                 </span>
               </label>
             )
@@ -791,30 +832,38 @@ function CheckGroup({ legend, items, selected, onToggle, empty }: {
   )
 }
 
-function toggleBtn(active: boolean): CSSProperties {
+function toggleBtn(active: boolean, isPhone = false): CSSProperties {
   return {
-    padding: '5px 14px', fontSize: 12, cursor: 'pointer', border: 'none',
-    background: active ? ds.accent : 'transparent', color: active ? '#fff' : ds.textSecondary,
+    padding: isPhone ? '10px 16px' : '5px 14px',
+    minHeight: isPhone ? 44 : undefined,
+    fontSize: isPhone ? 13 : 12,
+    cursor: 'pointer',
+    border: 'none',
+    background: active ? ds.accent : 'transparent',
+    color: active ? '#fff' : ds.textSecondary,
   }
 }
 
 const s: Record<string, CSSProperties> = {
   body: { padding: '8px 24px 24px', display: 'flex', flexDirection: 'column', gap: 10 },
   columns: { display: 'flex', gap: 24, alignItems: 'flex-start', flexWrap: 'wrap' },
+  columnsPhone: { display: 'flex', flexDirection: 'column', gap: 16, alignItems: 'stretch' },
   main: { flex: '1 1 480px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 },
+  mainPhone: { width: '100%', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 },
   side: { flex: '1 1 340px', minWidth: 300, display: 'flex', flexDirection: 'column', gap: 12 },
+  sidePhone: { width: '100%', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 },
   fieldset: { border: 'none', margin: 0, padding: 0, minInlineSize: 0, display: 'flex', flexDirection: 'column', gap: 20 },
-  section: { display: 'flex', flexDirection: 'column', gap: 10 },
+  section: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 },
   h2: { margin: 0, fontSize: 16, fontWeight: 600, color: ds.textPrimary },
   srOnly: { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' },
-  banner: { border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.md, padding: 12, fontSize: 13, color: ds.textPrimary, background: ds.surface },
+  banner: { border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.md, padding: 12, fontSize: 13, color: ds.textPrimary, background: ds.surface, overflowWrap: 'anywhere' },
   toggle: { display: 'inline-flex', border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.md, overflow: 'hidden' },
   check: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, color: ds.textPrimary },
   check2: { minHeight: 18 },
-  cards: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 8 },
+  cards: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 200px), 1fr))', gap: 8 },
   optionCard: {
     display: 'flex', gap: 8, alignItems: 'flex-start', padding: 10, background: ds.surface, color: ds.textPrimary,
-    border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.md, cursor: 'pointer',
+    border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.md, cursor: 'pointer', minWidth: 0,
   },
-  card: { display: 'flex', flexDirection: 'column', gap: 8, padding: 14, background: ds.surface, border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.xl },
+  card: { display: 'flex', flexDirection: 'column', gap: 8, padding: 14, background: ds.surface, border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.xl, minWidth: 0 },
 }

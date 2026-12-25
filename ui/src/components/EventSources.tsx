@@ -16,6 +16,7 @@ import { Dialog } from '../lib/dialog'
 import { PRESETS, presetById, sourceState, type EventSourcePreset } from '../lib/eventSources'
 import { DSButton, DSChip } from '../lib/primitives'
 import { workflowPath } from '../lib/routes'
+import { useViewport } from '../lib/viewport'
 import { Field, field } from './BuilderParts'
 import { EventSourceSetup } from './EventSourceSetup'
 
@@ -25,6 +26,7 @@ interface Props {
 }
 
 export function EventSources({ workflowTemplate }: Props = {}) {
+  const { isPhone } = useViewport()
   const [sources, setSources] = useState<Trigger[] | null>(null)
   const [templates, setTemplates] = useState<AgentWorkflowSummary[]>([])
   const [error, setError] = useState('')
@@ -54,7 +56,10 @@ export function EventSources({ workflowTemplate }: Props = {}) {
   const embedded = Boolean(workflowTemplate)
 
   return (
-    <section aria-label="Event sources" style={embedded ? s.embeddedWrap : s.wrap}>
+    <section
+      aria-label="Event sources"
+      style={embedded ? s.embeddedWrap : isPhone ? { ...s.wrap, padding: '14px 16px 24px' } : s.wrap}
+    >
       {!embedded && (
         <p style={s.lead}>
           Connect an alerting tool, SIEM, or event bus to a workflow template. Pick your tool for pre-filled setup steps and a one-click test event.
@@ -346,11 +351,11 @@ const s: Record<string, CSSProperties> = {
   row: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' },
   picker: { display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 },
   pickerTitle: { fontSize: 12, fontWeight: 600, color: ds.textSecondary },
-  presetGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 10 },
+  presetGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 220px), 1fr))', gap: 10 },
   presetBtn: {
-    textAlign: 'left', padding: '10px 12px', borderRadius: DESIGN.radii.lg,
+    textAlign: 'left', padding: '10px 12px', minHeight: 44, borderRadius: DESIGN.radii.lg,
     border: '1px solid var(--ds-border)', background: ds.surface, color: ds.textPrimary,
-    cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 3,
+    cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0,
   },
   presetName: { fontSize: 13, fontWeight: 600 },
   presetBlurb: { fontSize: 11, color: ds.textMuted, lineHeight: 1.4 },

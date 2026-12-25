@@ -55,8 +55,8 @@ export function McpOAuthAdmin({ namespace, name }: { namespace: string; name: st
       <h3 style={{ margin: 0, fontSize: 13 }}>OAuth app</h3>
       {error && <p role="alert" style={field.error}>{error}</p>}
       {app && (
-        <p style={{ margin: 0, fontSize: 12, color: ds.textSecondary }}>
-          Create an OAuth app at the provider and give it this redirect URL: <code>{app.redirectUri}</code>.{' '}
+        <p style={{ margin: 0, fontSize: 12, color: ds.textSecondary, overflowWrap: 'anywhere' }}>
+          Create an OAuth app at the provider and give it this redirect URL: <code style={{ wordBreak: 'break-all' }}>{app.redirectUri}</code>.{' '}
           {app.registered ? `Registered${app.updatedBy ? ` by ${app.updatedBy}` : ''}. The client secret is ${app.hasClientSecret ? 'stored' : 'not set'} and is never shown.` : 'Not registered yet: nobody can connect.'}
         </p>
       )}
@@ -74,7 +74,7 @@ export function McpOAuthAdmin({ namespace, name }: { namespace: string; name: st
       {people.length === 0 && <p style={{ margin: 0, fontSize: 12, color: ds.textMuted }}>Nobody is connected.</p>}
       <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
         {people.map((p) => (
-          <li key={p.userId} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12 }} aria-label={`Connection of ${p.userId}`}>
+          <li key={p.userId} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 12 }} aria-label={`Connection of ${p.userId}`}>
             <span>{p.userId}</span><ConnectionChip status={p.status} />
             <span style={{ color: ds.textMuted }}>{p.lastUsedAt ? `used ${new Date(p.lastUsedAt).toLocaleDateString()}` : 'never used'}</span>
             <DSButton size="sm" variant="ghost" onClick={() => revoke(p)}>Revoke</DSButton>

@@ -12,10 +12,12 @@ import { canWriteEvals, useRoles } from '../lib/access'
 import { ds, DESIGN } from '../lib/designSystem'
 import { Dialog } from '../lib/dialog'
 import { DSButton, DSChip } from '../lib/primitives'
+import { useViewport } from '../lib/viewport'
 import { Field, field } from './BuilderParts'
 import { CopyButton } from './AgentTriggers'
 
 export function AgentWidget({ namespace, name }: { namespace: string; name: string }) {
+  const { isPhone } = useViewport()
   const builder = canWriteEvals(useRoles())
   const [keys, setKeys] = useState<WidgetKey[] | null>(null)
   const [error, setError] = useState('')
@@ -41,7 +43,7 @@ export function AgentWidget({ namespace, name }: { namespace: string; name: stri
   if (keys === null) return <div role="status" style={{ padding: 24, color: ds.textMuted, fontSize: 13 }}>Loading widget keys…</div>
 
   return (
-    <section aria-label="Chat widget" style={s.wrap}>
+    <section aria-label="Chat widget" style={isPhone ? { ...s.wrap, padding: '12px 16px' } : s.wrap}>
       <p style={s.lead}>
         Put this agent’s chat on a web page. Each key works only on the pages you list, has its own limit on messages and a daily
         spending cap, and can only talk to this agent. The key is not a password: anyone can see it in the page.
