@@ -2846,6 +2846,66 @@ paths:
       responses:
         '200': { description: "array of {name, type}; type is webhook, slack or smtp" }
         '403': { description: needs the builder role }
+  /api/notifications/targets:
+    get:
+      tags: [notifications]
+      summary: Current operational notification targets for the caller's tenant (admin role)
+      description: >
+        Returns per-event (approvals, workflows) effective targets, DB overrides,
+        TenantConfig Git targets, active source (override, git, legacy_webhook, none),
+        available TenantConfig notification channel names, and legacy webhook status.
+      responses:
+        '200': { description: "notification targets view for approvals and workflows" }
+        '403': { description: needs the admin role }
+    put:
+      tags: [notifications]
+      summary: Save a per-event DB override for operational notifications (admin role, audited)
+      responses:
+        '200': { description: "updated notification targets view" }
+        '400': { description: invalid event, mode, or destination id }
+        '403': { description: needs the admin role }
+        '409': { description: no tenant with an id owns this session }
+        '422': { description: chat app or notification channel cannot be used }
+        '503': { description: database or chat apps unavailable }
+    delete:
+      tags: [notifications]
+      summary: Remove a per-event DB override, resetting to TenantConfig / fallback (admin role, audited)
+      parameters:
+        - { in: query, name: event, schema: { type: string, enum: [approvals, workflows] } }
+      responses:
+        '200': { description: "updated notification targets view" }
+        '400': { description: invalid event }
+        '403': { description: needs the admin role }
+        '503': { description: database unavailable }
+  /api/notifications/targets/{event}:
+    put:
+      tags: [notifications]
+      summary: Save a DB override for one operational notification event (admin role, audited)
+      parameters:
+        - { in: path, name: event, required: true, schema: { type: string, enum: [approvals, workflows] } }
+      responses:
+        '200': { description: "updated notification targets view" }
+        '400': { description: invalid event, mode, or destination id }
+        '403': { description: needs the admin role }
+        '422': { description: chat app or notification channel cannot be used }
+    delete:
+      tags: [notifications]
+      summary: Reset one operational notification event back to Git / fallback (admin role, audited)
+      parameters:
+        - { in: path, name: event, required: true, schema: { type: string, enum: [approvals, workflows] } }
+      responses:
+        '200': { description: "updated notification targets view" }
+        '400': { description: invalid event }
+        '403': { description: needs the admin role }
+  /api/notifications/targets/test:
+    post:
+      tags: [notifications]
+      summary: Send a test operational notice to a specified or active target (admin role, audited)
+      responses:
+        '200': { description: "{ok, message?, error?} delivery report" }
+        '400': { description: invalid request or mode is off }
+        '403': { description: needs the admin role }
+        '422': { description: destination cannot be used or none configured }
   /api/schedules/{namespace}/{name}/runs:
     get:
       tags: [schedules]

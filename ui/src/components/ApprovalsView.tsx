@@ -5,11 +5,14 @@
  * approver's identity and applied to the run within one operator poll.
  */
 import { useCallback, useEffect, useState } from 'react'
+import { Link, useInRouterContext } from 'react-router'
 import { decideApproval, listApprovals, type Approval } from '../api/sse'
+import { canSee, useRoles } from '../lib/access'
 import { DSButton, DSCard, DSChip, DSInput, DSTabBar } from '../lib/primitives'
 import { ds } from '../lib/designSystem'
 import { Icon, ICON } from '../lib/icons'
 import { DefinitionList, type DefinitionItem } from '../lib/layout'
+import { ROUTES } from '../lib/routes'
 import { useViewport } from '../lib/viewport'
 
 type View = 'pending' | 'recent'
@@ -34,6 +37,9 @@ const STATUS_VARIANT: Record<Approval['status'], 'warning' | 'success' | 'error'
 
 export function ApprovalsView({ onNavigateToRun, embedded = false, onPendingChange }: Props) {
   const { isPhone } = useViewport()
+  const roles = useRoles()
+  const inRouter = useInRouterContext()
+  const showNotifyLink = !embedded && canSee(roles, 'settings')
   const [view, setView] = useState<View>('pending')
   const [items, setItems] = useState<Approval[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -92,6 +98,23 @@ export function ApprovalsView({ onNavigateToRun, embedded = false, onPendingChan
             Requests from agents for access their policy does not allow. Approving applies to the
             running agent within seconds; requests not decided before they expire are rejected.
           </p>
+          {showNotifyLink && (
+            inRouter ? (
+              <Link
+                to={ROUTES.notifications}
+                style={isPhone ? { ...s.settingsLink, minHeight: 44 } : s.settingsLink}
+              >
+                Notification settings
+              </Link>
+            ) : (
+              <a
+                href={ROUTES.notifications}
+                style={isPhone ? { ...s.settingsLink, minHeight: 44 } : s.settingsLink}
+              >
+                Notification settings
+              </a>
+            )
+          )}
         </div>
         <DSTabBar
           tabs={[{ key: 'pending', label: 'Pending' }, { key: 'recent', label: 'Recent' }]}
@@ -353,6 +376,15 @@ const s: Record<string, React.CSSProperties> = {
   headerPhone: { flexDirection: 'column', alignItems: 'stretch', gap: 10 },
   title: { margin: 0, fontSize: 20, color: ds.textPrimary },
   subtitle: { margin: '4px 0 0', fontSize: 13, color: ds.textSecondary, maxWidth: 600 },
+  settingsLink: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    marginTop: 6,
+    fontSize: 12,
+    fontWeight: 500,
+    color: ds.accent,
+    textDecoration: 'none',
+  },
   list: { display: 'flex', flexDirection: 'column', gap: 12 },
   cardTop: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 },
   cardTopPhone: { display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 6 },

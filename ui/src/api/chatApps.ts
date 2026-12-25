@@ -31,6 +31,10 @@ export interface ChatApp extends InboundConnection {
   /** Who has paired with the app, so they can be picked by name. */
   people: AppPerson[]
   canListPlaces: boolean
+  /** True when the platform supports proactive posting to channels/places. */
+  canPost: boolean
+  /** True when the platform supports proactive direct messages to people. */
+  canDirect: boolean
   /** Places where a message that names no agent goes to the one that fits it. */
   autoPlaces?: string[]
 }

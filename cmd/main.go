@@ -515,9 +515,15 @@ func main() {
 	if pgStore != nil {
 		approvals = pgStore.AsPlatform()
 	}
+	var noticeTargets controller.NotificationTargetStore
+	if pgStore != nil {
+		noticeTargets = pgStore.AsPlatform()
+	}
 	approvalDispatcher := &controller.ApprovalDispatcher{
-		Client: mgr.GetClient(),
-		UIURL:  os.Getenv("APPROVALS_UI_URL"),
+		Client:   mgr.GetClient(),
+		Targets:  noticeTargets,
+		Notifier: &notify.Sender{},
+		UIURL:    os.Getenv("APPROVALS_UI_URL"),
 	}
 	if u := strings.TrimSpace(os.Getenv("APPROVALS_NOTIFY_WEBHOOK_URL")); u != "" {
 		webhookNotifier := &controller.WebhookApprovalNotifier{URL: u, UIURL: os.Getenv("APPROVALS_UI_URL")}
@@ -1011,6 +1017,7 @@ func main() {
 	if uiOIDC != nil {
 		uiAPI.SetOIDCLogin(uiOIDC)
 	}
+	uiAPI.SetNotificationDelivery(approvalDispatcher, os.Getenv("APPROVALS_UI_URL"))
 	if boardsRT != nil {
 		uiAPI.WithBoards(boardsRT)
 	}
