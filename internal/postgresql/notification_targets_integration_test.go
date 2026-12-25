@@ -34,13 +34,13 @@ func TestTenantNotificationTargetsAgainstPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	row.UserID, row.UserName = "", ""
-	row.ChannelID, row.ChannelName, row.SetBy = "C0OPS", "#ops", "grace"
+	row.ChannelID, row.ChannelName, row.SetBy = "C0OPS", "#ops", "editor"
 	if err := s.SaveTenantNotificationTarget(a, row); err != nil {
 		t.Fatal(err)
 	}
 	for who, c := range map[string]context.Context{"owner": a, "platform": plat} {
 		got, found, err := s.GetTenantNotificationTarget(c, tenantA, NoticeEventApprovals)
-		if err != nil || !found || got.ChannelID != "C0OPS" || got.SetBy != "grace" || got.SetAt.IsZero() {
+		if err != nil || !found || got.ChannelID != "C0OPS" || got.SetBy != "editor" || got.SetAt.IsZero() {
 			t.Fatalf("%s: %+v %v %v", who, got, found, err)
 		}
 	}

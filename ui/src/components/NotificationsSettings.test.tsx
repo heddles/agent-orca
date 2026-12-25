@@ -231,4 +231,41 @@ describe('NotificationsSettings', () => {
     renderSettings()
     expect(screen.getByRole('alert')).toHaveTextContent(/Only an administrator/)
   })
+
+  it('uses 16px inputs and 44px full-width controls on a 390px phone viewport', async () => {
+    const origMatchMedia = window.matchMedia
+    Object.defineProperty(window, 'matchMedia', {
+      value: (query: string) => {
+        const m = /\(max-width:\s*(\d+)px\)/.exec(query)
+        return {
+          matches: m ? 390 <= Number(m[1]) : false,
+          media: query,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          addListener: () => {},
+          removeListener: () => {},
+          dispatchEvent: () => false,
+        }
+      },
+      configurable: true,
+      writable: true,
+    })
+    try {
+      renderSettings()
+      const approvals = await screen.findByRole('form', { name: 'Approvals notifications' })
+      const appSelect = within(approvals).getByLabelText('Chat app') as HTMLSelectElement
+      expect(appSelect.style.fontSize).toBe('16px')
+      expect(appSelect.style.minHeight).toBe('44px')
+
+      const saveBtn = within(approvals).getByRole('button', { name: 'Save' }) as HTMLButtonElement
+      expect(saveBtn.style.minHeight).toBe('44px')
+      expect(saveBtn.style.width).toBe('100%')
+
+      // Semantic fieldset/legend controls for Delivery method and Target type.
+      expect(within(approvals).getByRole('group', { name: 'Delivery method' })).toBeInTheDocument()
+      expect(within(approvals).getByRole('group', { name: 'Target type' })).toBeInTheDocument()
+    } finally {
+      Object.defineProperty(window, 'matchMedia', { value: origMatchMedia, configurable: true, writable: true })
+    }
+  })
 })

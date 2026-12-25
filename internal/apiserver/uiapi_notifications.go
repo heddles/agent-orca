@@ -575,9 +575,9 @@ func (s *UIServer) handleNotificationTargetTest(w http.ResponseWriter, r *http.R
 	}
 	sendErr := s.deliverTestNotice(r.Context(), tc, tenantID, tenantLabel, actor, req.Event, row, useLegacy)
 
-	outcome := "succeeded"
+	outcome := "ok"
 	if sendErr != nil {
-		outcome = "failed"
+		outcome = connOutcomeFailed
 	}
 	s.recordAudit(w, r, auditEventFor(
 		postgresql.AuditRequest,
@@ -635,73 +635,87 @@ func (s *UIServer) validateNotificationTarget(
 		if strings.TrimSpace(channelRef) != "" {
 			return row, http.StatusBadRequest, "mode \"chat\" cannot specify channel"
 		}
-		if chatSpec == nil {
-			return row, http.StatusBadRequest, "mode \"chat\" requires chat settings"
-		}
-		kind := strings.TrimSpace(chatSpec.Kind)
-		if kind == "" {
-			kind = noticeChatKindSlack
-		}
-		app := strings.TrimSpace(chatSpec.App)
-		if app == "" || utf8.RuneCountInString(app) > 80 || strings.IndexFunc(app, unicode.IsControl) >= 0 {
-			return row, http.StatusBadRequest, "choose a connected chat app"
-		}
-		channelID := strings.TrimSpace(chatSpec.ChannelID)
-		userID := strings.TrimSpace(chatSpec.UserID)
-		hasChan, hasUser := channelID != "", userID != ""
-		if hasChan == hasUser {
-			return row, http.StatusBadRequest, "set exactly one of chat.channelID and chat.userID"
-		}
-		channelName := strings.TrimSpace(chatSpec.ChannelName)
-		userName := strings.TrimSpace(chatSpec.UserName)
-		if utf8.RuneCountInString(channelName) > 100 || strings.IndexFunc(channelName, unicode.IsControl) >= 0 {
-			return row, http.StatusBadRequest, "channelName must be at most 100 characters on one line"
-		}
-		if utf8.RuneCountInString(userName) > 100 || strings.IndexFunc(userName, unicode.IsControl) >= 0 {
-			return row, http.StatusBadRequest, "userName must be at most 100 characters on one line"
-		}
-
-		if kind == noticeChatKindSlack {
-			if hasChan && !noticeSlackChannelIDRe.MatchString(channelID) {
-				return row, http.StatusBadRequest, "channelID must be a Slack channel id (C..., G..., or D...)"
-			}
-			if hasUser && !noticeSlackUserIDRe.MatchString(userID) {
-				return row, http.StatusBadRequest, "userID must be a Slack member id (U... or W...)"
-			}
-		} else {
-			id := channelID
-			if hasUser {
-				id = userID
-			}
-			if strings.ContainsAny(id, "*?,# \t\r\n") || len(id) > 200 || strings.IndexFunc(id, unicode.IsControl) >= 0 {
-				return row, http.StatusBadRequest, "destination id must be an exact platform id"
-			}
-		}
-
-		if s.inboundPipe == nil {
-			return row, http.StatusServiceUnavailable, "chat apps are not available on this installation"
-		}
-		var checkErr error
-		if hasUser {
-			checkErr = s.inboundPipe.CheckDirectApp(pgScope(ctx), tenantID, kind, app)
-		} else {
-			checkErr = s.inboundPipe.CheckApp(pgScope(ctx), tenantID, kind, app)
-		}
-		if checkErr != nil {
-			return row, http.StatusUnprocessableEntity, checkErr.Error()
-		}
-
-		row.ChatKind = kind
-		row.ChatApp = app
-		row.ChannelID = channelID
-		row.ChannelName = channelName
-		row.UserID = userID
-		row.UserName = userName
-		return row, 0, ""
+		return s.validateChatNotificationTarget(ctx, row, tenantID, chatSpec)
 
 	default:
 		return row, http.StatusBadRequest, "mode must be \"off\", \"chat\", or \"channel\""
 	}
+}
+
+func (s *UIServer) validateChatNotificationTarget(
+	ctx context.Context,
+	row postgresql.TenantNotificationTarget,
+	tenantID string,
+	chatSpec *chatTargetSpec,
+) (postgresql.TenantNotificationTarget, int, string) {
+	if chatSpec == nil {
+		return row, http.StatusBadRequest, "mode \"chat\" requires chat settings"
+	}
+	kind := strings.TrimSpace(chatSpec.Kind)
+	if kind == "" {
+		kind = noticeChatKindSlack
+	}
+	app := strings.TrimSpace(chatSpec.App)
+	if app == "" || utf8.RuneCountInString(app) > 80 || strings.IndexFunc(app, unicode.IsControl) >= 0 {
+		return row, http.StatusBadRequest, "choose a connected chat app"
+	}
+	channelID := strings.TrimSpace(chatSpec.ChannelID)
+	userID := strings.TrimSpace(chatSpec.UserID)
+	hasChan, hasUser := channelID != "", userID != ""
+	if hasChan == hasUser {
+		return row, http.StatusBadRequest, "set exactly one of chat.channelID and chat.userID"
+	}
+	channelName := strings.TrimSpace(chatSpec.ChannelName)
+	userName := strings.TrimSpace(chatSpec.UserName)
+	if utf8.RuneCountInString(channelName) > 100 || strings.IndexFunc(channelName, unicode.IsControl) >= 0 {
+		return row, http.StatusBadRequest, "channelName must be at most 100 characters on one line"
+	}
+	if utf8.RuneCountInString(userName) > 100 || strings.IndexFunc(userName, unicode.IsControl) >= 0 {
+		return row, http.StatusBadRequest, "userName must be at most 100 characters on one line"
+	}
+	if msg := validateChatTargetID(kind, channelID, userID); msg != "" {
+		return row, http.StatusBadRequest, msg
+	}
+	if s.inboundPipe == nil {
+		return row, http.StatusServiceUnavailable, "chat apps are not available on this installation"
+	}
+	var checkErr error
+	if hasUser {
+		checkErr = s.inboundPipe.CheckDirectApp(pgScope(ctx), tenantID, kind, app)
+	} else {
+		checkErr = s.inboundPipe.CheckApp(pgScope(ctx), tenantID, kind, app)
+	}
+	if checkErr != nil {
+		return row, http.StatusUnprocessableEntity, checkErr.Error()
+	}
+
+	row.ChatKind = kind
+	row.ChatApp = app
+	row.ChannelID = channelID
+	row.ChannelName = channelName
+	row.UserID = userID
+	row.UserName = userName
+	return row, 0, ""
+}
+
+func validateChatTargetID(kind, channelID, userID string) string {
+	if kind == noticeChatKindSlack {
+		if channelID != "" && !noticeSlackChannelIDRe.MatchString(channelID) {
+			return "channelID must be a Slack channel id (C..., G..., or D...)"
+		}
+		if userID != "" && !noticeSlackUserIDRe.MatchString(userID) {
+			return "userID must be a Slack member id (U... or W...)"
+		}
+		return ""
+	}
+	id := channelID
+	if userID != "" {
+		id = userID
+	}
+	if strings.ContainsAny(id, "*?,# \t\r\n") || len(id) > 200 || strings.IndexFunc(id, unicode.IsControl) >= 0 {
+		return "destination id must be an exact platform id"
+	}
+	return ""
 }
 
 func (s *UIServer) deliverTestNotice(

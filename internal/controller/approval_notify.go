@@ -289,6 +289,62 @@ func (d *ApprovalDispatcher) NotifyText(ctx context.Context, tenantID, namespace
 	return nil
 }
 
+func (d *ApprovalDispatcher) resolveNoticeOwner(
+	ctx context.Context, tenantID, namespace string,
+) (owner *agentorcav1alpha1.TenantConfig, resolvedTenantID string, liveCount int, allowZeroFallback bool, err error) {
+	var list agentorcav1alpha1.TenantConfigList
+	if err := d.Client.List(ctx, &list); err != nil {
+		return nil, "", 0, false, fmt.Errorf("listing TenantConfigs: %w", err)
+	}
+	live := make([]*agentorcav1alpha1.TenantConfig, 0, len(list.Items))
+	for i := range list.Items {
+		if list.Items[i].DeletionTimestamp.IsZero() {
+			live = append(live, &list.Items[i])
+		}
+	}
+	liveCount = len(live)
+
+	if tenantID != "" {
+		for _, tc := range live {
+			if tenancy.TenantIDOf(tc) == tenantID {
+				owner = tc
+				break
+			}
+		}
+		if owner == nil {
+			if liveCount == 0 {
+				return nil, "", 0, true, nil
+			}
+			return nil, "", liveCount, false, fmt.Errorf("tenant %q not found", tenantID)
+		}
+		if namespace != "" && !slices.Contains(owner.Spec.AllowedNamespaces, namespace) {
+			return nil, "", liveCount, false, fmt.Errorf("namespace %q does not belong to tenant %q", namespace, tenantID)
+		}
+		return owner, tenantID, liveCount, false, nil
+	}
+
+	if namespace != "" {
+		ids, claims := tenancy.NamespaceClaimants(list.Items, namespace)
+		if claims > 1 {
+			return nil, "", liveCount, false, fmt.Errorf("namespace %q is shared by %d tenants and the notice has no tenant ID", namespace, claims)
+		}
+		if claims == 1 {
+			for _, tc := range live {
+				if slices.Contains(tc.Spec.AllowedNamespaces, namespace) {
+					owner = tc
+					break
+				}
+			}
+			if len(ids) == 1 {
+				resolvedTenantID = ids[0]
+			} else if owner != nil {
+				resolvedTenantID = tenancy.TenantIDOf(owner)
+			}
+		}
+	}
+	return owner, resolvedTenantID, liveCount, false, nil
+}
+
 // resolveNoticeTarget finds the owning TenantConfig and resolves the winning
 // notification destination for kind using strict precedence:
 //  1. tenant_notification_targets DB override (fail-closed on DB error)
@@ -304,54 +360,12 @@ func (d *ApprovalDispatcher) resolveNoticeTarget(
 	if d.Client == nil {
 		return resolvedNotice{allowFallback: true}, nil
 	}
-	var list agentorcav1alpha1.TenantConfigList
-	if err := d.Client.List(ctx, &list); err != nil {
-		return resolvedNotice{}, fmt.Errorf("listing TenantConfigs: %w", err)
+	owner, resolvedTenantID, liveCount, allowZeroFallback, err := d.resolveNoticeOwner(ctx, tenantID, namespace)
+	if err != nil {
+		return resolvedNotice{}, err
 	}
-	live := make([]*agentorcav1alpha1.TenantConfig, 0, len(list.Items))
-	for i := range list.Items {
-		if list.Items[i].DeletionTimestamp.IsZero() {
-			live = append(live, &list.Items[i])
-		}
-	}
-
-	var owner *agentorcav1alpha1.TenantConfig
-	var resolvedTenantID string
-	if tenantID != "" {
-		for _, tc := range live {
-			if tenancy.TenantIDOf(tc) == tenantID {
-				owner = tc
-				break
-			}
-		}
-		if owner == nil {
-			if len(live) == 0 {
-				return resolvedNotice{allowFallback: true}, nil
-			}
-			return resolvedNotice{}, fmt.Errorf("tenant %q not found", tenantID)
-		}
-		if namespace != "" && !slices.Contains(owner.Spec.AllowedNamespaces, namespace) {
-			return resolvedNotice{}, fmt.Errorf("namespace %q does not belong to tenant %q", namespace, tenantID)
-		}
-		resolvedTenantID = tenantID
-	} else if namespace != "" {
-		ids, claims := tenancy.NamespaceClaimants(list.Items, namespace)
-		if claims > 1 {
-			return resolvedNotice{}, fmt.Errorf("namespace %q is shared by %d tenants and the notice has no tenant ID", namespace, claims)
-		}
-		if claims == 1 {
-			for _, tc := range live {
-				if slices.Contains(tc.Spec.AllowedNamespaces, namespace) {
-					owner = tc
-					break
-				}
-			}
-			if len(ids) == 1 {
-				resolvedTenantID = ids[0]
-			} else if owner != nil {
-				resolvedTenantID = tenancy.TenantIDOf(owner)
-			}
-		}
+	if allowZeroFallback {
+		return resolvedNotice{allowFallback: true}, nil
 	}
 
 	// Precedence 1: per-tenant DB override (tenant_notification_targets).
@@ -377,32 +391,23 @@ func (d *ApprovalDispatcher) resolveNoticeTarget(
 	}
 
 	// Precedence 2: TenantConfig spec.notifications.{approvals,workflows}.
-	if owner != nil && owner.Spec.Notifications != nil {
-		var target *agentorcav1alpha1.TenantNoticeTarget
-		switch kind {
-		case noticeKindApprovals:
-			target = owner.Spec.Notifications.Approvals
-		case noticeKindWorkflows:
-			target = owner.Spec.Notifications.Workflows
+	if target := tenantNoticeTargetFor(owner, kind); target != nil {
+		res := resolvedNotice{
+			tenantID: resolvedTenantID,
+			owner:    owner,
+			mode:     postgresql.NoticeModeChat,
+			chatKind: chatKindSlack,
 		}
-		if target != nil {
-			res := resolvedNotice{
-				tenantID: resolvedTenantID,
-				owner:    owner,
-				mode:     postgresql.NoticeModeChat,
-				chatKind: chatKindSlack,
-			}
-			if target.Slack != nil {
-				res.chatApp = target.Slack.App
-				res.channelID = target.Slack.ChannelID
-				res.userID = target.Slack.UserID
-			}
-			return res, nil
+		if target.Slack != nil {
+			res.chatApp = target.Slack.App
+			res.channelID = target.Slack.ChannelID
+			res.userID = target.Slack.UserID
 		}
+		return res, nil
 	}
 
 	// Precedence 3: legacy operator-wide webhook (single-tenant clusters only).
-	if len(live) > 1 {
+	if liveCount > 1 {
 		if d.Fallback != nil || d.TextFallback != nil {
 			logf.FromContext(ctx).Info(
 				"skipping legacy webhook fallback in multi-tenant cluster: configure TenantConfig spec.notifications",
@@ -412,6 +417,20 @@ func (d *ApprovalDispatcher) resolveNoticeTarget(
 		return resolvedNotice{tenantID: resolvedTenantID, owner: owner}, nil
 	}
 	return resolvedNotice{tenantID: resolvedTenantID, owner: owner, allowFallback: true}, nil
+}
+
+func tenantNoticeTargetFor(owner *agentorcav1alpha1.TenantConfig, kind noticeKind) *agentorcav1alpha1.TenantNoticeTarget {
+	if owner == nil || owner.Spec.Notifications == nil {
+		return nil
+	}
+	switch kind {
+	case noticeKindApprovals:
+		return owner.Spec.Notifications.Approvals
+	case noticeKindWorkflows:
+		return owner.Spec.Notifications.Workflows
+	default:
+		return nil
+	}
 }
 
 func (d *ApprovalDispatcher) sendToChat(

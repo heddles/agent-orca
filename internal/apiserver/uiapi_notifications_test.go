@@ -400,15 +400,15 @@ func TestNotificationTargetsValidationAndTenantIsolation(t *testing.T) {
 		code int
 		says string
 	}{
-		"invalid event":           {`{"event":"other","mode":"off"}`, http.StatusBadRequest, "approvals"},
-		"invalid mode":            {`{"event":"approvals","mode":"sms"}`, http.StatusBadRequest, "mode"},
-		"both user and channel":   {`{"event":"approvals","mode":"chat","chat":{"kind":"slack","app":"orca-bot","channelID":"C0123","userID":"U0123"}}`, http.StatusBadRequest, "exactly one"},
-		"bad slack user id":       {`{"event":"approvals","mode":"chat","chat":{"kind":"slack","app":"orca-bot","userID":"C0123"}}`, http.StatusBadRequest, "member id"},
-		"bad slack channel id":    {`{"event":"approvals","mode":"chat","chat":{"kind":"slack","app":"orca-bot","channelID":"#ops"}}`, http.StatusBadRequest, "channel id"},
-		"dm on poster-only app":   {`{"event":"approvals","mode":"chat","chat":{"kind":"posteronly","app":"post-only","userID":"U0123"}}`, http.StatusUnprocessableEntity, "direct messages"},
-		"other tenant chat app":   {`{"event":"approvals","mode":"chat","chat":{"kind":"slack","app":"tenant-b-bot","channelID":"C0123"}}`, http.StatusUnprocessableEntity, "no shared"},
-		"other tenant channel":    {`{"event":"approvals","mode":"channel","channel":"beta-secret-chan"}`, http.StatusUnprocessableEntity, "no notification channel"},
-		"unknown json field":      {`{"event":"approvals","mode":"off","extra":true}`, http.StatusBadRequest, "JSON"},
+		"invalid event":         {`{"event":"other","mode":"off"}`, http.StatusBadRequest, "approvals"},
+		"invalid mode":          {`{"event":"approvals","mode":"sms"}`, http.StatusBadRequest, "mode"},
+		"both user and channel": {`{"event":"approvals","mode":"chat","chat":{"kind":"slack","app":"orca-bot","channelID":"C0123","userID":"U0123"}}`, http.StatusBadRequest, "exactly one"},
+		"bad slack user id":     {`{"event":"approvals","mode":"chat","chat":{"kind":"slack","app":"orca-bot","userID":"C0123"}}`, http.StatusBadRequest, "member id"},
+		"bad slack channel id":  {`{"event":"approvals","mode":"chat","chat":{"kind":"slack","app":"orca-bot","channelID":"#ops"}}`, http.StatusBadRequest, "channel id"},
+		"dm on poster-only app": {`{"event":"approvals","mode":"chat","chat":{"kind":"posteronly","app":"post-only","userID":"U0123"}}`, http.StatusUnprocessableEntity, "direct messages"},
+		"other tenant chat app": {`{"event":"approvals","mode":"chat","chat":{"kind":"slack","app":"tenant-b-bot","channelID":"C0123"}}`, http.StatusUnprocessableEntity, "no shared"},
+		"other tenant channel":  {`{"event":"approvals","mode":"channel","channel":"beta-secret-chan"}`, http.StatusUnprocessableEntity, "no notification channel"},
+		"unknown json field":    {`{"event":"approvals","mode":"off","extra":true}`, http.StatusBadRequest, "JSON"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

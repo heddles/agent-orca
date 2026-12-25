@@ -33,6 +33,11 @@ import (
 	"github.com/heddles/agent-orca/internal/redact"
 )
 
+const (
+	noticeSchemeHTTPS = "https"
+	noticeSchemeHTTP  = "http"
+)
+
 // Notice is an operational notification (such as a pending approval or workflow
 // completion) delivered through a TenantConfig notification channel.
 type Notice struct {
@@ -97,7 +102,7 @@ func (s *Sender) postNotice(ctx context.Context, ch *Channel, n Notice) error {
 		return permanent{err}
 	}
 	u, err := url.Parse(ch.URL)
-	if err != nil || (u.Scheme != "https" && (u.Scheme != "http" || !ch.Insecure)) {
+	if err != nil || (u.Scheme != noticeSchemeHTTPS && (u.Scheme != noticeSchemeHTTP || !ch.Insecure)) {
 		return permanent{errors.New("the channel's URL must be https unless the channel sets insecure")}
 	}
 	if ip, err := netip.ParseAddr(u.Hostname()); err == nil && !ch.AllowPrivate && blocked(ip) {
