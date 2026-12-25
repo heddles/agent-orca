@@ -18,9 +18,10 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
+	inboundslack "github.com/heddles/agent-orca/internal/inbound/slack"
+	"github.com/heddles/agent-orca/internal/netguard"
 	"github.com/heddles/agent-orca/internal/redact"
 )
 
@@ -44,7 +45,7 @@ func Sign(key, timestamp string, body []byte) string {
 
 // ErrBlockedAddress means a destination resolves to an address the channel may
 // not reach (the SSRF guard).
-var ErrBlockedAddress = errors.New("the destination is an internal address; set allowPrivateAddresses on the channel to allow it")
+var ErrBlockedAddress = netguard.ErrBlockedAddress
 
 // permanent wraps an error that a retry cannot fix.
 type permanent struct{ error }
@@ -155,41 +156,13 @@ func (s *Sender) once(ctx context.Context, ch *Channel, msg Message) error {
 
 // ── SSRF guard ───────────────────────────────────────────────────────────────
 
-// blocked reports whether ip is an address a channel may not reach by default:
-// loopback, link-local (which holds the cloud metadata endpoints), private,
-// unspecified, multicast, carrier-grade NAT, and the IPv6 forms of them.
 func blocked(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() ||
-		ip.IsPrivate() || ip.IsUnspecified() || ip.IsInterfaceLocalMulticast() {
-		return true
-	}
-	return netip.MustParsePrefix("100.64.0.0/10").Contains(ip) || // carrier-grade NAT
-		netip.MustParsePrefix("192.0.0.0/24").Contains(ip) ||
-		netip.MustParsePrefix("198.18.0.0/15").Contains(ip) ||
-		netip.MustParsePrefix("240.0.0.0/4").Contains(ip)
+	return netguard.Blocked(ip)
 }
 
-// dialer refuses, at connect time, an address the channel may not reach. The
-// check is on the address actually dialled, after DNS, so a name that resolves
-// to an internal address (or changes between a check and the connection) is
-// caught.
+// dialer refuses, at connect time, an address the channel may not reach.
 func dialer(ch *Channel, timeout time.Duration) *net.Dialer {
-	d := &net.Dialer{Timeout: timeout}
-	if !ch.AllowPrivate {
-		d.Control = func(_, address string, _ syscall.RawConn) error {
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				return ErrBlockedAddress
-			}
-			ip, err := netip.ParseAddr(host)
-			if err != nil || blocked(ip) {
-				return ErrBlockedAddress
-			}
-			return nil
-		}
-	}
-	return d
+	return netguard.GuardedDialer(ch.AllowPrivate, timeout)
 }
 
 // cleanErr removes the URL (a credential for Slack) from a transport error.
@@ -209,7 +182,7 @@ func cleanErr(err error) error {
 func (s *Sender) post(ctx context.Context, ch *Channel, msg Message) error {
 	var payload any
 	if ch.Type == TypeSlack {
-		payload = map[string]string{"text": msg.SlackText()}
+		payload = inboundslack.WebhookPayload(inboundslack.RenderReport(msg.factLines(), msg.Link, "Open the run", msg.Output))
 	} else {
 		payload = msg.payload()
 	}

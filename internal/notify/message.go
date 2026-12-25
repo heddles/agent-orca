@@ -11,7 +11,7 @@ import (
 
 // MaxOutput is the most characters of a run's output, or of a reason, that a
 // message to a channel of the tenant carries. A report through a chat app
-// carries all of the output (SlackReport).
+// carries all of the output (Report).
 const MaxOutput = 2000
 
 // shortened ends text that was cut to MaxOutput, so a reader knows.
@@ -64,16 +64,18 @@ func (m Message) mask(extra *redact.Registry) Message {
 	return m
 }
 
-// SlackReport is the message for a chat app, which can post as many messages as
-// it takes: header is the facts about the run, ready in Slack's mrkdwn, and
-// output is all of the run's output, still in Markdown, for the app to format.
-// Known secrets are masked in both. The output is not escaped: whatever posts it
-// must format it so that it cannot make a mention.
-func (m Message) SlackReport(extra *redact.Registry) (header, output string) {
+// Report prepares the message for a chat app, which can post as many messages
+// as it takes: lines are the plain-text facts about the run (without the link),
+// link is the optional UI URL, and output is all of the run's output, still in
+// Markdown, for the chat adapter to format. Known secrets are masked in both
+// Reason and Output; Reason is truncated to MaxOutput. Neither lines nor output
+// is platform-escaped: the caller or chat adapter must render and neutralise
+// mentions for its platform.
+func (m Message) Report(extra *redact.Registry) (lines []string, link, output string) {
 	m = m.mask(extra)
 	m.Reason = truncate(m.Reason, MaxOutput)
 	output, m.Output = m.Output, ""
-	return m.SlackText(), output
+	return m.factLines(), m.Link, output
 }
 
 func truncate(s string, n int) string {
@@ -94,8 +96,8 @@ func (m Message) subject() string {
 	return oneLine(fmt.Sprintf("Schedule %s: %s", m.Schedule, what))
 }
 
-// lines is the message as plain text.
-func (m Message) lines() []string {
+// factLines are the plain-text summary lines without the Link line.
+func (m Message) factLines() []string {
 	out := []string{m.subject()}
 	add := func(k, v string) {
 		if v != "" {
@@ -111,7 +113,15 @@ func (m Message) lines() []string {
 		add("Cost", "$"+m.CostUSD)
 	}
 	add("Reason", m.Reason)
-	add("Link", m.Link)
+	return out
+}
+
+// lines is the message as plain text.
+func (m Message) lines() []string {
+	out := m.factLines()
+	if m.Link != "" {
+		out = append(out, "Link: "+oneLine(m.Link))
+	}
 	return out
 }
 
@@ -119,24 +129,6 @@ func (m Message) text() string {
 	t := strings.Join(m.lines(), "\n")
 	if m.Output != "" {
 		t += "\n\nOutput:\n" + m.Output
-	}
-	return t
-}
-
-// SlackText is the message in Slack's mrkdwn: &, < and > are escaped, so output
-// cannot make a mention or a link.
-func (m Message) SlackText() string {
-	esc := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace
-	lines := m.lines()
-	for i := range lines {
-		lines[i] = esc(lines[i])
-	}
-	if m.Link != "" {
-		lines[len(lines)-1] = fmt.Sprintf("<%s|Open the run>", m.Link)
-	}
-	t := strings.Join(lines, "\n")
-	if m.Output != "" {
-		t += "\n```" + strings.ReplaceAll(esc(m.Output), "```", "'''") + "```"
 	}
 	return t
 }

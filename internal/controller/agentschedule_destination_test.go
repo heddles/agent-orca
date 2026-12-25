@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -37,13 +38,16 @@ func (f *fakeDestinations) DeleteScheduleDestinationsOf(_ context.Context, ns, n
 	return f.fail
 }
 
+const (
+	testSchedChatApp = "orca-bot"
+	gitChannel       = "ops" // the tenant channel notifyEnv sets up
+)
+
 func chose(tenant string) *fakeDestinations {
 	return &fakeDestinations{rows: map[string]postgresql.ScheduleDestination{
-		tenant + "/team-a/digest": {App: "orca-bot", ChannelID: "C0CHOSEN", ChannelName: "#team-reports"},
+		tenant + "/team-a/digest": {App: testSchedChatApp, ChannelID: "C0CHOSEN", ChannelName: "#team-reports"},
 	}}
 }
-
-const gitChannel = "ops" // the tenant channel notifyEnv sets up
 
 // gitNotify is a schedule Git sends to the tenant channel "ops".
 func gitNotify() *agentorcav1alpha1.ScheduleNotify {
@@ -60,7 +64,7 @@ func TestAChosenChannelReplacesTheDestinationAndNothingElse(t *testing.T) {
 	e.reconcile()
 	e.settle()
 	posts := chat.all()
-	if len(posts) != 1 || posts[0].place != "C0CHOSEN" || posts[0].app != "orca-bot" || !strings.Contains(posts[0].text, "the numbers") {
+	if len(posts) != 1 || posts[0].place != "C0CHOSEN" || posts[0].app != testSchedChatApp || !strings.Contains(posts[0].text, "the numbers") {
 		t.Fatalf("posts = %+v", posts)
 	}
 	if len(webhooks.all()) != 0 {
@@ -92,7 +96,7 @@ func TestNothingIsSentWhileTheChosenChannelCannotBeRead(t *testing.T) {
 		t.Fatalf("sent without knowing where to: webhooks %+v, chat %+v", webhooks.all(), chat.all())
 	}
 	cond := meta.FindStatusCondition(e.schedule().Status.Conditions, agentorcav1alpha1.ScheduleConditionNotifyReady)
-	if cond == nil || cond.Status != "False" || cond.Reason != "DestinationUnreadable" || strings.Contains(cond.Message, "connection refused") {
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "DestinationUnreadable" || strings.Contains(cond.Message, "connection refused") {
 		t.Errorf("NotifyReady = %+v", cond)
 	}
 }
@@ -151,5 +155,33 @@ func TestDeletingAScheduleForgetsItsChosenChannel(t *testing.T) {
 	store.fail = errors.New("down")
 	if _, err := e.r.Reconcile(context.Background(), req); err == nil {
 		t.Error("a failed removal was not retried")
+	}
+}
+
+func TestAChosenDirectMessageReplacesGitDestination(t *testing.T) {
+	e, webhooks := notifyEnv(t, gitNotify())
+	chat := &fakeChat{}
+	e.r.Chat = chat
+	e.r.Destinations = &fakeDestinations{rows: map[string]postgresql.ScheduleDestination{
+		schedTenant + "/team-a/digest": {Kind: chatKindSlack, App: testSchedChatApp, UserID: "U0123ABCD", UserName: "Ada"},
+	}}
+	run := e.tickAndFinish(9, agentorcav1alpha1.AgentRunPhaseSucceeded, func(r *agentorcav1alpha1.AgentRun) {
+		r.Status.Output = "private digest"
+	})
+	e.reconcile()
+	e.settle()
+	posts := chat.all()
+	if len(posts) != 1 || !posts[0].direct || posts[0].userID != "U0123ABCD" || posts[0].app != testSchedChatApp || !strings.Contains(posts[0].text, "private digest") {
+		t.Fatalf("posts = %+v", posts)
+	}
+	if len(webhooks.all()) != 0 {
+		t.Errorf("Git's channel was used as well: %+v", webhooks.all())
+	}
+	var stored agentorcav1alpha1.AgentRun
+	if err := e.cl.Get(context.Background(), types.NamespacedName{Namespace: "team-a", Name: run}, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if v := stored.Annotations[schedule.AnnotationNotified]; v != "slack:orca-bot/dm:U0123ABCD" {
+		t.Errorf("claim = %q, want slack:orca-bot/dm:U0123ABCD", v)
 	}
 }

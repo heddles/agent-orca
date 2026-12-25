@@ -2938,6 +2938,22 @@ paths:
         '202': { description: "kind, name and namespace of the created run or workflow" }
         '402': { description: daily budget exceeded }
         '429': { description: concurrent run limit reached }
+  /api/schedules/{namespace}/{name}/destination:
+    put:
+      tags: [schedules]
+      summary: Override the chat destination (channel or direct message) of a Git-managed schedule without modifying Git (admin role, audited)
+      responses:
+        '200': { description: "destination override saved" }
+        '400': { description: invalid destination body or id }
+        '403': { description: needs the admin role }
+        '409': { description: UI-owned schedule or schedule has no spec.result.notify }
+        '422': { description: chat app unavailable or does not support direct messages }
+    delete:
+      tags: [schedules]
+      summary: Reset a Git-managed schedule's destination override back to Git (admin role, audited)
+      responses:
+        '200': { description: "destination reset or unchanged" }
+        '403': { description: needs the admin role }
   /api/runs:
     get:
       tags: [runs]

@@ -487,16 +487,27 @@ func TestScrubMasksBeforeItCuts(t *testing.T) {
 	}
 }
 
-func TestSlackReportKeepsTheWholeOutputAndMasksIt(t *testing.T) {
+func TestReportKeepsTheWholeOutputAndMasksIt(t *testing.T) {
 	reg := &redact.Registry{}
 	reg.Register("a-registered-secret-value")
 	m := sampleMsg()
+	m.Reason = "failed with a-registered-secret-value " + strings.Repeat("r", MaxOutput+50)
 	m.Output = strings.Repeat("x", 3*MaxOutput) + " a-registered-secret-value THE END"
-	header, output := m.SlackReport(reg)
+	lines, link, output := m.Report(reg)
 	if !strings.HasSuffix(output, "THE END") || strings.Contains(output, "a-registered-secret-value") {
 		t.Errorf("output ends %q", output[len(output)-60:])
 	}
-	if strings.Contains(header, "xxx") {
-		t.Errorf("the output is in the header: %q", header)
+	if link != m.Link {
+		t.Errorf("link = %q, want %q", link, m.Link)
+	}
+	joined := strings.Join(lines, "\n")
+	if strings.Contains(joined, "xxx") {
+		t.Errorf("the output is in the header: %q", joined)
+	}
+	if strings.Contains(joined, "a-registered-secret-value") {
+		t.Errorf("a secret leaked in the header: %q", joined)
+	}
+	if !strings.Contains(joined, "[Shortened.") {
+		t.Errorf("long reason was not shortened: %q", joined)
 	}
 }
