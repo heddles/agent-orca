@@ -33,6 +33,7 @@ import type { ResourceSelection } from './ResourceList'
 import { PHASE_COLOR } from '../lib/phaseColors'
 import { DESIGN } from '../lib/designSystem'
 import { Icon, ICON } from '../lib/icons'
+import { useViewport } from '../lib/viewport'
 import { ScheduledByChip } from './ScheduleParts'
 import { runScheduleNow, describeScheduleError } from '../api/schedules'
 
@@ -59,6 +60,7 @@ export function RunView({
   onNavigateUp,
   onNavigateToRun,
 }: Props) {
+  const { isPhone } = useViewport()
   const [detail, setDetail] = useState<AgentRunDetail | null>(null)
   const [runAgainBusy, setRunAgainBusy] = useState(false)
   const [runAgainError, setRunAgainError] = useState('')
@@ -68,6 +70,7 @@ export function RunView({
   const [viewTab, setViewTab] = useState<'details' | 'trace' | 'children'>('details')
   const [childDetails, setChildDetails] = useState<AgentRunSummary[]>([])
   const [relatedBoards, setRelatedBoards] = useState<BoardSummary[]>([])
+  const [boardsExpanded, setBoardsExpanded] = useState(false)
   const counter = useRef(0)
   const childUnsubsRef = useRef<Array<() => void>>([])
   const subscribedChildRefsRef = useRef<Set<string>>(new Set())
@@ -208,11 +211,11 @@ export function RunView({
   const channel = parseRunInput(detail?.input ?? '').channel
 
   return (
-    <div style={s.root}>
+    <div style={isPhone ? { ...s.root, ...s.rootPhone } : s.root}>
       {/* Breadcrumb trail */}
       {cameFromHome && (
         <div style={s.breadcrumb}>
-          <button type="button" style={s.breadcrumbBtn} onClick={() => onNavigateUp?.(0)}>
+          <button type="button" style={isPhone ? { ...s.breadcrumbBtn, minHeight: 44, display: 'inline-flex', alignItems: 'center', gap: 4 } : s.breadcrumbBtn} onClick={() => onNavigateUp?.(0)}>
             <Icon icon={ICON.home} size={12} ariaHidden={true} /> Home
           </button>
           <Icon icon={ICON.chevronRight} size={11} style={s.breadcrumbSepIcon} ariaHidden={true} />
@@ -224,7 +227,7 @@ export function RunView({
           {breadcrumbs.map((crumb, i) => (
             <span key={i} style={s.breadcrumbItem}>
               {i > 0 && <Icon icon={ICON.chevronRight} size={11} style={s.breadcrumbSepIcon} ariaHidden={true} />}
-              <button type="button" style={s.breadcrumbBtn} onClick={() => onNavigateUp?.(i)}>
+              <button type="button" style={isPhone ? { ...s.breadcrumbBtn, minHeight: 44, display: 'inline-flex', alignItems: 'center' } : s.breadcrumbBtn} onClick={() => onNavigateUp?.(i)}>
                 {crumb.name}
               </button>
             </span>
@@ -235,9 +238,9 @@ export function RunView({
       )}
 
       {/* Header */}
-      <div style={s.header}>
-        <div style={{ flex: '1 1 320px', minWidth: 0 }}>
-          <h1 style={s.title}>{title}</h1>
+      <div style={isPhone ? { ...s.header, ...s.headerPhone } : s.header}>
+        <div style={{ flex: isPhone ? '1 1 100%' : '1 1 320px', minWidth: 0 }}>
+          <h1 style={isPhone ? { ...s.title, fontSize: 16 } : s.title}>{title}</h1>
           <div style={s.subtitle}>
             {detail
               ? <Link to={agentDetailsPath(namespace, detail.agentRef)} style={s.subtitleLink}>{detail.agentRef}</Link>
@@ -265,18 +268,47 @@ export function RunView({
             </div>
           )}
           {relatedBoards.length > 0 && (
-            <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12 }}>
-              <Icon icon={ICON.message} size={12} ariaHidden={true} />
-              <span style={{ color: 'var(--ds-text-muted)' }}>Boards:</span>
-              {relatedBoards.map((b) => (
-                <Link key={b.id} to={boardPath(b.namespace, b.id)} style={s.subtitleLink}>
-                  {b.topic} ({b.status})
-                </Link>
-              ))}
-            </div>
+            isPhone ? (
+              <div style={{ marginTop: 6 }}>
+                <button
+                  type="button"
+                  style={s.boardsTogglePhone}
+                  aria-expanded={boardsExpanded}
+                  onClick={() => setBoardsExpanded((o) => !o)}
+                >
+                  <Icon icon={ICON.message} size={13} ariaHidden={true} />
+                  <span>Boards ({relatedBoards.length})</span>
+                  <Icon
+                    icon={ICON.chevronRight}
+                    size={11}
+                    ariaHidden={true}
+                    style={{ transform: boardsExpanded ? 'rotate(90deg)' : undefined }}
+                  />
+                </button>
+                {boardsExpanded && (
+                  <div style={s.boardsListPhone}>
+                    {relatedBoards.map((b) => (
+                      <Link key={b.id} to={boardPath(b.namespace, b.id)} style={{ ...s.subtitleLink, minHeight: 44, display: 'inline-flex', alignItems: 'center' }}>
+                        {b.topic} ({b.status})
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12 }}>
+                <Icon icon={ICON.message} size={12} ariaHidden={true} />
+                <span style={{ color: 'var(--ds-text-muted)' }}>Boards:</span>
+                {relatedBoards.map((b) => (
+                  <Link key={b.id} to={boardPath(b.namespace, b.id)} style={s.subtitleLink}>
+                    {b.topic} ({b.status})
+                  </Link>
+                ))}
+              </div>
+            )
           )}
         </div>
-        <div style={s.stats}>
+        <div style={isPhone ? { ...s.stats, gap: 6 } : s.stats}>
           <StatusBadge phase={phase} />
           {elapsed && (
             <div style={s.chip}><Icon icon={ICON.timer} size={12} /> <span style={s.chipVal}>{elapsed}</span></div>
@@ -293,7 +325,7 @@ export function RunView({
           {isRunning && (
             <button
               type="button"
-              style={s.stopBtn}
+              style={isPhone ? { ...s.stopBtn, minHeight: 44, padding: '8px 14px', fontSize: 12 } : s.stopBtn}
               onClick={() => {
                 if (window.confirm(`Cancel run "${runId}"? This cannot be undone.`)) {
                   cancelRun(runId, namespace).catch((e) => alert(`Failed to cancel: ${e.message}`))
@@ -313,7 +345,7 @@ export function RunView({
               {detail!.contextUsedTokens?.toLocaleString() ?? 0} / {detail!.maxContextTokens?.toLocaleString() ?? '—'} tokens
             </span></div>
           )}
-          <label style={s.mdToggle}>
+          <label style={isPhone ? { ...s.mdToggle, minHeight: 44 } : s.mdToggle}>
             <input
               type="checkbox"
               checked={markdown}
@@ -326,15 +358,15 @@ export function RunView({
       </div>
 
       {/* Tab bar — always visible so the Execution Trace is reachable even when
-          the run has no child runs. */}
-      <div role="tablist" style={s.tabBar}>
+          the run has no child runs. Horizontally scrollable on narrow screens. */}
+      <div role="tablist" className="ao-scroll-x" style={s.tabBar}>
         <button
           type="button"
           role="tab"
           aria-selected={viewTab === 'details'}
           aria-controls="details-panel"
           tabIndex={viewTab === 'details' ? 0 : -1}
-          style={{ ...s.tab, ...(viewTab === 'details' ? s.tabActive : {}) }}
+          style={{ ...s.tab, ...(isPhone ? s.tabPhone : {}), ...(viewTab === 'details' ? s.tabActive : {}) }}
           onClick={() => setViewTab('details')}
         >
           Details
@@ -345,7 +377,7 @@ export function RunView({
           aria-selected={viewTab === 'trace'}
           aria-controls="trace-panel"
           tabIndex={viewTab === 'trace' ? 0 : -1}
-          style={{ ...s.tab, ...(viewTab === 'trace' ? s.tabActive : {}) }}
+          style={{ ...s.tab, ...(isPhone ? s.tabPhone : {}), ...(viewTab === 'trace' ? s.tabActive : {}) }}
           onClick={() => setViewTab('trace')}
         >
           Execution Trace
@@ -357,7 +389,7 @@ export function RunView({
             aria-selected={viewTab === 'children'}
             aria-controls="children-panel"
             tabIndex={viewTab === 'children' ? 0 : -1}
-            style={{ ...s.tab, ...(viewTab === 'children' ? s.tabActive : {}) }}
+            style={{ ...s.tab, ...(isPhone ? s.tabPhone : {}), ...(viewTab === 'children' ? s.tabActive : {}) }}
             onClick={() => setViewTab('children')}
           >
             Child Runs ({detail?.childRunRefs?.length ?? 0})
@@ -394,7 +426,7 @@ export function RunView({
           ))}
         </div>
       ) : viewTab === 'trace' ? (
-        <div id="trace-panel" role="tabpanel" style={{ flex: 1, overflowY: 'auto' }}>
+        <div id="trace-panel" role="tabpanel" style={{ flex: 1, overflowY: 'auto', minWidth: 0 }}>
           {trace.lost && (
             <p role="note" style={s.empty}>
               This run no longer has a detailed trace: the live copy is gone and the archive has none.
@@ -411,7 +443,7 @@ export function RunView({
           )}
         </div>
       ) : (
-        <div id="details-panel" role="tabpanel" style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div id="details-panel" role="tabpanel" style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: isPhone ? 12 : 16, minWidth: 0 }}>
           {/* Error banner for failed runs */}
           {isFailed && detail?.lastRestartReason && (
             <div style={s.errorCard}>
@@ -460,6 +492,37 @@ const s: Record<string, React.CSSProperties> = {
     display: 'flex',
     flexDirection: 'column',
     gap: DESIGN.space.lg,
+    minWidth: 0,
+  },
+  rootPhone: {
+    padding: '8px 12px 24px',
+    gap: 12,
+  },
+  headerPhone: {
+    gap: 8,
+  },
+  boardsTogglePhone: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 44,
+    padding: '0 8px',
+    borderRadius: DESIGN.radii.sm,
+    border: `1px solid var(--ds-border)`,
+    background: 'var(--ds-surface)',
+    color: 'var(--ds-text-secondary)',
+    fontSize: 12,
+    fontWeight: 500,
+    cursor: 'pointer',
+  },
+  boardsListPhone: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 2,
+    marginTop: 4,
+    paddingLeft: 8,
+    borderLeft: '2px solid var(--ds-border)',
+    fontSize: 12,
   },
   breadcrumb: {
     display: 'flex',
@@ -550,6 +613,7 @@ const s: Record<string, React.CSSProperties> = {
     fontSize: 12,
     color: 'var(--ds-text-secondary)',
     marginTop: 4,
+    overflowWrap: 'anywhere',
   },
   subtitleLink: { color: 'var(--ds-accent)', textDecoration: 'none' },
   stats: {
@@ -581,9 +645,12 @@ const s: Record<string, React.CSSProperties> = {
   mdLabel: { color: 'var(--ds-text-secondary)', fontWeight: 500, userSelect: 'none' },
   tabBar: {
     display: 'flex',
+    flexWrap: 'nowrap',
     borderBottom: `1px solid var(--ds-border)`,
     marginTop: -8,
     gap: 0,
+    maxWidth: '100%',
+    flexShrink: 0,
   },
   tab: {
     padding: '8px 16px',
@@ -594,9 +661,15 @@ const s: Record<string, React.CSSProperties> = {
     border: 'none',
     borderBottom: '2px solid transparent',
     cursor: 'pointer',
+    whiteSpace: 'nowrap',
+    flexShrink: 0,
     transitionProperty: 'color, border-color',
     transitionDuration: '0.15s',
     transitionTimingFunction: 'ease',
+  },
+  tabPhone: {
+    minHeight: 44,
+    padding: '10px 14px',
   },
   tabActive: {
     color: 'var(--ds-accent)',

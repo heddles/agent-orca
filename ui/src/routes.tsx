@@ -235,9 +235,18 @@ function RunsRoute() {
 }
 
 function BackToRuns() {
+  const { isPhone } = useViewport()
   return (
-    <nav aria-label="Breadcrumb" style={{ padding: '10px 24px 0', fontSize: 12 }}>
-      <Link to={ROUTES.runs} style={{ color: ds.accent, textDecoration: 'none' }}>Runs</Link>
+    <nav
+      aria-label="Breadcrumb"
+      style={isPhone ? { padding: '2px 12px 0', fontSize: 13, display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 } : { padding: '10px 24px 0', fontSize: 12 }}
+    >
+      <Link
+        to={ROUTES.runs}
+        style={isPhone ? { color: ds.accent, textDecoration: 'none', minHeight: 44, display: 'inline-flex', alignItems: 'center', padding: '0 4px', fontWeight: 500 } : { color: ds.accent, textDecoration: 'none' }}
+      >
+        Runs
+      </Link>
       <span style={{ color: ds.textMuted }}> / </span>
       <span style={{ color: ds.textSecondary }}>Run</span>
     </nav>

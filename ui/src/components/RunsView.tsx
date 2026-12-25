@@ -21,7 +21,8 @@ import {
 import { StatusBadge } from './StatusBadge'
 import { DESIGN, ds } from '../lib/designSystem'
 import { Icon, ICON } from '../lib/icons'
-import { PageHeader, EmptyState } from '../lib/layout'
+import { PageHeader, EmptyState, ScrollTable } from '../lib/layout'
+import { useViewport } from '../lib/viewport'
 import { channelLabel, parseRunInput, runTitle } from '../lib/runText'
 import { nestRuns } from '../lib/runTree'
 import { duration, timeAgo } from '../lib/time'
@@ -49,10 +50,12 @@ interface Props {
 }
 
 export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }: Props) {
+  const { isPhone } = useViewport()
   const [live, setLive] = useState<AgentRunSummary[]>([])
   const [liveError, setLiveError] = useState<string | null>(null)
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('')
   const [startedBy, setStartedBy] = useState<StartedByFilter>('')
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const [page, setPage] = useState<RunHistoryResponse>({
     runs: [],
     total: 0,
@@ -209,6 +212,11 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
   const manyNamespaces = new Set(runs.map((r) => r.namespace)).size > 1
 
   const filtered = Boolean(filters.phase || filters.agentRef || filters.search || sourceFilter || startedBy)
+  const activeFilterCount =
+    (filters.phase ? 1 : 0) +
+    (sourceFilter ? 1 : 0) +
+    (startedBy ? 1 : 0) +
+    (filters.agentRef.trim() ? 1 : 0)
   const archivedShown = runs.filter((r) => r.source === 'archived').length
   const liveShown = runs.length - archivedShown
   const total = liveShown + (sourceFilter === 'live' ? 0 : Math.max(page.total - (archived.length - archivedShown), archivedShown))
@@ -217,6 +225,14 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
   const totalPages = Math.ceil(page.total / page.limit)
   const currentPage = totalPages > 0 ? Math.floor(page.offset / page.limit) + 1 : 0
 
+  const handleReset = () => {
+    setFilters({ phase: '', agentRef: '', search: '' })
+    setSourceFilter('')
+    setStartedBy('')
+    setPage((prev) => ({ ...prev, offset: 0 }))
+    setTimeout(() => void load(), 0)
+  }
+
   // Both sources failed: nothing to show. One failing is reported inline below.
   if (error && liveError && !loading) {
     return (
@@ -224,7 +240,7 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
         <Icon icon={ICON.warning} size={36} ariaHidden style={{ color: 'var(--ds-error)' }} />
         <div style={s.emptyTitle}>Failed to load runs</div>
         <div style={s.emptyBody}>{error}</div>
-        <button type="button" style={s.retryBtn} onClick={() => void load()}>
+        <button type="button" style={isPhone ? { ...s.retryBtn, minHeight: 44 } : s.retryBtn} onClick={() => void load()}>
           <Icon icon={ICON.retry} size={12} ariaHidden style={{ marginRight: 4 }} /> Retry
         </button>
       </div>
@@ -232,8 +248,8 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
   }
 
   return (
-    <div style={s.root}>
-      <div style={{ margin: `0 -${DESIGN.space.xl}px`, flexShrink: 0 }}>
+    <div style={isPhone ? { ...s.root, ...s.rootPhone } : s.root}>
+      <div style={{ margin: isPhone ? '0 -12px' : `0 -${DESIGN.space.xl}px`, flexShrink: 0 }}>
         <PageHeader
           title="Runs"
           description="Every run of your agents, running now and finished. Open one to see its output, cost and what the agent did."
@@ -253,91 +269,189 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
         </EmptyState>
       ) : (<>
       {/* Filter bar */}
-      <div style={s.filterBar}>
-        <div style={s.filterGroup}>
-          <label style={s.filterLabel}>Search</label>
-          <input
-            type="text"
-            placeholder="Request or run name…"
-            value={filters.search}
-            onChange={(e) => handleFilterChange('search', e.target.value)}
-            style={{ ...s.searchInput, ...(loading ? { opacity: 0.6 } : {}) }}
-            aria-label="Search runs"
-          />
+      {isPhone ? (
+        <div style={s.mobileFilterCard}>
+          <div style={s.mobileSearchRow}>
+            <input
+              type="text"
+              placeholder="Search runs…"
+              value={filters.search}
+              onChange={(e) => handleFilterChange('search', e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') handleApply() }}
+              style={{ ...s.searchInput, ...s.mobileSearchInput, ...(loading ? { opacity: 0.6 } : {}) }}
+              aria-label="Search runs"
+            />
+            <button
+              type="button"
+              style={{
+                ...s.mobileFilterToggle,
+                ...(filtersOpen || activeFilterCount > 0 ? s.mobileFilterToggleActive : {}),
+              }}
+              aria-expanded={filtersOpen}
+              aria-controls="runs-filters-panel"
+              onClick={() => setFiltersOpen((o) => !o)}
+            >
+              Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+            </button>
+          </div>
+          {filtersOpen && (
+            <div id="runs-filters-panel" style={s.mobileFilterPanel}>
+              <div style={s.mobileFilterGrid}>
+                <div style={s.mobileFilterGroup}>
+                  <label style={s.filterLabel}>Status</label>
+                  <select
+                    value={filters.phase}
+                    onChange={(e) => handleFilterChange('phase', e.target.value)}
+                    style={{ ...s.select, ...s.mobileField }}
+                    aria-label="Filter by status"
+                  >
+                    {PHASE_OPTIONS.map((p) => (
+                      <option key={p || 'all'} value={p}>{p || 'All statuses'}</option>
+                    ))}
+                  </select>
+                </div>
+                <div style={s.mobileFilterGroup}>
+                  <label style={s.filterLabel}>Source</label>
+                  <select
+                    value={sourceFilter}
+                    onChange={(e) => setSourceFilter(e.target.value as SourceFilter)}
+                    style={{ ...s.select, ...s.mobileField }}
+                    aria-label="Filter by source"
+                  >
+                    <option value="">Live and past</option>
+                    <option value="live">Live only</option>
+                    <option value="archived">Past only</option>
+                  </select>
+                </div>
+                <div style={s.mobileFilterGroup}>
+                  <label style={s.filterLabel}>Started by</label>
+                  <select
+                    value={startedBy}
+                    onChange={(e) => setStartedBy(e.target.value as StartedByFilter)}
+                    style={{ ...s.select, ...s.mobileField }}
+                    aria-label="Filter by who started the run"
+                  >
+                    <option value="">Anyone</option>
+                    <option value="people">People</option>
+                    <option value="schedule">Schedules</option>
+                  </select>
+                </div>
+                <div style={s.mobileFilterGroup}>
+                  <label style={s.filterLabel}>Agent</label>
+                  <input
+                    type="text"
+                    placeholder="Agent name…"
+                    value={filters.agentRef}
+                    onChange={(e) => handleFilterChange('agentRef', e.target.value)}
+                    style={{ ...s.textInput, ...s.mobileField }}
+                    aria-label="Filter by agent"
+                  />
+                </div>
+              </div>
+              <div style={s.mobileFilterActions}>
+                <button
+                  type="button"
+                  style={{ ...s.applyBtn, ...s.mobileActionBtn, opacity: loading ? 0.5 : 1 }}
+                  disabled={loading}
+                  onClick={handleApply}
+                  aria-label="Apply filters"
+                >
+                  <Icon icon={ICON.search} size={12} ariaHidden style={{ marginRight: 4 }} /> Apply
+                </button>
+                <button
+                  type="button"
+                  style={{ ...s.resetBtn, ...s.mobileActionBtn }}
+                  onClick={handleReset}
+                  aria-label="Reset filters"
+                >
+                  Reset
+                </button>
+              </div>
+            </div>
+          )}
         </div>
-        <div style={s.filterGroup}>
-          <label style={s.filterLabel}>Status</label>
-          <select
-            value={filters.phase}
-            onChange={(e) => handleFilterChange('phase', e.target.value)}
-            style={s.select}
-            aria-label="Filter by status"
+      ) : (
+        <div style={s.filterBar}>
+          <div style={s.filterGroup}>
+            <label style={s.filterLabel}>Search</label>
+            <input
+              type="text"
+              placeholder="Request or run name…"
+              value={filters.search}
+              onChange={(e) => handleFilterChange('search', e.target.value)}
+              style={{ ...s.searchInput, ...(loading ? { opacity: 0.6 } : {}) }}
+              aria-label="Search runs"
+            />
+          </div>
+          <div style={s.filterGroup}>
+            <label style={s.filterLabel}>Status</label>
+            <select
+              value={filters.phase}
+              onChange={(e) => handleFilterChange('phase', e.target.value)}
+              style={s.select}
+              aria-label="Filter by status"
+            >
+              {PHASE_OPTIONS.map((p) => (
+                <option key={p || 'all'} value={p}>{p || 'All statuses'}</option>
+              ))}
+            </select>
+          </div>
+          <div style={s.filterGroup}>
+            <label style={s.filterLabel}>Source</label>
+            <select
+              value={sourceFilter}
+              onChange={(e) => setSourceFilter(e.target.value as SourceFilter)}
+              style={s.select}
+              aria-label="Filter by source"
+            >
+              <option value="">Live and past</option>
+              <option value="live">Live only</option>
+              <option value="archived">Past only</option>
+            </select>
+          </div>
+          <div style={s.filterGroup}>
+            <label style={s.filterLabel}>Started by</label>
+            <select
+              value={startedBy}
+              onChange={(e) => setStartedBy(e.target.value as StartedByFilter)}
+              style={s.select}
+              aria-label="Filter by who started the run"
+            >
+              <option value="">Anyone</option>
+              <option value="people">People</option>
+              <option value="schedule">Schedules</option>
+            </select>
+          </div>
+          <div style={s.filterGroup}>
+            <label style={s.filterLabel}>Agent</label>
+            <input
+              type="text"
+              placeholder="Agent name…"
+              value={filters.agentRef}
+              onChange={(e) => handleFilterChange('agentRef', e.target.value)}
+              style={s.textInput}
+              aria-label="Filter by agent"
+            />
+          </div>
+          <button
+            type="button"
+            style={{ ...s.applyBtn, opacity: loading ? 0.5 : 1 }}
+            disabled={loading}
+            onClick={handleApply}
+            aria-label="Apply filters"
           >
-            {PHASE_OPTIONS.map((p) => (
-              <option key={p || 'all'} value={p}>{p || 'All statuses'}</option>
-            ))}
-          </select>
-        </div>
-        <div style={s.filterGroup}>
-          <label style={s.filterLabel}>Source</label>
-          <select
-            value={sourceFilter}
-            onChange={(e) => setSourceFilter(e.target.value as SourceFilter)}
-            style={s.select}
-            aria-label="Filter by source"
+            <Icon icon={ICON.search} size={12} ariaHidden style={{ marginRight: 4 }} /> Apply
+          </button>
+          <button
+            type="button"
+            style={s.resetBtn}
+            onClick={handleReset}
+            aria-label="Reset filters"
           >
-            <option value="">Live and past</option>
-            <option value="live">Live only</option>
-            <option value="archived">Past only</option>
-          </select>
+            Reset
+          </button>
         </div>
-        <div style={s.filterGroup}>
-          <label style={s.filterLabel}>Started by</label>
-          <select
-            value={startedBy}
-            onChange={(e) => setStartedBy(e.target.value as StartedByFilter)}
-            style={s.select}
-            aria-label="Filter by who started the run"
-          >
-            <option value="">Anyone</option>
-            <option value="people">People</option>
-            <option value="schedule">Schedules</option>
-          </select>
-        </div>
-        <div style={s.filterGroup}>
-          <label style={s.filterLabel}>Agent</label>
-          <input
-            type="text"
-            placeholder="Agent name…"
-            value={filters.agentRef}
-            onChange={(e) => handleFilterChange('agentRef', e.target.value)}
-            style={s.textInput}
-            aria-label="Filter by agent"
-          />
-        </div>
-        <button
-          type="button"
-          style={{ ...s.applyBtn, opacity: loading ? 0.5 : 1 }}
-          disabled={loading}
-          onClick={handleApply}
-          aria-label="Apply filters"
-        >
-          <Icon icon={ICON.search} size={12} ariaHidden style={{ marginRight: 4 }} /> Apply
-        </button>
-        <button
-          type="button"
-          style={s.resetBtn}
-          onClick={() => {
-            setFilters({ phase: '', agentRef: '', search: '' })
-            setStartedBy('')
-            setPage((prev) => ({ ...prev, offset: 0 }))
-            setTimeout(() => void load(), 0)
-          }}
-          aria-label="Reset filters"
-        >
-          Reset
-        </button>
-      </div>
+      )}
 
       {/* Results summary */}
       <div style={s.summary}>
@@ -353,49 +467,77 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
         </span>
       </div>
 
-      {/* Table */}
+      {/* Mobile card list or desktop table */}
       {loading && runs.length === 0 ? (
         <div style={s.loading}>Loading historical runs…</div>
+      ) : isPhone ? (
+        sorted.length === 0 ? (
+          <div style={s.emptyCard}>
+            {filtered ? 'No runs match your filters.' : 'No runs found.'}
+          </div>
+        ) : (
+          <div style={s.cardList} role="list" aria-label="Runs">
+            {tree.map(({ run, children }) => {
+              const key = `${run.namespace}/${run.name}`
+              const open = expanded.has(key)
+              const card = (r: RunRow, nested: boolean) => (
+                <RunMobileCard
+                  key={`${r.namespace}/${r.name}`}
+                  run={r}
+                  nested={nested}
+                  showNamespace={manyNamespaces}
+                  onClick={() => onNavigateToRun(r.name, r.namespace, r.source)}
+                  subRuns={!nested && children.length > 0
+                    ? { count: children.length, open, onToggle: () => toggleExpanded(key) }
+                    : undefined}
+                />
+              )
+              return [card(run, false), ...(open ? children.map((c) => card(c, true)) : [])]
+            })}
+          </div>
+        )
       ) : (
         <div style={s.tableContainer}>
-          <table style={s.table} role="table">
-            <thead>
-              <tr>
-                {renderHeader('request', 'Request', s.th, s.sortBtn)}
-                {renderHeader('agent', 'Agent', s.th, s.sortBtn)}
-                {renderHeader('status', 'Status', s.th, s.sortBtn)}
-                {renderHeader('started', 'Started', s.th, s.sortBtn)}
-                {renderHeader('duration', 'Duration', s.th, s.sortBtn)}
-                {renderHeader('cost', 'Cost', { ...s.th, textAlign: 'right' }, s.sortBtn)}
-              </tr>
-            </thead>
-            <tbody>
-              {sorted.length === 0 && (
+          <ScrollTable ariaLabel="Runs">
+            <table style={s.table} role="table">
+              <thead>
                 <tr>
-                  <td colSpan={6} style={s.empty}>
-                    {filtered ? 'No runs match your filters.' : 'No runs found.'}
-                  </td>
+                  {renderHeader('request', 'Request', s.th, s.sortBtn)}
+                  {renderHeader('agent', 'Agent', s.th, s.sortBtn)}
+                  {renderHeader('status', 'Status', s.th, s.sortBtn)}
+                  {renderHeader('started', 'Started', s.th, s.sortBtn)}
+                  {renderHeader('duration', 'Duration', s.th, s.sortBtn)}
+                  {renderHeader('cost', 'Cost', { ...s.th, textAlign: 'right' }, s.sortBtn)}
                 </tr>
-              )}
-              {tree.map(({ run, children }) => {
-                const key = `${run.namespace}/${run.name}`
-                const open = expanded.has(key)
-                const row = (r: RunRow, nested: boolean) => (
-                  <RunHistoryRow
-                    key={`${r.namespace}/${r.name}`}
-                    run={r}
-                    nested={nested}
-                    showNamespace={manyNamespaces}
-                    onClick={() => onNavigateToRun(r.name, r.namespace, r.source)}
-                    subRuns={!nested && children.length > 0
-                      ? { count: children.length, open, onToggle: () => toggleExpanded(key) }
-                      : undefined}
-                  />
-                )
-                return [row(run, false), ...(open ? children.map((c) => row(c, true)) : [])]
-              })}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {sorted.length === 0 && (
+                  <tr>
+                    <td colSpan={6} style={s.empty}>
+                      {filtered ? 'No runs match your filters.' : 'No runs found.'}
+                    </td>
+                  </tr>
+                )}
+                {tree.map(({ run, children }) => {
+                  const key = `${run.namespace}/${run.name}`
+                  const open = expanded.has(key)
+                  const row = (r: RunRow, nested: boolean) => (
+                    <RunHistoryRow
+                      key={`${r.namespace}/${r.name}`}
+                      run={r}
+                      nested={nested}
+                      showNamespace={manyNamespaces}
+                      onClick={() => onNavigateToRun(r.name, r.namespace, r.source)}
+                      subRuns={!nested && children.length > 0
+                        ? { count: children.length, open, onToggle: () => toggleExpanded(key) }
+                        : undefined}
+                    />
+                  )
+                  return [row(run, false), ...(open ? children.map((c) => row(c, true)) : [])]
+                })}
+              </tbody>
+            </table>
+          </ScrollTable>
         </div>
       )}
 
@@ -407,7 +549,7 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
             <select
               value={page.limit}
               onChange={(e) => setPage((prev) => ({ ...prev, limit: Number(e.target.value), offset: 0 }))}
-              style={s.selectSmall}
+              style={isPhone ? { ...s.selectSmall, minHeight: 44, padding: '6px 10px' } : s.selectSmall}
               aria-label="Rows per page"
             >
               {PAGE_SIZES.map((sz) => (
@@ -420,7 +562,7 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
           </div>
           <div style={s.pageControls}>
             <button
-              style={{ ...s.pageBtn, opacity: currentPage <= 1 ? 0.4 : 1 }}
+              style={{ ...s.pageBtn, ...(isPhone ? s.pageBtnPhone : {}), opacity: currentPage <= 1 ? 0.4 : 1 }}
               disabled={currentPage <= 1 || loading}
               onClick={() => setPage((prev) => ({ ...prev, offset: Math.max(0, prev.offset - prev.limit) }))}
               aria-label="Previous page"
@@ -428,7 +570,7 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
               <Icon icon={ICON.chevronRight} size={12} ariaHidden style={{ transform: 'rotate(180deg)' }} />
             </button>
             <button
-              style={{ ...s.pageBtn, opacity: currentPage >= totalPages ? 0.4 : 1 }}
+              style={{ ...s.pageBtn, ...(isPhone ? s.pageBtnPhone : {}), opacity: currentPage >= totalPages ? 0.4 : 1 }}
               disabled={currentPage >= totalPages || loading}
               onClick={() => setPage((prev) => ({ ...prev, offset: prev.offset + prev.limit }))}
               aria-label="Next page"
@@ -510,18 +652,66 @@ function RunHistoryRow({ run, onClick, nested, showNamespace, subRuns }: RowProp
           )}
         </div>
       </td>
-      <td style={s.td}>{run.agentRef || '—'}</td>
-      <td style={s.td}>
+      <td style={{ ...s.td, whiteSpace: 'nowrap' }}>{run.agentRef || '—'}</td>
+      <td style={{ ...s.td, whiteSpace: 'nowrap' }}>
         <StatusBadge phase={run.phase} />
       </td>
       <td style={{ ...s.td, whiteSpace: 'nowrap' }} title={run.startTime ? new Date(run.startTime).toLocaleString() : undefined}>
         {timeAgo(run.startTime) || '—'}
       </td>
       <td style={{ ...s.td, whiteSpace: 'nowrap' }}>{duration(run.startTime, run.completionTime) || '—'}</td>
-      <td style={{ ...s.td, textAlign: 'right' }}>
+      <td style={{ ...s.td, textAlign: 'right', whiteSpace: 'nowrap' }}>
         <span style={s.cost}>{run.spendUSD ? `$${run.spendUSD}` : '—'}</span>
       </td>
     </tr>
+  )
+}
+
+function RunMobileCard({ run, onClick, nested, showNamespace, subRuns }: RowProps) {
+  const channel = parseRunInput(run.input ?? '').channel
+  const title = runTitle(run.input, run.name)
+  const metaParts = [
+    run.agentRef || '—',
+    timeAgo(run.startTime),
+    duration(run.startTime, run.completionTime),
+    run.spendUSD ? `$${run.spendUSD}` : '',
+  ].filter(Boolean)
+  const hasTags = Boolean(channel || run.trigger === 'schedule' || run.source === 'archived' || showNamespace)
+  return (
+    <div role="listitem" style={nested ? { ...s.mobileCard, ...s.mobileCardNested } : s.mobileCard}>
+      <button type="button" style={s.mobileCardMain} onClick={onClick} aria-label={`View run ${run.name}`}>
+        <div style={s.mobileCardTop}>
+          <span style={s.mobileCardTitle}>{title}</span>
+          <span style={{ flexShrink: 0 }}>
+            <StatusBadge phase={run.phase} />
+          </span>
+        </div>
+        <div style={s.mobileCardMeta}>
+          {metaParts.join(' · ')}
+        </div>
+        {hasTags && (
+          <div style={s.mobileCardTags}>
+            {channel && <span style={s.tag}>{channelLabel(channel)}</span>}
+            {run.trigger === 'schedule' && <span style={s.tag}>Scheduled</span>}
+            {run.source === 'archived' && <span style={s.tag}>Past</span>}
+            {showNamespace && <span style={s.tag}>{run.namespace}</span>}
+          </div>
+        )}
+      </button>
+      {subRuns && (
+        <div style={s.mobileCardFooter}>
+          <button
+            type="button"
+            style={s.mobileSubRunBtn}
+            aria-expanded={subRuns.open}
+            onClick={subRuns.onToggle}
+          >
+            <Icon icon={ICON.chevronRight} size={12} ariaHidden style={subRuns.open ? { transform: 'rotate(90deg)' } : undefined} />
+            <span>{subRuns.count} sub-run{subRuns.count === 1 ? '' : 's'}</span>
+          </button>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -540,6 +730,175 @@ const s: Record<string, React.CSSProperties> = {
     display: 'flex',
     flexDirection: 'column',
     gap: DESIGN.space.lg,
+  },
+  rootPhone: {
+    padding: '0 12px 24px',
+    gap: 12,
+  },
+  mobileFilterCard: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 10,
+    background: ds.surface,
+    border: `1px solid var(--ds-border)`,
+    borderRadius: DESIGN.radii.lg,
+    padding: 10,
+    boxShadow: 'var(--ds-card-shadow)',
+  },
+  mobileSearchRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    minWidth: 0,
+  },
+  mobileSearchInput: {
+    flex: 1,
+    width: '100%',
+    minWidth: 0,
+    minHeight: 44,
+    fontSize: 16,
+    padding: '8px 10px',
+  },
+  mobileFilterToggle: {
+    flexShrink: 0,
+    minHeight: 44,
+    padding: '0 12px',
+    borderRadius: DESIGN.radii.sm,
+    border: `1px solid var(--ds-border)`,
+    background: 'var(--ds-bg)',
+    color: 'var(--ds-text-primary)',
+    fontSize: 13,
+    fontWeight: 500,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+  },
+  mobileFilterToggleActive: {
+    borderColor: 'var(--ds-accent)',
+    color: 'var(--ds-accent)',
+  },
+  mobileFilterPanel: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 10,
+    paddingTop: 8,
+    borderTop: `1px solid var(--ds-border)`,
+  },
+  mobileFilterGrid: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+    gap: 8,
+  },
+  mobileFilterGroup: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 4,
+    minWidth: 0,
+  },
+  mobileField: {
+    width: '100%',
+    minWidth: 0,
+    minHeight: 44,
+    fontSize: 16,
+    padding: '8px 10px',
+  },
+  mobileFilterActions: {
+    display: 'flex',
+    gap: 8,
+  },
+  mobileActionBtn: {
+    flex: 1,
+    height: 44,
+    minHeight: 44,
+    justifyContent: 'center',
+    fontSize: 13,
+  },
+  cardList: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 8,
+  },
+  mobileCard: {
+    background: 'var(--ds-surface)',
+    border: `1px solid var(--ds-border)`,
+    borderRadius: DESIGN.radii.lg,
+    boxShadow: 'var(--ds-card-shadow)',
+    overflow: 'hidden',
+  },
+  mobileCardNested: {
+    marginLeft: 14,
+    borderLeft: '2px solid var(--ds-accent)',
+  },
+  mobileCardMain: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 6,
+    width: '100%',
+    minHeight: 44,
+    padding: '12px',
+    background: 'none',
+    border: 'none',
+    color: 'inherit',
+    textAlign: 'left',
+    cursor: 'pointer',
+    fontFamily: DESIGN.font.family,
+  },
+  mobileCardTop: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 8,
+    minWidth: 0,
+  },
+  mobileCardTitle: {
+    fontSize: 14,
+    fontWeight: 600,
+    color: 'var(--ds-text-primary)',
+    lineHeight: 1.35,
+    display: '-webkit-box',
+    WebkitLineClamp: 2,
+    WebkitBoxOrient: 'vertical',
+    overflow: 'hidden',
+    overflowWrap: 'anywhere',
+    minWidth: 0,
+    flex: 1,
+  },
+  mobileCardMeta: {
+    fontSize: 12,
+    color: 'var(--ds-text-secondary)',
+    fontVariantNumeric: 'tabular-nums',
+    overflowWrap: 'anywhere',
+  },
+  mobileCardTags: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 2,
+  },
+  mobileCardFooter: {
+    borderTop: `1px solid var(--ds-border-light)`,
+    padding: '0 8px',
+  },
+  mobileSubRunBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 44,
+    padding: '0 4px',
+    background: 'none',
+    border: 'none',
+    color: 'var(--ds-accent)',
+    fontSize: 12,
+    fontWeight: 500,
+    cursor: 'pointer',
+  },
+  emptyCard: {
+    background: 'var(--ds-surface)',
+    border: `1px solid var(--ds-border)`,
+    borderRadius: DESIGN.radii.lg,
+    padding: 24,
+    textAlign: 'center',
+    color: 'var(--ds-text-muted)',
+    fontSize: 13,
   },
   filterBar: {
     display: 'flex',
@@ -639,6 +998,7 @@ const s: Record<string, React.CSSProperties> = {
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 12,
   },
   summaryText: {
@@ -690,6 +1050,7 @@ const s: Record<string, React.CSSProperties> = {
     fontSize: 10,
     padding: '8px 12px',
     textAlign: 'left',
+    whiteSpace: 'nowrap',
     borderBottom: `1px solid var(--ds-border)`,
   },
   sortBtn: {
@@ -715,7 +1076,7 @@ const s: Record<string, React.CSSProperties> = {
     transitionProperty: 'background-color',
     transitionDuration: '0.12s',
   },
-  requestCell: { width: '100%', maxWidth: 0 },
+  requestCell: { width: '100%', minWidth: 220, maxWidth: 0 },
   rowLink: {
     display: 'block', width: '100%', background: 'none', border: 'none', color: 'var(--ds-text-primary)',
     fontSize: 13, fontWeight: 500, padding: 0, cursor: 'pointer', textAlign: 'left',
@@ -781,6 +1142,7 @@ const s: Record<string, React.CSSProperties> = {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
     gap: DESIGN.space.md,
   },
   pageSize: {
@@ -811,6 +1173,12 @@ const s: Record<string, React.CSSProperties> = {
     padding: 0,
     transitionProperty: 'background-color, border-color',
     transitionDuration: '0.15s',
+  },
+  pageBtnPhone: {
+    width: 44,
+    height: 44,
+    minWidth: 44,
+    minHeight: 44,
   },
 }
 

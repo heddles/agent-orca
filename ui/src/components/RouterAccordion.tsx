@@ -4,6 +4,7 @@ import type { RoutingDecisionInfo } from '../api/sse'
 import { DESIGN } from '../lib/designSystem'
 import { Icon, ICON } from '../lib/icons'
 import { DSButton } from '../lib/primitives'
+import { useViewport } from '../lib/viewport'
 
 interface Props {
   decisions: RoutingDecisionInfo[]
@@ -15,6 +16,7 @@ interface Props {
 }
 
 export function RouterAccordion({ decisions: latest, total, loadAll }: Props) {
+  const { isPhone } = useViewport()
   const [open, setOpen] = useState(false)
   const [full, setFull] = useState<RoutingDecisionInfo[] | null>(null)
   const [loading, setLoading] = useState(false)
@@ -48,12 +50,17 @@ export function RouterAccordion({ decisions: latest, total, loadAll }: Props) {
 
   return (
     <div style={s.accordion}>
-      <button style={s.header} onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-controls="router-body">
+      <button
+        style={isPhone ? { ...s.header, padding: '10px 12px', minHeight: 44 } : s.header}
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-controls="router-body"
+      >
         <div style={s.title}>
           <Icon icon={ICON.modelselector} size={14} ariaHidden={true} />
-          Model Router
+          <span>Model Router</span>
           {chosen ? (
-            <span style={s.chosenPill}>{chosen.model}</span>
+            <span style={isPhone ? { ...s.chosenPill, maxWidth: '48vw' } : s.chosenPill}>{chosen.model}</span>
           ) : (
             <span style={s.badge}>{decisions.length} candidate{decisions.length !== 1 ? 's' : ''}</span>
           )}
@@ -61,7 +68,7 @@ export function RouterAccordion({ decisions: latest, total, loadAll }: Props) {
         <Icon icon={ICON.chevronRight} size={11} style={{ ...s.chevron, transform: open ? 'rotate(90deg)' : undefined }} ariaHidden={true} />
       </button>
       {open && (
-        <div id="router-body" role="region" style={s.body}>
+        <div id="router-body" role="region" style={isPhone ? { ...s.body, padding: '10px 12px' } : s.body}>
           {truncated && (
             <div style={s.truncated} role="status">
               <span>
@@ -84,7 +91,7 @@ export function RouterAccordion({ decisions: latest, total, loadAll }: Props) {
                 <div
                   key={i}
                   style={{
-                    ...s.row,
+                    ...(isPhone ? s.rowPhone : s.row),
                     ...(isChosen ? s.chosenRow : {}),
                     borderBottom: i < decisions.length - 1 ? '1px solid rgba(51,65,85,.5)' : 'none',
                   }}
@@ -151,6 +158,8 @@ const s: Record<string, React.CSSProperties> = {
     display: 'flex',
     alignItems: 'center',
     gap: 8,
+    minWidth: 0,
+    flexWrap: 'wrap',
   },
   badge: {
     fontSize: 10,
@@ -178,6 +187,7 @@ const s: Record<string, React.CSSProperties> = {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
     gap: 12,
     marginBottom: 10,
     fontSize: 11,
@@ -195,9 +205,16 @@ const s: Record<string, React.CSSProperties> = {
     alignItems: 'center',
     padding: '8px 0',
   },
-  modelCol: { display: 'flex', flexDirection: 'column', gap: 2 },
-  modelName: { fontSize: 12, fontWeight: 600, color: 'var(--ds-text-primary)' },
-  strategy: { fontSize: 11, color: 'var(--ds-text-secondary)' },
+  rowPhone: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 6,
+    alignItems: 'stretch',
+    padding: '10px 0',
+  },
+  modelCol: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 },
+  modelName: { fontSize: 12, fontWeight: 600, color: 'var(--ds-text-primary)', overflowWrap: 'anywhere' },
+  strategy: { fontSize: 11, color: 'var(--ds-text-secondary)', overflowWrap: 'anywhere' },
   confCol: { display: 'flex', flexDirection: 'column', gap: 4 },
   confLabel: { fontSize: 10, color: 'var(--ds-text-secondary)' },
   barOuter: {
@@ -213,7 +230,7 @@ const s: Record<string, React.CSSProperties> = {
     transitionDuration: '0.3s',
     transitionTimingFunction: 'ease',
   },
-  reasonCol: { fontSize: 11, color: 'var(--ds-text-secondary)', fontStyle: 'italic' },
+  reasonCol: { fontSize: 11, color: 'var(--ds-text-secondary)', fontStyle: 'italic', overflowWrap: 'anywhere' },
   chosenPill: {
     fontSize: 10,
     padding: '2px 8px',
