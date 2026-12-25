@@ -13,6 +13,7 @@ import { getCosts, type CostData, type SidebarSelection } from '../api/sse'
 import { DSButton, DSCard, DSChip, DSTabBar } from '../lib/primitives'
 import { Icon, ICON, StatusIcon } from '../lib/icons'
 import { PHASE_COLOR } from '../lib/phaseColors'
+import { useViewport } from '../lib/viewport'
 import {
   chartSummary,
   failedShare,
@@ -49,6 +50,7 @@ function outcomeColor(outcome: string): string {
 }
 
 export function CostDashboard({ namespace = 'default', selection, onViewRuns, onNavigateToRun }: Props) {
+  const { isPhone } = useViewport()
   const [data, setData] = useState<CostData | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [scope, setScope] = useState<Scope>('selection')
@@ -102,9 +104,9 @@ export function CostDashboard({ namespace = 'default', selection, onViewRuns, on
   const high = failedShareHigh(data)
 
   return (
-    <div style={styles.container}>
+    <div style={isPhone ? { ...styles.container, padding: '12px 12px 24px' } : styles.container}>
       <div style={styles.headerRow}>
-        <h2 style={styles.heading}>Costs</h2>
+        <h2 style={isPhone ? { ...styles.heading, fontSize: 18 } : styles.heading}>Costs</h2>
         {selection && (
           <div role="group" aria-label="Cost scope" style={styles.scopeToggle}>
             <DSButton
@@ -141,7 +143,7 @@ export function CostDashboard({ namespace = 'default', selection, onViewRuns, on
       )}
 
       {data.untrackedCount > 0 && (
-        <div role="status" style={styles.banner}>
+        <div role="status" style={isPhone ? { ...styles.banner, flexWrap: 'wrap' } : styles.banner}>
           <Icon icon={ICON.warning} size={16} color="var(--ds-warning)" />
           <div style={styles.bannerBody}>
             <div style={styles.bannerTitle}>
@@ -177,16 +179,17 @@ export function CostDashboard({ namespace = 'default', selection, onViewRuns, on
         </div>
       )}
 
-      <div style={styles.kpiRow}>
-        <Kpi label="Total spend" icon={ICON.cost} value={`$${data.totalUSD}`} emphasis="success" />
-        <Kpi label="In-flight spend" icon={ICON.timer} value={`$${data.inFlightUSD}`} emphasis="muted" />
-        <Kpi label="Avg cost / run" icon={ICON.chart} value={`$${data.avgRunUSD}`} />
+      <div style={isPhone ? { ...styles.kpiRow, ...styles.kpiRowPhone } : styles.kpiRow}>
+        <Kpi label="Total spend" icon={ICON.cost} value={`$${data.totalUSD}`} emphasis="success" isPhone={isPhone} />
+        <Kpi label="In-flight spend" icon={ICON.timer} value={`$${data.inFlightUSD}`} emphasis="muted" isPhone={isPhone} />
+        <Kpi label="Avg cost / run" icon={ICON.chart} value={`$${data.avgRunUSD}`} isPhone={isPhone} />
         <Kpi
           label="Failed-run spend"
           icon={ICON.warning}
           value={`$${data.failedRunUSD}`}
           detail={`${Math.round(share * 100)}% of total`}
           emphasis={high ? 'error' : undefined}
+          isPhone={isPhone}
         />
         {data.untrackedCount > 0 && (
           <DSCard style={styles.kpi}>
@@ -201,7 +204,7 @@ export function CostDashboard({ namespace = 'default', selection, onViewRuns, on
 
       <DSCard style={styles.section}>
         <div style={styles.sectionTitle}>Daily spend by outcome (last {data.byDay.length} days)</div>
-        <DayChart days={data.byDay} />
+        <DayChart days={data.byDay} isPhone={isPhone} />
       </DSCard>
 
       <DSCard style={styles.section}>
@@ -224,12 +227,14 @@ function Kpi({
   value,
   detail,
   emphasis,
+  isPhone = false,
 }: {
   label: string
   icon: typeof ICON.cost
   value: string
   detail?: string
   emphasis?: 'success' | 'muted' | 'error'
+  isPhone?: boolean
 }) {
   const color =
     emphasis === 'success'
@@ -245,7 +250,7 @@ function Kpi({
         <Icon icon={icon} size={13} color={emphasis === 'error' ? 'var(--ds-error)' : undefined} />
         {label}
       </div>
-      <div data-testid={`kpi-${label}`} style={{ ...styles.kpiValue, color }}>{value}</div>
+      <div data-testid={`kpi-${label}`} style={{ ...styles.kpiValue, ...(isPhone ? { fontSize: 20 } : {}), color }}>{value}</div>
       {detail && <div style={{ ...styles.kpiDetail, color: emphasis === 'error' ? 'var(--ds-error)' : undefined }}>{detail}</div>}
     </DSCard>
   )
@@ -274,29 +279,35 @@ function Entries({ entries, outcomes }: { entries: Record<string, string>; outco
   )
 }
 
-function DayChart({ days }: { days: CostData['byDay'] }) {
+function DayChart({ days, isPhone = false }: { days: CostData['byDay']; isPhone?: boolean }) {
   if (days.length === 0) return <div style={styles.empty}>No data</div>
   const max = Math.max(...days.map((d) => usdNum(d.usd)), 0.01)
   const outcomes = outcomesInChart(days)
   return (
     <>
-      <div role="img" aria-label={chartSummary(days)} style={styles.chart}>
-        {days.map((d) => (
-          <div key={d.date} style={styles.bar} title={`${d.date}: $${d.usd}`}>
-            <div style={{ ...styles.stack, height: `${(usdNum(d.usd) / max) * 100}%` }}>
-              {outcomes
-                .filter((o) => usdNum(d.byOutcome[o]) > 0)
-                .map((o) => (
-                  <div
-                    key={o}
-                    data-outcome={o}
-                    style={{ ...styles.segment, flexGrow: usdNum(d.byOutcome[o]), background: outcomeColor(o) }}
-                  />
-                ))}
+      <div className="ao-scroll-x" style={styles.chartScroll}>
+        <div
+          role="img"
+          aria-label={chartSummary(days)}
+          style={isPhone ? { ...styles.chart, ...styles.chartPhone } : styles.chart}
+        >
+          {days.map((d) => (
+            <div key={d.date} style={isPhone ? { ...styles.bar, ...styles.barPhone } : styles.bar} title={`${d.date}: $${d.usd}`}>
+              <div style={{ ...styles.stack, height: `${(usdNum(d.usd) / max) * 100}%` }}>
+                {outcomes
+                  .filter((o) => usdNum(d.byOutcome[o]) > 0)
+                  .map((o) => (
+                    <div
+                      key={o}
+                      data-outcome={o}
+                      style={{ ...styles.segment, flexGrow: usdNum(d.byOutcome[o]), background: outcomeColor(o) }}
+                    />
+                  ))}
+              </div>
+              <div style={styles.barLabel}>{d.date.slice(5)}</div>
             </div>
-            <div style={styles.barLabel}>{d.date.slice(5)}</div>
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
       <ul aria-label="Chart legend" style={styles.legend}>
         {outcomes.map((o) => (
@@ -323,10 +334,12 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
     marginBottom: 4,
   },
   heading: { margin: 0, fontSize: 20, fontWeight: 700 },
-  scopeToggle: { display: 'flex', gap: 4 },
+  scopeToggle: { display: 'flex', gap: 4, flexWrap: 'wrap' },
   scopeActive: { border: '1px solid var(--ds-accent)', color: 'var(--ds-text-primary)', fontWeight: 600 },
   scopeLabel: { fontSize: 12, color: 'var(--ds-text-muted)', marginBottom: 16 },
   note: { marginBottom: 12 },
@@ -344,7 +357,8 @@ const styles: Record<string, React.CSSProperties> = {
   bannerTitle: { fontSize: 13, fontWeight: 600, color: 'var(--ds-text-primary)', marginBottom: 2 },
   bannerText: { fontSize: 12, color: 'var(--ds-text-secondary)' },
   sampleList: { margin: '6px 0 0', padding: 0, listStyle: 'none', display: 'flex', flexWrap: 'wrap', gap: 4 },
-  kpiRow: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, marginBottom: 16 },
+  kpiRow: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 170px), 1fr))', gap: 12, marginBottom: 16 },
+  kpiRowPhone: { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 },
   kpi: { minWidth: 0 },
   kpiLabel: {
     display: 'flex',
@@ -362,18 +376,21 @@ const styles: Record<string, React.CSSProperties> = {
   entryRow: {
     display: 'flex',
     justifyContent: 'space-between',
+    gap: 8,
     padding: '6px 0',
     borderBottom: '1px solid var(--ds-border)',
     fontSize: 13,
     fontVariantNumeric: 'tabular-nums',
   },
-  entryName: { color: 'var(--ds-text-primary)', display: 'inline-flex', alignItems: 'center', gap: 6 },
-  entryValue: { color: 'var(--ds-success)', fontWeight: 600, fontVariantNumeric: 'tabular-nums' },
+  entryName: { color: 'var(--ds-text-primary)', display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, overflowWrap: 'anywhere' },
+  entryValue: { color: 'var(--ds-success)', fontWeight: 600, fontVariantNumeric: 'tabular-nums', flexShrink: 0, whiteSpace: 'nowrap' },
   swatch: { width: 8, height: 8, borderRadius: 2, display: 'inline-block', flexShrink: 0 },
   empty: { color: 'var(--ds-text-muted)', fontSize: 13 },
   loading: { padding: 24, color: 'var(--ds-text-muted)' },
   error: { padding: 24, color: 'var(--ds-error)' },
+  chartScroll: { width: '100%', maxWidth: '100%', overflowX: 'auto' },
   chart: { display: 'flex', alignItems: 'flex-end', gap: 4, height: 96, paddingTop: 4 },
+  chartPhone: { width: 'max-content', minWidth: '100%' },
   bar: {
     flex: 1,
     display: 'flex',
@@ -382,6 +399,10 @@ const styles: Record<string, React.CSSProperties> = {
     justifyContent: 'flex-end',
     height: '100%',
     minWidth: 0,
+  },
+  barPhone: {
+    flex: '1 0 28px',
+    minWidth: 28,
   },
   stack: {
     width: '100%',

@@ -15,6 +15,8 @@ import {
 import { DSButton, DSCard, DSChip, DSTabBar } from '../lib/primitives'
 import { ds } from '../lib/designSystem'
 import { Icon, ICON } from '../lib/icons'
+import { DefinitionList, ScrollTable } from '../lib/layout'
+import { useViewport } from '../lib/viewport'
 import { toYAML } from '../lib/yaml'
 import { FrontierChart } from './FrontierChart'
 
@@ -51,6 +53,7 @@ export const pct = (v: number, digits = 0) => `${(v * 100).toFixed(digits)}%`
 export const usd = (v: number) => `$${Math.abs(v) >= 0.01 ? v.toFixed(2) : v.toFixed(4)}`
 
 export function RoutingInsightsView() {
+  const { isPhone } = useViewport()
   const [tab, setTab] = useState<Tab>('recommendations')
   const [scope, setScope] = useState<Scope>('open')
   const [recs, setRecs] = useState<RoutingRecommendation[]>([])
@@ -81,7 +84,7 @@ export function RoutingInsightsView() {
   const shown = scope === 'open' ? open : recs
 
   return (
-    <div style={s.root}>
+    <div style={isPhone ? { ...s.root, ...s.rootPhone } : s.root}>
       <div style={s.header}>
         <div>
           <h2 style={s.title}>Model routing</h2>
@@ -153,6 +156,7 @@ export function RoutingInsightsView() {
 }
 
 function RecommendationCard({ rec: r, onAsked }: { rec: RoutingRecommendation; onAsked: () => void }) {
+  const { isPhone } = useViewport()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
@@ -220,7 +224,7 @@ function RecommendationCard({ rec: r, onAsked }: { rec: RoutingRecommendation; o
 
       {r.patch ? (
         <details style={s.details}>
-          <summary style={s.detailsSummary}>Patch</summary>
+          <summary style={isPhone ? { ...s.detailsSummary, minHeight: 44, display: 'inline-flex', alignItems: 'center' } : s.detailsSummary}>Patch</summary>
           <pre style={s.pre}>{pretty(r.patch)}</pre>
           {r.appliedRollbackPatch || r.rollbackPatch ? (
             <>
@@ -294,11 +298,10 @@ function Evidence({ rec: r, ev }: { rec: RoutingRecommendation; ev: Recommendati
   return (
     <>
       {facts.length > 0 && (
-        <dl style={s.facts}>
-          {facts.map(([k, v]) => (
-            <Fact key={k} label={k} value={v} />
-          ))}
-        </dl>
+        <DefinitionList
+          style={{ marginTop: 12 }}
+          items={facts.map(([k, v]) => ({ term: k, detail: v }))}
+        />
       )}
       {r.detector === 'threshold' && ev.frontier && ev.frontier.length > 0 && (
         <div style={{ marginTop: 12 }}>
@@ -311,6 +314,14 @@ function Evidence({ rec: r, ev }: { rec: RoutingRecommendation; ev: Recommendati
 
 function BenchmarkCard({ bench: b }: { bench: RoutingBenchmark }) {
   const spend = b.shadowSpendTodayUSD ? `$${Number(b.shadowSpendTodayUSD).toFixed(4)} of $${b.perDayUSD} today` : `$${b.perDayUSD} a day`
+  const items = [
+    { term: 'Agents', detail: b.agents?.length ? b.agents.join(', ') : 'none yet' },
+    ...(b.judge ? [{ term: 'Judge', detail: <span style={s.mono}>{b.judge}</span> }] : []),
+    ...(b.sampleRate ? [{ term: 'Sample rate', detail: pct(Number(b.sampleRate)) }] : []),
+    { term: 'Replays', detail: `${b.sampledCalls} sampled, ${b.judgedPairs} judged` },
+    { term: 'Spend', detail: b.budgetExhausted ? `${spend} (budget spent)` : spend },
+    ...(b.judgeInconsistentRate ? [{ term: 'Judge disagreed with itself', detail: pct(Number(b.judgeInconsistentRate), 1) }] : []),
+  ]
   return (
     <DSCard>
       <div style={s.cardTop}>
@@ -325,32 +336,27 @@ function BenchmarkCard({ bench: b }: { bench: RoutingBenchmark }) {
       </div>
       {!b.ready && b.readyMessage && <div style={s.caveat} role="note"><Icon icon={ICON.warning} size={14} ariaHidden /> {b.readyMessage}</div>}
       {b.warnings?.map((w) => <div key={w} style={s.caveat} role="note"><Icon icon={ICON.warning} size={14} ariaHidden /> {w}</div>)}
-      <dl style={s.facts}>
-        <Fact label="Agents" value={b.agents?.length ? b.agents.join(', ') : 'none yet'} />
-        {b.judge && <Fact label="Judge" value={b.judge} mono />}
-        {b.sampleRate && <Fact label="Sample rate" value={pct(Number(b.sampleRate))} />}
-        <Fact label="Replays" value={`${b.sampledCalls} sampled, ${b.judgedPairs} judged`} />
-        <Fact label="Spend" value={b.budgetExhausted ? `${spend} (budget spent)` : spend} />
-        {b.judgeInconsistentRate && <Fact label="Judge disagreed with itself" value={pct(Number(b.judgeInconsistentRate), 1)} />}
-      </dl>
+      <DefinitionList style={{ marginTop: 12 }} items={items} />
       {b.categories && b.categories.length > 0 && (
-        <table style={s.table} aria-label={`Verdicts for ${b.name}`}>
-          <thead>
-            <tr><th style={s.th}>Agent</th><th style={s.th}>Category</th><th style={s.thNum}>Pairs</th><th style={s.th}>Served won / replay won / tied</th></tr>
-          </thead>
-          <tbody>
-            {b.categories.map((c) => (
-              <tr key={`${c.agent}/${c.category}`}>
-                <td style={s.td}>{c.agent}</td>
-                <td style={{ ...s.td, ...s.mono }}>{c.category}</td>
-                <td style={s.tdNum}>{c.samples}</td>
-                <td style={s.td}>
-                  <VerdictBar served={c.servedWins} replay={c.shadowWins} tied={c.ties} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <ScrollTable ariaLabel={`Verdicts for ${b.name}`} style={{ marginTop: 12 }}>
+          <table style={s.table} aria-label={`Verdicts for ${b.name}`}>
+            <thead>
+              <tr><th style={s.th}>Agent</th><th style={s.th}>Category</th><th style={s.thNum}>Pairs</th><th style={s.th}>Served won / replay won / tied</th></tr>
+            </thead>
+            <tbody>
+              {b.categories.map((c) => (
+                <tr key={`${c.agent}/${c.category}`}>
+                  <td style={s.td}>{c.agent}</td>
+                  <td style={{ ...s.td, ...s.mono }}>{c.category}</td>
+                  <td style={s.tdNum}>{c.samples}</td>
+                  <td style={s.td}>
+                    <VerdictBar served={c.servedWins} replay={c.shadowWins} tied={c.ties} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </ScrollTable>
       )}
     </DSCard>
   )
@@ -372,15 +378,6 @@ function VerdictBar({ served, replay, tied }: { served: number; replay: number; 
   )
 }
 
-function Fact({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
-  return (
-    <>
-      <dt style={s.factLabel}>{label}</dt>
-      <dd style={{ ...s.factValue, ...(mono ? s.mono : {}) }}>{value}</dd>
-    </>
-  )
-}
-
 function safeParse(text: string | undefined): unknown {
   try {
     return JSON.parse(text ?? '{}')
@@ -399,6 +396,7 @@ function pretty(text: string): string {
 
 const s: Record<string, React.CSSProperties> = {
   root: { display: 'flex', flexDirection: 'column', gap: 16, padding: 24, maxWidth: 960 },
+  rootPhone: { padding: '12px 12px 24px', maxWidth: '100%', gap: 12 },
   header: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap' },
   title: { margin: 0, fontSize: 20, color: ds.textPrimary },
   subtitle: { margin: '4px 0 0', fontSize: 13, color: ds.textSecondary, maxWidth: 640 },
@@ -430,9 +428,9 @@ const s: Record<string, React.CSSProperties> = {
   empty: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 48, textAlign: 'center' },
   emptyTitle: { fontSize: 14, fontWeight: 600, color: ds.textPrimary },
   emptyBody: { fontSize: 13, color: ds.textSecondary, maxWidth: 460 },
-  table: { borderCollapse: 'collapse', fontSize: 12, marginTop: 12, width: '100%' },
-  th: { textAlign: 'left', padding: '4px 12px 4px 0', color: ds.textMuted, fontWeight: 500 },
-  thNum: { textAlign: 'right', padding: '4px 12px 4px 0', color: ds.textMuted, fontWeight: 500 },
-  td: { padding: '4px 12px 4px 0', color: ds.textPrimary },
-  tdNum: { padding: '4px 12px 4px 0', color: ds.textPrimary, textAlign: 'right' },
+  table: { borderCollapse: 'collapse', fontSize: 12, width: 'max-content', minWidth: '100%' },
+  th: { textAlign: 'left', padding: '4px 12px 4px 0', color: ds.textMuted, fontWeight: 500, whiteSpace: 'nowrap' },
+  thNum: { textAlign: 'right', padding: '4px 12px 4px 0', color: ds.textMuted, fontWeight: 500, whiteSpace: 'nowrap' },
+  td: { padding: '4px 12px 4px 0', color: ds.textPrimary, whiteSpace: 'nowrap' },
+  tdNum: { padding: '4px 12px 4px 0', color: ds.textPrimary, textAlign: 'right', whiteSpace: 'nowrap' },
 }

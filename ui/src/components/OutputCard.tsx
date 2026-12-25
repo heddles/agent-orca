@@ -4,6 +4,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { DESIGN, ds } from '../lib/designSystem'
 import { Icon, ICON } from '../lib/icons'
+import { useViewport } from '../lib/viewport'
 import { AddToDataset } from './AddToDataset'
 import { FeedbackThumbs, useRunFeedback, type FeedbackTarget } from './FeedbackThumbs'
 
@@ -17,6 +18,7 @@ interface Props {
 }
 
 export function OutputCard({ output, streaming, markdown, feedbackRun }: Props) {
+  const { isPhone } = useViewport()
   const feedback = useRunFeedback(streaming ? undefined : feedbackRun)
   const [copied, setCopied] = useState(false)
   const [open, setOpen] = useState(true)
@@ -29,10 +31,14 @@ export function OutputCard({ output, streaming, markdown, feedbackRun }: Props) 
   }
 
   return (
-    <div style={s.card}>
-      <div style={s.header}>
-        <button type="button" style={s.toggle} onClick={() => setOpen((o) => !o)}
-             aria-expanded={open} aria-controls="output-body"
+    <div style={isPhone ? { ...s.card, maxHeight: 'none', minWidth: 0 } : s.card}>
+      <div style={isPhone ? { ...s.header, padding: '6px 12px' } : s.header}>
+        <button
+          type="button"
+          style={isPhone ? { ...s.toggle, minHeight: 44 } : s.toggle}
+          onClick={() => setOpen((o) => !o)}
+          aria-expanded={open}
+          aria-controls="output-body"
         >
           <Icon icon={ICON.chevronRight} size={11} style={{ ...s.chevron, transform: open ? 'rotate(90deg)' : undefined }} />
           <span style={s.title}>
@@ -49,12 +55,26 @@ export function OutputCard({ output, streaming, markdown, feedbackRun }: Props) 
             )}
           </span>
         </button>
-        <button type="button" style={s.iconBtn} onClick={copy} aria-label="Copy output" title="Copy output">
+        <button
+          type="button"
+          style={isPhone ? { ...s.iconBtn, width: 44, height: 44 } : s.iconBtn}
+          onClick={copy}
+          aria-label="Copy output"
+          title="Copy output"
+        >
           {copied ? <Icon icon={ICON.save} size={14} /> : <Icon icon={ICON.copy} size={14} />}
         </button>
       </div>
       {open && (
-        <div id="output-body" style={{ ...s.body, ...(markdown ? { whiteSpace: 'normal' } : {}), color: streaming ? 'var(--ds-text-secondary)' : 'var(--ds-text-primary)' }}>
+        <div
+          id="output-body"
+          style={{
+            ...s.body,
+            ...(isPhone ? { padding: 12 } : {}),
+            ...(markdown ? { whiteSpace: 'normal' } : {}),
+            color: streaming ? 'var(--ds-text-secondary)' : 'var(--ds-text-primary)',
+          }}
+        >
           {markdown ? (
             <div style={s.mdWrap} className="ao-md">
               <Markdown
@@ -181,6 +201,8 @@ const s: Record<string, React.CSSProperties> = {
     fontSize: 14,
     lineHeight: 1.7,
     wordBreak: 'break-word',
+    minWidth: 0,
+    maxWidth: '100%',
   },
   // Opacity-only cursor blink — no scale transform (better-ui §16)
   cursor: {

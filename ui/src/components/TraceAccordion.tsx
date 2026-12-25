@@ -1,6 +1,7 @@
 /** Collapsible execution trace accordion. */
-import { Fragment, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { STREAM_EVENT_TYPE } from '../contracts/events'
 import { isSSEClientParseEventType } from '../api/traceStream'
 import type { TraceEntry, TraceEvent } from '../api/sse'
@@ -8,6 +9,8 @@ import { MCPAppFrame } from './MCPAppFrame'
 import { FeedbackThumbs, useRunFeedback, type FeedbackTarget, type RunFeedback } from './FeedbackThumbs'
 import { Icon, ICON } from '../lib/icons'
 import type { IconComponent } from '../lib/icons'
+import { DefinitionList } from '../lib/layout'
+import { useViewport } from '../lib/viewport'
 
 interface Props {
   entries: TraceEntry[]
@@ -53,6 +56,7 @@ const TRACE_FILTERS = [
 type TraceFilter = typeof TRACE_FILTERS[number]['key']
 
 export function TraceAccordion({ entries, streaming, markdown, feedbackRun }: Props) {
+  const { isPhone } = useViewport()
   const feedback = useRunFeedback(feedbackRun)
   const [open, setOpen] = useState(false)
   const [filter, setFilter] = useState<TraceFilter>('all')
@@ -111,7 +115,12 @@ export function TraceAccordion({ entries, streaming, markdown, feedbackRun }: Pr
 
   return (
     <div style={s.accordion}>
-      <button style={s.header} onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-controls="trace-body">
+      <button
+        style={isPhone ? { ...s.header, padding: '10px 12px', minHeight: 44 } : s.header}
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-controls="trace-body"
+      >
         <div style={s.title}>
           <Icon icon={ICON.trace} size={14} ariaHidden={true} />
           {streaming ? 'Live Trace' : 'Execution Trace'}
@@ -120,15 +129,16 @@ export function TraceAccordion({ entries, streaming, markdown, feedbackRun }: Pr
         <Icon icon={ICON.chevronRight} size={11} style={{ ...s.chevron, transform: open ? 'rotate(90deg)' : undefined }} ariaHidden={true} />
       </button>
       {open && (
-        <div id="trace-body" role="region" style={s.body}>
+        <div id="trace-body" role="region" style={isPhone ? { ...s.body, padding: '10px 12px' } : s.body}>
           {entries.length > 0 && (
-            <div style={s.filterBar}>
+            <div className={isPhone ? 'ao-scroll-x' : undefined} style={isPhone ? { ...s.filterBar, ...s.filterBarPhone } : s.filterBar}>
               {TRACE_FILTERS.map((f) => (
                 <button
                   key={f.key}
                   type="button"
                   style={{
                     ...s.filterBtn,
+                    ...(isPhone ? s.filterBtnPhone : {}),
                     ...(filter === f.key ? s.filterBtnActive : {}),
                   }}
                   onClick={() => setFilter(f.key)}
@@ -182,7 +192,21 @@ function backendTypeIcon(backendType?: string): IconComponent {
 
 type RoutedEvent = Extract<TraceEvent, { type: 'routing' } | { type: typeof STREAM_EVENT_TYPE.modelSelected }>
 
+function TraceMarkdown({ children }: { children: string }) {
+  return (
+    <Markdown
+      remarkPlugins={[remarkGfm]}
+      components={{
+        table: ({ children: t }) => <div className="ao-md-table-wrap"><table>{t}</table></div>,
+      }}
+    >
+      {children}
+    </Markdown>
+  )
+}
+
 function TraceRow({ entry, markdown, feedback }: { entry: TraceEntry; markdown: boolean; feedback: RunFeedback | null }) {
+  const { isPhone } = useViewport()
   const { event, ts } = entry
   // A harness step carries the CLI's own time; the trace's time is when the operator polled.
   const reported = event.type === 'harness' && event.time ? new Date(event.time) : null
@@ -196,7 +220,7 @@ function TraceRow({ entry, markdown, feedback }: { entry: TraceEntry; markdown: 
 
   const row: React.CSSProperties = {
     display: 'flex',
-    gap: 10,
+    gap: isPhone ? 6 : 10,
     marginBottom: 6,
     alignItems: 'flex-start',
     fontSize: 12,
@@ -204,12 +228,30 @@ function TraceRow({ entry, markdown, feedback }: { entry: TraceEntry; markdown: 
     color: 'var(--ds-text-secondary)',
     lineHeight: 1.5,
     fontVariantNumeric: 'tabular-nums',
+    minWidth: 0,
+    maxWidth: '100%',
   }
 
   const muted: React.CSSProperties = { color: 'var(--ds-text-secondary)', flexShrink: 0, fontSize: 11 }
   const hi: React.CSSProperties = { color: 'var(--ds-text-primary)' }
-  const content: React.CSSProperties = { color: 'var(--ds-text-secondary)', flex: 1, lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }
-  const mdWrap: React.CSSProperties = { color: 'var(--ds-text-secondary)', fontFamily: 'system-ui,sans-serif', fontSize: 12, lineHeight: 1.5, flex: 1 }
+  const content: React.CSSProperties = {
+    color: 'var(--ds-text-secondary)',
+    flex: 1,
+    minWidth: 0,
+    lineHeight: 1.5,
+    whiteSpace: 'pre-wrap',
+    wordBreak: 'break-word',
+    overflowWrap: 'anywhere',
+  }
+  const mdWrap: React.CSSProperties = {
+    color: 'var(--ds-text-secondary)',
+    fontFamily: 'system-ui,sans-serif',
+    fontSize: 12,
+    lineHeight: 1.5,
+    flex: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+  }
 
   // The "routed" row: the reason is already one plain sentence, and the fields
   // that back it sit behind a disclosure so a reader can see why this model.
@@ -238,15 +280,11 @@ function TraceRow({ entry, markdown, feedback }: { entry: TraceEntry; markdown: 
           {feedback && ev.decisionId && <FeedbackThumbs feedback={feedback} decisionId={ev.decisionId} label={`routing to ${ev.model}`} />}
           {shown.length > 0 && (
             <details data-testid="routing-details" style={{ marginTop: 2 }}>
-              <summary style={{ ...muted, cursor: 'pointer' }}>why this model</summary>
-              <dl style={{ margin: '4px 0 0', display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '2px 12px' }}>
-                {shown.map(([k, v]) => (
-                  <Fragment key={k}>
-                    <dt style={muted}>{k}</dt>
-                    <dd style={{ margin: 0, wordBreak: 'break-all' }}>{v}</dd>
-                  </Fragment>
-                ))}
-              </dl>
+              <summary style={{ ...muted, cursor: 'pointer', ...(isPhone ? { minHeight: 44, display: 'inline-flex', alignItems: 'center' } : {}) }}>why this model</summary>
+              <DefinitionList
+                style={{ marginTop: 4 }}
+                items={shown.map(([k, v]) => ({ term: k, detail: v }))}
+              />
             </details>
           )}
         </span>
@@ -284,6 +322,7 @@ function TraceRow({ entry, markdown, feedback }: { entry: TraceEntry; markdown: 
               display: 'inline-flex',
               alignItems: 'center',
               gap: 6,
+              ...(isPhone ? { minHeight: 44 } : {}),
             }}
           >
             <Icon icon={ICON.chevronRight} size={12} style={{ transform: expanded ? 'rotate(90deg)' : undefined }} ariaHidden={true} />
@@ -325,7 +364,7 @@ function TraceRow({ entry, markdown, feedback }: { entry: TraceEntry; markdown: 
             )}
             <span style={content}>
               {markdown ? (
-                <div style={mdWrap}><span style={hi}>result</span> {event.name}: <Markdown>{event.result}</Markdown></div>
+                <div className="ao-md" style={mdWrap}><span style={hi}>result</span> {event.name}: <TraceMarkdown>{event.result}</TraceMarkdown></div>
               ) : (
                 <span><span style={hi}>result</span> {event.name}: {event.result}</span>
               )}
@@ -347,7 +386,7 @@ function TraceRow({ entry, markdown, feedback }: { entry: TraceEntry; markdown: 
           <span style={muted}>{time}</span>
           <Icon icon={ICON.check} size={14} color="var(--ds-success)" />
           {markdown ? (
-            <div style={mdWrap}><Markdown>{event.output}</Markdown></div>
+            <div className="ao-md" style={mdWrap}><TraceMarkdown>{event.output}</TraceMarkdown></div>
           ) : (
             <span style={content}>{event.output}</span>
           )}
@@ -375,7 +414,7 @@ function TraceRow({ entry, markdown, feedback }: { entry: TraceEntry; markdown: 
       // OpenAI finish_reason in that case so the trace row isn't blank.
       const doneOutput = event.output
       const doneLabel = doneOutput
-        ? (markdown ? <div style={mdWrap}><Markdown>{doneOutput}</Markdown></div>
+        ? (markdown ? <div className="ao-md" style={mdWrap}><TraceMarkdown>{doneOutput}</TraceMarkdown></div>
                   : <span style={content}>{doneOutput}</span>)
         : <span style={{ ...content, opacity: 0.6 }}>{event.finish_reason ? `completed (${event.finish_reason})` : 'completed'}</span>
       return (
@@ -768,6 +807,11 @@ const s: Record<string, React.CSSProperties> = {
     marginBottom: 10,
     flexWrap: 'wrap' as const,
   },
+  filterBarPhone: {
+    flexWrap: 'nowrap' as const,
+    gap: 6,
+    maxWidth: '100%',
+  },
   filterBtn: {
     fontSize: 10,
     padding: '2px 8px',
@@ -780,6 +824,13 @@ const s: Record<string, React.CSSProperties> = {
     transitionProperty: 'background-color, color',
     transitionDuration: '0.15s',
     transitionTimingFunction: 'ease',
+  },
+  filterBtnPhone: {
+    fontSize: 12,
+    minHeight: 44,
+    padding: '0 12px',
+    flexShrink: 0,
+    whiteSpace: 'nowrap' as const,
   },
   filterBtnActive: {
     background: 'rgba(59,130,246,.15)',

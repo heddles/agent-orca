@@ -20,8 +20,9 @@ import { canRouteReports, canWriteEvals, useRoles } from '../lib/access'
 import { ds, DESIGN } from '../lib/designSystem'
 import { Dialog } from '../lib/dialog'
 import { ICON } from '../lib/icons'
-import { EmptyState } from '../lib/layout'
+import { EmptyState, DefinitionList, ScrollTable } from '../lib/layout'
 import { DSButton } from '../lib/primitives'
+import { useViewport } from '../lib/viewport'
 import {
   browserTimeZone, cronOf, describeCron, formatIn, PRESET_LABEL, timeZones, WEEKDAYS, whenOf, DEFAULT_WHEN, SKIP_REASON,
   type Preset, type WhenForm,
@@ -33,6 +34,7 @@ import { lastResultText, ScheduleStateChip } from './ScheduleParts'
 import { ChangeChannelDialog, DestinationFields, DestinationLine, VIA_SLACK, destinationText, runNowHint, runNowMessage, slackProblem, type DestinationForm } from './ScheduleDestination'
 
 export function SchedulesView() {
+  const { isPhone } = useViewport()
   const { namespace } = useNamespace()
   const roles = useRoles()
   const builder = canWriteEvals(roles)
@@ -62,8 +64,8 @@ export function SchedulesView() {
   if (rows === null) return <div role="status" style={{ padding: 24, color: ds.textMuted, fontSize: 13 }}>Loading schedules…</div>
 
   return (
-    <section aria-label="Schedules" style={s.wrap}>
-      <div style={s.row}>
+    <section aria-label="Schedules" style={isPhone ? { ...s.wrap, ...s.wrapPhone } : s.wrap}>
+      <div style={isPhone ? { ...s.row, flexDirection: 'column', alignItems: 'stretch' } : s.row}>
         <p style={{ ...s.lead, flex: 1 }}>
           A schedule starts an agent on a clock, for example every weekday at 8:00. Each time it runs it makes an ordinary run
           that you can open like any other. Nobody is signed in when it runs, so it is attributed to the schedule.
@@ -81,10 +83,28 @@ export function SchedulesView() {
         {rows.map((r) => {
           const key = `${r.namespace}/${r.name}`
           const git = r.ownership.owner !== 'ui'
+          const factItems = [
+            {
+              term: 'Next run',
+              detail: r.nextRun ? (
+                <>
+                  <strong>{formatIn(r.nextRun, r.timeZone)}</strong> ({r.timeZone})
+                  {r.nextRunLocal && r.timeZone !== browserTimeZone() ? (
+                    <>, <span title={r.nextRun}>{formatIn(r.nextRun, browserTimeZone())} for you</span></>
+                  ) : null}
+                </>
+              ) : 'No run planned',
+            },
+            { term: 'Last result', detail: lastResultText(r) },
+            { term: 'Spend', detail: `Spent $${r.spentTodayUSD || '0'} today, $${r.spentMonthUSD || '0'} this month` },
+            ...(r.targetKind === 'agent'
+              ? [{ term: 'Reports', detail: <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}><DestinationLine notify={r.notify} git={git} /></span> }]
+              : []),
+          ]
           return (
             <li key={key} style={s.card} aria-label={`Schedule ${r.name}`}>
               <div style={s.row}>
-                <strong style={{ fontSize: 14 }}>{r.name}</strong>
+                <strong style={{ fontSize: 14, overflowWrap: 'anywhere' }}>{r.name}</strong>
                 <ScheduleStateChip state={r.state} />
                 {git && <span style={s.muted}>Managed in Git</span>}
                 <span style={s.muted}>{r.namespace}</span>
@@ -93,12 +113,7 @@ export function SchedulesView() {
                 {describeCron(r.schedule)} ({r.timeZone}) runs {r.targetKind === 'agent' ? 'the agent' : 'the workflow template'} <strong>{r.target}</strong>
               </p>
               {r.stateReason && r.state !== 'active' && <p style={r.state === 'suspended' ? s.muted : s.warn}>{r.stateReason}</p>}
-              <div style={s.facts}>
-                <span>{r.nextRun ? <>Next run <strong>{formatIn(r.nextRun, r.timeZone)}</strong> ({r.timeZone}){r.nextRunLocal && r.timeZone !== browserTimeZone() ? <>, <span title={r.nextRun}>{formatIn(r.nextRun, browserTimeZone())} for you</span></> : null}</> : 'No run planned'}</span>
-                <span>{lastResultText(r)}</span>
-                <span>Spent ${r.spentTodayUSD || '0'} today, ${r.spentMonthUSD || '0'} this month</span>
-                {r.targetKind === 'agent' && <DestinationLine notify={r.notify} git={git} />}
-              </div>
+              <DefinitionList items={factItems} style={{ fontSize: 12 }} />
               <div style={s.row}>
                 {!r.suspended ? (
                   <DSButton size="sm" variant="secondary" disabled={git} title={git ? 'This schedule is managed in Git: pause it there.' : undefined}
@@ -188,18 +203,36 @@ function History({ schedule }: { schedule: ScheduleSummary }) {
           ))}
         </ul>
       )}
-      {runs.length === 0 && <p style={s.muted}>No runs yet.</p>}
-      <ul style={{ ...s.list, gap: 2 }}>
-        {runs.map((r) => (
-          <li key={r.name} style={s.histRow}>
-            <span>{formatIn(r.createdAt, schedule.timeZone)}</span>
-            <Link to={r.kind === 'AgentRun' ? liveRunPath(r.namespace, r.name) : workflowPath(r.namespace, r.name)}>{r.name}</Link>
-            <span>{r.phase || 'Pending'}</span>
-            <span style={s.muted}>{r.trigger === 'manual' ? 'Run now' : 'Scheduled'}</span>
-            {r.spendUSD && <span style={s.muted}>${r.spendUSD}</span>}
-          </li>
-        ))}
-      </ul>
+      {runs.length === 0 ? (
+        <p style={s.muted}>No runs yet.</p>
+      ) : (
+        <ScrollTable ariaLabel={`Run history for ${schedule.name}`}>
+          <table style={s.histTable}>
+            <thead>
+              <tr>
+                <th style={s.histTh}>Time</th>
+                <th style={s.histTh}>Run</th>
+                <th style={s.histTh}>Status</th>
+                <th style={s.histTh}>Trigger</th>
+                <th style={{ ...s.histTh, textAlign: 'right' }}>Spend</th>
+              </tr>
+            </thead>
+            <tbody>
+              {runs.map((r) => (
+                <tr key={r.name}>
+                  <td style={s.histTd}>{formatIn(r.createdAt, schedule.timeZone)}</td>
+                  <td style={s.histTd}>
+                    <Link to={r.kind === 'AgentRun' ? liveRunPath(r.namespace, r.name) : workflowPath(r.namespace, r.name)} style={{ color: ds.accent, textDecoration: 'none' }}>{r.name}</Link>
+                  </td>
+                  <td style={s.histTd}>{r.phase || 'Pending'}</td>
+                  <td style={{ ...s.histTd, color: ds.textMuted }}>{r.trigger === 'manual' ? 'Run now' : 'Scheduled'}</td>
+                  <td style={{ ...s.histTd, color: ds.textMuted, textAlign: 'right' }}>{r.spendUSD ? `$${r.spendUSD}` : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </ScrollTable>
+      )}
       {next && <div><DSButton size="sm" variant="ghost" onClick={more}>Older runs</DSButton></div>}
     </div>
   )
@@ -551,16 +584,18 @@ function GitOwned({ obj, onDone }: { obj: KubeObject; onDone: (message: string) 
 
 const s: Record<string, CSSProperties> = {
   wrap: { padding: '12px 24px', display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 900 },
+  wrapPhone: { padding: '12px 12px 24px', maxWidth: '100%' },
   lead: { margin: 0, fontSize: 13, color: ds.textSecondary },
   muted: { margin: 0, fontSize: 12, color: ds.textMuted },
   warn: { margin: 0, fontSize: 12, color: ds.warning },
   ok: { margin: 0, fontSize: 12, color: ds.success },
   h3: { margin: '6px 0 0', fontSize: 13, fontWeight: 600, color: ds.textPrimary },
   list: { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 },
-  card: { border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.md, padding: 12, display: 'flex', flexDirection: 'column', gap: 8 },
+  card: { border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.md, padding: 12, display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 },
   row: { display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' },
-  facts: { display: 'flex', flexDirection: 'column', gap: 2, fontSize: 12, color: ds.textSecondary },
-  histRow: { display: 'flex', gap: 12, fontSize: 12, flexWrap: 'wrap', alignItems: 'center' },
+  histTable: { borderCollapse: 'collapse', fontSize: 12, width: 'max-content', minWidth: '100%' },
+  histTh: { textAlign: 'left', padding: '4px 12px 4px 0', color: ds.textMuted, fontWeight: 600, fontSize: 11, borderBottom: '1px solid var(--ds-border)', whiteSpace: 'nowrap' },
+  histTd: { padding: '6px 12px 6px 0', color: ds.textPrimary, borderBottom: '1px solid var(--ds-border-light)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
   fieldset: { border: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 },
   preview: { display: 'flex', flexDirection: 'column', gap: 4, minHeight: 20 },
   radio: { fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' },
