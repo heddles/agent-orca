@@ -42,8 +42,8 @@ async function mockCommonApi(page: Page) {
   await page.addInitScript(() => {
     try { localStorage.setItem('agentorca-theme', 'dark') } catch { /* ignore */ }
   })
-  await page.route('**/api/status**', (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ stateConfigured: true }) }),
+  await page.route('**/api/system/status**', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ stateConfigured: true, subsystems: [], metrics: [] }) }),
   )
   await page.route('**/api/me**', (route) =>
     route.fulfill({
@@ -53,9 +53,16 @@ async function mockCommonApi(page: Page) {
         userId: 'ada',
         groups: ['platform'],
         tenant: { id: 'tnt_alpha', name: 'alpha' },
-        workspaces: ['team-a'],
-        roles: ['viewer', 'runner', 'approver', 'operator', 'admin'],
+        workspaces: [{ name: 'team-a', namespace: 'team-a', primary: true }],
+        roles: ['viewer', 'runner', 'builder', 'approver', 'operator', 'admin'],
       }),
+    }),
+  )
+  await page.route('**/api/fleet**', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ window: '24h', since: '2026-12-24T12:00:00Z', tenantSpendUSD: 0, tenantBudgetUSD: null, agents: [] }),
     }),
   )
 }
@@ -64,7 +71,7 @@ test.describe('Mobile Core Phone Workflows (390x844 touch)', () => {
   test('BoardsView drills down list -> thread -> artifacts sheet -> composer -> back', async ({ page }) => {
     await mockCommonApi(page)
     await page.route('**/api/approvals**', (route) =>
-      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) }),
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ approvals: [] }) }),
     )
 
     const boardSummary = {
@@ -178,7 +185,7 @@ test.describe('Mobile Core Phone Workflows (390x844 touch)', () => {
     )
     await page.route('**/api/boards**', (route) => {
       if (route.request().url().includes('/boards/team-a/brd-demo-1')) return route.fallback()
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([boardSummary]) })
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ boards: [boardSummary] }) })
     })
 
     // 1. List view on /boards
@@ -259,13 +266,14 @@ test.describe('Mobile Core Phone Workflows (390x844 touch)', () => {
       },
     ]
 
-    await page.route('**/api/approvals/ap-demo-1/decide**', async (route) => {
+    await page.route('**/api/approvals**', (route) => {
+      if (/\/api\/approvals\/[^/]+\/(approve|reject)/.test(route.request().url())) return route.fallback()
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ approvals: pendingList }) })
+    })
+    await page.route('**/api/approvals/ap-demo-1/approve**', async (route) => {
       pendingList = []
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ status: 'approved' }) })
     })
-    await page.route('**/api/approvals**', (route) =>
-      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(pendingList) }),
-    )
 
     await page.goto('/approvals')
     const summaryEl = page.getByText(/wants to run actuate tool/)
@@ -295,16 +303,17 @@ test.describe('Mobile Core Phone Workflows (390x844 touch)', () => {
   test('HomeBoard stacks single-column, hides Half/Full toggle on phone, and supports Ask + Clarify', async ({ page }) => {
     await mockCommonApi(page)
     await page.route('**/api/approvals**', (route) =>
-      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) }),
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ approvals: [] }) }),
     )
     await page.route('**/api/schedules**', (route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) }),
     )
-    await page.route('**/api/runs/run-q1/answer**', (route) =>
+    await page.route('**/api/runs**', (route) => {
+      if (route.request().url().includes('/answer')) return route.fallback()
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) })
+    })
+    await page.route('**/api/runs/team-a/run-q1/answer**', (route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ runName: 'run-q2' }) }),
-    )
-    await page.route('**/api/runs**', (route) =>
-      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) }),
     )
     await page.route('**/api/routing**', (route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ auto: false, hasDefault: false }) }),
@@ -348,7 +357,7 @@ test.describe('Mobile Core Phone Workflows (390x844 touch)', () => {
     )
 
     let answered = false
-    await page.route('**/api/my-runs**', (route) =>
+    await page.route('**/api/my/runs**', (route) =>
       route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -401,7 +410,7 @@ test.describe('Mobile Core Phone Workflows (390x844 touch)', () => {
   test('AgentCatalog filters collapse, AgentPage scrolls tabs, and DeploymentView chat stays full-bleed', async ({ page }) => {
     await mockCommonApi(page)
     await page.route('**/api/approvals**', (route) =>
-      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) }),
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ approvals: [] }) }),
     )
     await page.route('**/api/connections**', (route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) }),
@@ -541,5 +550,16 @@ test.describe('Mobile Core Phone Workflows (390x844 touch)', () => {
     await page.getByRole('tab', { name: /Runs \(1\)/ }).tap()
     await expect(page.getByText('ops-investigator-chat-1')).toBeVisible()
     await assertPhoneMetrics(page)
+
+    // 4. Published-agent chat route hides bottom nav and renders full-bleed chat
+    await page.goto('/agents/published/team-a/ops-investigator')
+    await expect(page.getByRole('navigation', { name: 'Primary' })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: /Back to Agents/i })).toBeVisible()
+    await expect(page.getByText(/CrashLoopBackOff/)).toBeVisible()
+    await assertPhoneMetrics(page)
+    const pubSendBox = await page.getByRole('button', { name: 'Send message' }).boundingBox()
+    expect(pubSendBox!.width).toBeGreaterThanOrEqual(44)
+    expect(pubSendBox!.height).toBeGreaterThanOrEqual(44)
+    await saveShot(page, '19-published-chat-390x844.png')
   })
 })
