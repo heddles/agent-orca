@@ -406,7 +406,7 @@ const s: Record<string, CSSProperties> = {
     padding: 'env(safe-area-inset-top, 0px) 16px 0',
   },
   logo: { display: 'flex', alignItems: 'center', marginRight: 16 },
-  logoPhone: { display: 'flex', alignItems: 'center', marginRight: 8, minHeight: 44 },
+  logoPhone: { display: 'flex', alignItems: 'center', justifyContent: 'center', marginRight: 8, minWidth: 44, minHeight: 44 },
   // The logo is a wide PNG: size by height, keep its aspect ratio.
   logoImg: { height: 28, width: 'auto', flexShrink: 0, objectFit: 'contain' },
   logoImgPhone: { height: 26, width: 'auto', flexShrink: 0, objectFit: 'contain' },
@@ -474,7 +474,7 @@ const s: Record<string, CSSProperties> = {
     display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 12px 6px 16px',
     borderBottom: '1px solid var(--ds-border)', minHeight: 52, flexShrink: 0,
   },
-  drawerLogo: { display: 'flex', alignItems: 'center', minHeight: 44 },
+  drawerLogo: { display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: 44, minHeight: 44 },
   drawerSwitcher: {
     padding: '10px 12px', borderBottom: '1px solid var(--ds-border)', flexShrink: 0,
   },

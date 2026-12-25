@@ -294,6 +294,22 @@ export function DSTabBar({ tabs, active, onChange, count }: DSTabProps) {
   const { isPhone } = useViewport()
   const [focusedIdx, setFocusedIdx] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
+  const [hasRightFade, setHasRightFade] = useState(false)
+
+  useEffect(() => {
+    const list = listRef.current
+    if (!list) return
+    const checkOverflow = () => {
+      setHasRightFade(list.scrollWidth - list.scrollLeft - list.clientWidth > 4)
+    }
+    checkOverflow()
+    list.addEventListener('scroll', checkOverflow, { passive: true })
+    window.addEventListener('resize', checkOverflow)
+    return () => {
+      list.removeEventListener('scroll', checkOverflow)
+      window.removeEventListener('resize', checkOverflow)
+    }
+  }, [tabs, isPhone])
 
   useEffect(() => {
     const selected = listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')
@@ -312,39 +328,46 @@ export function DSTabBar({ tabs, active, onChange, count }: DSTabProps) {
   }
 
   return (
-    <div ref={listRef} role="tablist" className="ao-scroll-x" style={tab.tablist}>
-      {tabs.map((t, i) => {
-        const isActive = t.key === active
-        return (
-          <button
-            key={t.key}
-            type="button"
-            role="tab"
-            aria-selected={isActive}
-            aria-controls={`${t.key}-panel`}
-            tabIndex={isActive ? 0 : -1}
-            style={{
-              ...tab.tab,
-              ...(isPhone ? tab.tabPhone : {}),
-              ...(isActive ? tab.tabActive : {}),
-              ...(i === focusedIdx && !isActive ? tab.tabFocusHint : {}),
-            }}
-            onClick={() => { onChange(t.key); setFocusedIdx(i) }}
-            onFocus={() => setFocusedIdx(i)}
-            onKeyDown={(e) => onKeyDown(e, i)}
-          >
-            {t.label}
-            {count?.[t.key] !== undefined && (
-              <span style={tab.count}>{count[t.key]}</span>
-            )}
-          </button>
-        )
-      })}
+    <div style={tab.wrap}>
+      <div ref={listRef} role="tablist" className="ao-scroll-x" style={tab.tablist}>
+        {tabs.map((t, i) => {
+          const isActive = t.key === active
+          return (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              aria-controls={`${t.key}-panel`}
+              tabIndex={isActive ? 0 : -1}
+              style={{
+                ...tab.tab,
+                ...(isPhone ? tab.tabPhone : {}),
+                ...(isActive ? tab.tabActive : {}),
+                ...(i === focusedIdx && !isActive ? tab.tabFocusHint : {}),
+              }}
+              onClick={() => { onChange(t.key); setFocusedIdx(i) }}
+              onFocus={() => setFocusedIdx(i)}
+              onKeyDown={(e) => onKeyDown(e, i)}
+            >
+              {t.label}
+              {count?.[t.key] !== undefined && (
+                <span style={tab.count}>{count[t.key]}</span>
+              )}
+            </button>
+          )
+        })}
+      </div>
+      {hasRightFade && <div aria-hidden="true" style={tab.fade} />}
     </div>
   )
 }
 
 const tab = {
+  wrap: {
+    position: 'relative',
+    maxWidth: '100%',
+  } as CSSProperties,
   tablist: {
     display: 'flex',
     flexWrap: 'nowrap',
@@ -354,6 +377,15 @@ const tab = {
     background: 'transparent',
     borderBottom: `1px solid var(--ds-border)`,
     maxWidth: '100%',
+  } as CSSProperties,
+  fade: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 1,
+    width: 28,
+    pointerEvents: 'none',
+    background: 'linear-gradient(to right, transparent, var(--ds-bg))',
   } as CSSProperties,
   tab: {
     display: 'inline-flex',
