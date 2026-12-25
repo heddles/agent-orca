@@ -72,6 +72,26 @@ describe('applyDesignSystem', () => {
     const els = document.querySelectorAll('#agentorca-design-system')
     expect(els).toHaveLength(1)
   })
+
+  it('closes :root.light before global body and focus rules', () => {
+    applyDesignSystem()
+    const css = document.getElementById('agentorca-design-system')!.textContent!
+    const lightStart = css.indexOf(':root.light {')
+    const bodyStart = css.indexOf('body {')
+    expect(lightStart).toBeGreaterThan(-1)
+    expect(bodyStart).toBeGreaterThan(lightStart)
+    const between = css.slice(lightStart, bodyStart)
+    expect(between).toContain('}')
+  })
+
+  it('injects border-box reset, 100dvh app-root, and mobile 16px input rules', () => {
+    applyDesignSystem()
+    const css = document.getElementById('agentorca-design-system')!.textContent!
+    expect(css).toContain('box-sizing: border-box')
+    expect(css).toContain('height: 100dvh')
+    expect(css).toContain('@media (pointer: coarse), (max-width: 767px)')
+    expect(css).toContain('font-size: 16px !important')
+  })
 })
 
 describe('DESIGN token object', () => {

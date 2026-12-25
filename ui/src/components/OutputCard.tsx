@@ -57,7 +57,12 @@ export function OutputCard({ output, streaming, markdown, feedbackRun }: Props) 
         <div id="output-body" style={{ ...s.body, ...(markdown ? { whiteSpace: 'normal' } : {}), color: streaming ? 'var(--ds-text-secondary)' : 'var(--ds-text-primary)' }}>
           {markdown ? (
             <div style={s.mdWrap} className="ao-md">
-              <Markdown remarkPlugins={[remarkGfm]}>{output}</Markdown>
+              <Markdown
+                remarkPlugins={[remarkGfm]}
+                components={{
+                  table: ({ children }) => <div className="ao-md-table-wrap"><table>{children}</table></div>,
+                }}
+              >{output}</Markdown>
             </div>
           ) : (
             <span>

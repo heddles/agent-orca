@@ -9,8 +9,9 @@
  * specific transition-property (never `all`, better-ui §12),
  * will-change: transform only on active state (better-ui §13).
  */
-import { useState, type CSSProperties, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type CSSProperties, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { DESIGN, ds } from './designSystem'
+import { useViewport } from './viewport'
 
 // ── Button ───────────────────────────────────────────────────────────────────
 
@@ -48,7 +49,9 @@ export function DSButton({
   onMouseDown,
   ...rest
 }: DSButtonProps) {
+  const { isPhone } = useViewport()
   const dim = SIZE_DIMENSIONS[size]
+  const touchSize = isPhone ? Math.max(dim.height, 44) : dim.height
 
   const variantStyles: Record<DSButtonVariant, CSSProperties> = {
     primary: {
@@ -91,10 +94,11 @@ export function DSButton({
       style={{
         ...baseBtn,
         ...variantStyles[variant],
-        padding: icon ? `${dim.height / 2 - 6}px` : dim.padding,
+        padding: icon ? `${touchSize / 2 - 6}px` : dim.padding,
         fontSize: dim.fontSize,
-        height: icon ? dim.height : undefined,
-        minWidth: icon ? dim.height : undefined,
+        height: icon ? touchSize : undefined,
+        minHeight: isPhone ? 44 : undefined,
+        minWidth: icon ? touchSize : undefined,
         borderRadius: DESIGN.radii.md,
         fontWeight: variant === 'primary' ? 600 : 500,
         display: 'inline-flex',
@@ -105,7 +109,7 @@ export function DSButton({
         transitionProperty: 'background-color, border-color, color, box-shadow, transform',
         transitionDuration: '0.15s',
         transitionTimingFunction: 'ease',
-        ...(icon && { padding: 0, width: dim.height, height: dim.height }),
+        ...(icon && { padding: 0, width: touchSize, height: touchSize }),
         ...style,
       }}
       onMouseDown={handleMouseDown}
@@ -141,7 +145,8 @@ export interface DSInputProps extends Omit<React.InputHTMLAttributes<HTMLInputEl
  * On mobile, font-size is 16px to prevent iOS zoom (better-typography §15).
  */
 export function DSInput({ label, size = 'md', monospace = false, style, type, ...rest }: DSInputProps) {
-  const id = `ds-input-${Math.random().toString(36).slice(2, 10)}`
+  const { isPhone } = useViewport()
+  const id = useId()
   const isNumeric = type === 'number' || type === 'tel'
   const inputStyles: CSSProperties = {
     background: ds.surface,
@@ -149,7 +154,8 @@ export function DSInput({ label, size = 'md', monospace = false, style, type, ..
     borderRadius: DESIGN.radii.md,
     padding: '8px 10px',
     color: ds.textPrimary,
-    fontSize: 14, // 16px on mobile to prevent zoom
+    fontSize: isPhone ? 16 : 'var(--ds-input-font-size, 14px)',
+    minHeight: isPhone ? 44 : undefined,
     fontFamily: monospace ? DESIGN.font.mono : DESIGN.font.family,
     outline: 'none',
     width: '100%',
@@ -167,8 +173,6 @@ export function DSInput({ label, size = 'md', monospace = false, style, type, ..
     </label>
   )
 }
-
-// ── Card ─────────────────────────────────────────────────────────────────────
 
 // ── Card ─────────────────────────────────────────────────────────────────────
 
@@ -283,11 +287,20 @@ export interface DSTabProps {
 
 /**
  * Accessible tab bar following ARIA APG patterns (better-accessibility §3).
- * Arrow keys navigate, Enter/Space activates, roving tabindex.
+ * Arrow keys navigate, Enter/Space activates, roving tabindex. Horizontally
+ * scrollable on narrow screens so tabs are never clipped.
  */
 export function DSTabBar({ tabs, active, onChange, count }: DSTabProps) {
+  const { isPhone } = useViewport()
   const [focusedIdx, setFocusedIdx] = useState(0)
-  const activeIdx = tabs.findIndex((t) => t.key === active)
+  const listRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const selected = listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')
+    if (selected && typeof selected.scrollIntoView === 'function') {
+      selected.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+    }
+  }, [active])
 
   const onKeyDown = (e: React.KeyboardEvent, idx: number) => {
     switch (e.key) {
@@ -299,7 +312,7 @@ export function DSTabBar({ tabs, active, onChange, count }: DSTabProps) {
   }
 
   return (
-    <div role="tablist" style={tab.tablist}>
+    <div ref={listRef} role="tablist" className="ao-scroll-x" style={tab.tablist}>
       {tabs.map((t, i) => {
         const isActive = t.key === active
         return (
@@ -312,6 +325,7 @@ export function DSTabBar({ tabs, active, onChange, count }: DSTabProps) {
             tabIndex={isActive ? 0 : -1}
             style={{
               ...tab.tab,
+              ...(isPhone ? tab.tabPhone : {}),
               ...(isActive ? tab.tabActive : {}),
               ...(i === focusedIdx && !isActive ? tab.tabFocusHint : {}),
             }}
@@ -320,7 +334,7 @@ export function DSTabBar({ tabs, active, onChange, count }: DSTabProps) {
             onKeyDown={(e) => onKeyDown(e, i)}
           >
             {t.label}
-            {count?.[t.key] !== undefined && count[t.key] !== undefined && (
+            {count?.[t.key] !== undefined && (
               <span style={tab.count}>{count[t.key]}</span>
             )}
           </button>
@@ -333,13 +347,19 @@ export function DSTabBar({ tabs, active, onChange, count }: DSTabProps) {
 const tab = {
   tablist: {
     display: 'flex',
+    flexWrap: 'nowrap',
     gap: 2,
     alignItems: 'center',
     padding: '0 4px',
     background: 'transparent',
     borderBottom: `1px solid var(--ds-border)`,
+    maxWidth: '100%',
   } as CSSProperties,
   tab: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    flexShrink: 0,
+    whiteSpace: 'nowrap',
     padding: '8px 16px',
     fontSize: 13,
     fontWeight: 500,
@@ -352,6 +372,10 @@ const tab = {
     transitionDuration: '0.15s',
     transitionTimingFunction: 'ease',
     letterSpacing: '-0.01em',
+  } as CSSProperties,
+  tabPhone: {
+    minHeight: 44,
+    padding: '10px 14px',
   } as CSSProperties,
   tabActive: {
     color: ds.accent,

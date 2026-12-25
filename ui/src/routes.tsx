@@ -130,7 +130,7 @@ function ConfigDetailRoute() {
 function AgentsHome() {
   return (
     <div style={{ flex: 1, overflowY: 'auto' }}>
-      <PageHeader title="Agents" description="Find an agent that can do what you need, and ask it to do it." />
+      <PageHeader title="Agents" description="Find an agent that can do what you need, and ask it to do it." compactOnMobile />
       <SubNav
         label="Agents"
         items={[
@@ -168,6 +168,7 @@ function AgentsLayout() {
   return (
     <MasterDetail
       title="Agents"
+      backTo={ROUTES.agents}
       list={
         <>
           <ListGroupHeading>Published agents</ListGroupHeading>
@@ -301,7 +302,7 @@ function EvalDatasetRoute() {
 function EvaluateLayout() {
   return (
     <>
-      <PageHeader title="Evaluate" description="Datasets say what a good answer is. Experiments compare versions of an agent on them, and a gate stops a version that is worse from being published." />
+      <PageHeader title="Evaluate" description="Datasets say what a good answer is. Experiments compare versions of an agent on them, and a gate stops a version that is worse from being published." compactOnMobile />
       <SubNav label="Evaluate" items={[{ to: ROUTES.evaluate, label: 'Datasets', end: true }, { to: experimentsPath, label: 'Experiments' }]} />
       <Outlet />
     </>
@@ -334,6 +335,7 @@ function OperateLayout() {
       <PageHeader
         title="Operate"
         description="How your agents and the platform are doing: which agents need attention, what it costs, how models are chosen, and long-running workflows."
+        compactOnMobile
       />
       <SubNav
         label="Operate"
@@ -380,7 +382,7 @@ function StatusRoute() {
 
 function WorkflowsLayout() {
   return (
-    <MasterDetail title="Workflows" list={<ListPane tab="workflows" />}>
+    <MasterDetail title="Workflows" backTo={ROUTES.workflows} list={<ListPane tab="workflows" />}>
       <Outlet />
     </MasterDetail>
   )
@@ -405,6 +407,7 @@ function SettingsLayout() {
       <PageHeader
         title="Settings"
         description="The building blocks agents are made from: where models come from, what they can connect to, and what they know."
+        compactOnMobile
       />
       <SubNav
         label="Settings"
@@ -422,10 +425,11 @@ function SettingsLayout() {
   )
 }
 
-function SettingsSection({ title, tabs }: { title: string; tabs: { heading?: string; tab: ResourceTab }[] }) {
+function SettingsSection({ title, backTo, tabs }: { title: string; backTo: string; tabs: { heading?: string; tab: ResourceTab }[] }) {
   return (
     <MasterDetail
       title={title}
+      backTo={backTo}
       list={tabs.map((t) => (
         <div key={t.tab}>
           {t.heading && <ListGroupHeading>{t.heading}</ListGroupHeading>}
@@ -504,17 +508,17 @@ export function AppRoutes() {
 
         <Route path="settings" element={<SettingsLayout />}>
           <Route index element={<Navigate to="providers" replace />} />
-          <Route path="providers" element={<SettingsSection title="Providers" tabs={[{ tab: 'modelproviders' }]} />}>
+          <Route path="providers" element={<SettingsSection title="Providers" backTo={ROUTES.providers} tabs={[{ tab: 'modelproviders' }]} />}>
             <Route index element={<SettingsIndex icon={ICON.modelprovider}>A provider is where models come from, such as Anthropic or an in-house server. Pick one to see its status. If none are listed, agents have no model to use yet.</SettingsIndex>} />
             <Route path=":ns/:name" element={<ConfigDetailRoute />} />
           </Route>
-          <Route path="models" element={<SettingsSection title="Model selection" tabs={[{ tab: 'modelselectors' }]} />}>
+          <Route path="models" element={<SettingsSection title="Model selection" backTo={ROUTES.models} tabs={[{ tab: 'modelselectors' }]} />}>
             <Route index element={<SettingsIndex icon={ICON.modelselector}>Model selection decides which model answers each request. Agents set to Model: Auto use one of these. Pick one to see how it chooses.</SettingsIndex>} />
             <Route path=":ns/:name" element={<ConfigDetailRoute />} />
           </Route>
           <Route
             path="connections"
-            element={<SettingsSection title="Connections" tabs={[{ heading: 'Servers', tab: 'mcpservers' }, { heading: 'Tools', tab: 'tools' }]} />}
+            element={<SettingsSection title="Connections" backTo={ROUTES.connections} tabs={[{ heading: 'Servers', tab: 'mcpservers' }, { heading: 'Tools', tab: 'tools' }]} />}
           >
             <Route index element={<SettingsIndex icon={ICON.mcpserver}>Connections are the systems and actions an agent can use, such as a ticketing system or a web search. Pick one to see what it offers.</SettingsIndex>} />
             <Route path="mcp/:ns/:name" element={<ConfigDetailRoute />} />
@@ -522,7 +526,7 @@ export function AppRoutes() {
           </Route>
           <Route path="chat-apps" element={<ChatApps />} />
           <Route path="event-sources" element={<EventSources />} />
-          <Route path="knowledge" element={<SettingsSection title="Knowledge" tabs={[{ tab: 'knowledgebases' }]} />}>
+          <Route path="knowledge" element={<SettingsSection title="Knowledge" backTo={ROUTES.knowledge} tabs={[{ tab: 'knowledgebases' }]} />}>
             <Route index element={<SettingsIndex icon={ICON.knowledgebase}>Knowledge is the documents an agent can look things up in. Pick one to see how much is indexed.</SettingsIndex>} />
             <Route path=":ns/:name" element={<ConfigDetailRoute />} />
           </Route>
