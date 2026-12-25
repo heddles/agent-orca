@@ -20,7 +20,7 @@ interface Props {
 
 const W = 360
 const H = 200
-const M = { top: 14, right: 16, bottom: 34, left: 48 }
+const M = { top: 14, right: 26, bottom: 34, left: 48 }
 const TICKS = 3
 
 export function FrontierChart({ points, proposed }: Props) {
@@ -74,89 +74,92 @@ export function FrontierChart({ points, proposed }: Props) {
     return {
       ...s.tooltip,
       left: `clamp(4px, calc(${px.toFixed(1)}% - 84px), calc(100% - 176px))`,
-      top: placeBelow ? `${Math.min(py + 10, 78)}%` : `${Math.max(py - 4, 12)}%`,
+      top: placeBelow ? `${Math.min(py + 12, 74)}%` : `${Math.max(py - 8, 12)}%`,
       transform: placeBelow ? 'none' : 'translateY(-100%)',
     }
   }
 
   return (
-    <div style={{ position: 'relative', maxWidth: W, width: '100%' }}>
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        width="100%"
-        role="img"
-        aria-label={`Cost against quality loss for ${points.length} thresholds`}
-        onMouseLeave={() => setHover(null)}
-        onClick={(e) => {
-          if (e.target === e.currentTarget) setSelected(null)
-        }}
-      >
-        {ticks(y0, y1).map((t) => (
-          <g key={`y${t}`}>
-            <line x1={M.left} x2={W - M.right} y1={y(t)} y2={y(t)} stroke={ds.border} strokeWidth={1} />
-            <text x={M.left - 6} y={y(t) + 3} textAnchor="end" fontSize={10} fill={ds.textMuted}>{(t * 100).toFixed(0)}%</text>
-          </g>
-        ))}
-        {ticks(x0, x1).map((t) => (
-          <text key={`x${t}`} x={x(t)} y={H - M.bottom + 14} textAnchor="middle" fontSize={10} fill={ds.textMuted}>${t.toFixed(4)}</text>
-        ))}
-        <text x={(M.left + W - M.right) / 2} y={H - 4} textAnchor="middle" fontSize={10} fill={ds.textSecondary}>cost per call</text>
-        <text x={10} y={(M.top + H - M.bottom) / 2} textAnchor="middle" fontSize={10} fill={ds.textSecondary}
-          transform={`rotate(-90 10 ${(M.top + H - M.bottom) / 2})`}>routed to the losing model</text>
-
-        {points.map((p, i) => {
-          const cx = x(p.costUsd)
-          const cy = y(p.loss)
-          const label = p.current ? `in use ${p.threshold.toFixed(2)}` : isProposed(p) ? `proposed ${p.threshold.toFixed(2)}` : null
-          const isSelected = selected === i
-          return (
-            <g
-              key={p.threshold}
-              role="button"
-              tabIndex={0}
-              aria-label={`Threshold ${p.threshold.toFixed(2)}, $${p.costUsd.toFixed(5)} per call, ${(p.loss * 100).toFixed(1)}% loss`}
-              aria-pressed={isSelected}
-              style={{ cursor: 'pointer' }}
-              onMouseEnter={() => setHover(i)}
-              onClick={(e) => {
-                e.stopPropagation()
-                togglePoint(i)
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault()
-                  togglePoint(i)
-                } else if (e.key === 'Escape') {
-                  setSelected(null)
-                }
-              }}
-            >
-              {/* A generous target around the mark, so it is easy to hover or tap. */}
-              <circle cx={cx} cy={cy} r={12} fill="transparent" />
-              {p.current ? (
-                // The threshold in use is a diamond.
-                <polygon points={`${cx},${cy - 6} ${cx + 6},${cy} ${cx},${cy + 6} ${cx - 6},${cy}`} fill={ds.surface} stroke={ds.textPrimary} strokeWidth={2} />
-              ) : isProposed(p) ? (
-                // The proposal is a filled circle.
-                <circle cx={cx} cy={cy} r={6} fill={ds.accent} stroke={ds.surface} strokeWidth={2} />
-              ) : (
-                <circle cx={cx} cy={cy} r={4} fill={ds.textMuted} stroke={ds.surface} strokeWidth={2} />
-              )}
-              {label && (
-                <text x={cx + 9} y={cy - 8} fontSize={10} fontWeight={600} fill={ds.textPrimary}>{label}</text>
-              )}
+    <div style={{ maxWidth: W, width: '100%' }}>
+      <div style={{ position: 'relative', width: '100%' }}>
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          width="100%"
+          style={{ display: 'block', userSelect: 'none' }}
+          role="img"
+          aria-label={`Cost against quality loss for ${points.length} thresholds`}
+          onMouseLeave={() => setHover(null)}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSelected(null)
+          }}
+        >
+          {ticks(y0, y1).map((t) => (
+            <g key={`y${t}`}>
+              <line x1={M.left} x2={W - M.right} y1={y(t)} y2={y(t)} stroke={ds.border} strokeWidth={1} />
+              <text x={M.left - 6} y={y(t) + 3} textAnchor="end" fontSize={10} fill={ds.textMuted}>{(t * 100).toFixed(0)}%</text>
             </g>
-          )
-        })}
-      </svg>
-      {active && (
-        <div role="tooltip" style={tooltipStyle(active)}>
-          <strong>{active.threshold.toFixed(2)}</strong>
-          {active.current ? ' (in use)' : isProposed(active) ? ' (proposed)' : ''}
-          <div>${active.costUsd.toFixed(5)} per call</div>
-          <div>{(active.loss * 100).toFixed(1)}% routed to the losing model</div>
-        </div>
-      )}
+          ))}
+          {ticks(x0, x1).map((t) => (
+            <text key={`x${t}`} x={x(t)} y={H - M.bottom + 14} textAnchor="middle" fontSize={10} fill={ds.textMuted}>${t.toFixed(4)}</text>
+          ))}
+          <text x={(M.left + W - M.right) / 2} y={H - 4} textAnchor="middle" fontSize={10} fill={ds.textSecondary}>cost per call</text>
+          <text x={10} y={(M.top + H - M.bottom) / 2} textAnchor="middle" fontSize={10} fill={ds.textSecondary}
+            transform={`rotate(-90 10 ${(M.top + H - M.bottom) / 2})`}>routed to the losing model</text>
+
+          {points.map((p, i) => {
+            const cx = x(p.costUsd)
+            const cy = y(p.loss)
+            const label = p.current ? `in use ${p.threshold.toFixed(2)}` : isProposed(p) ? `proposed ${p.threshold.toFixed(2)}` : null
+            const isSelected = selected === i
+            return (
+              <g
+                key={p.threshold}
+                role="button"
+                tabIndex={0}
+                aria-label={`Threshold ${p.threshold.toFixed(2)}, $${p.costUsd.toFixed(5)} per call, ${(p.loss * 100).toFixed(1)}% loss`}
+                aria-pressed={isSelected}
+                style={{ cursor: 'pointer', WebkitTapHighlightColor: 'transparent' }}
+                onMouseEnter={() => setHover(i)}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  togglePoint(i)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    togglePoint(i)
+                  } else if (e.key === 'Escape') {
+                    setSelected(null)
+                  }
+                }}
+              >
+                {/* A generous target around the mark, so it is easy to hover or tap. */}
+                <circle cx={cx} cy={cy} r={12} fill="transparent" />
+                {p.current ? (
+                  // The threshold in use is a diamond.
+                  <polygon points={`${cx},${cy - 6} ${cx + 6},${cy} ${cx},${cy + 6} ${cx - 6},${cy}`} fill={ds.surface} stroke={ds.textPrimary} strokeWidth={2} />
+                ) : isProposed(p) ? (
+                  // The proposal is a filled circle.
+                  <circle cx={cx} cy={cy} r={6} fill={ds.accent} stroke={ds.surface} strokeWidth={2} />
+                ) : (
+                  <circle cx={cx} cy={cy} r={4} fill={ds.textMuted} stroke={ds.surface} strokeWidth={2} />
+                )}
+                {label && (
+                  <text x={cx + 9} y={cy - 8} fontSize={10} fontWeight={600} fill={ds.textPrimary}>{label}</text>
+                )}
+              </g>
+            )
+          })}
+        </svg>
+        {active && (
+          <div role="tooltip" style={tooltipStyle(active)}>
+            <strong>{active.threshold.toFixed(2)}</strong>
+            {active.current ? ' (in use)' : isProposed(active) ? ' (proposed)' : ''}
+            <div>${active.costUsd.toFixed(5)} per call</div>
+            <div>{(active.loss * 100).toFixed(1)}% routed to the losing model</div>
+          </div>
+        )}
+      </div>
       <button type="button" style={isPhone ? { ...s.toggle, ...s.togglePhone } : s.toggle} onClick={() => setAsTable(true)}>Show as table</button>
     </div>
   )
