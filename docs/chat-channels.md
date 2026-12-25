@@ -24,17 +24,22 @@ For Slack, the guided setup on the channel's card ([inbound-channels.md](inbound
 
 ## Slack
 
-Events API over HTTPS. Socket Mode is not built.
+Events API over HTTPS **or** Socket Mode (outbound WebSocket on the elected leader, requiring no public HTTPS URL).
 
 1. api.slack.com/apps, Create New App, From scratch, pick the workspace.
 2. **OAuth & Permissions**, Bot Token Scopes: `app_mentions:read`, `chat:write`, `im:history` (direct messages), `im:write` (opening direct messages for approval and workflow notices via `TenantConfig.spec.notifications.{approvals,workflows}`), `commands` (slash command); `channels:history` and `groups:history` only if you enable the `channel` mode; `reactions:write` for the progress reactions. Install to the workspace and copy the **Bot User OAuth Token** (`xoxb-...`; a user token is refused). An app created from the UI's setup link asks for `im:write` automatically; an existing app needs `im:write` added and the app reinstalled before sending DM notices.
-3. **Basic Information**: copy the **Signing Secret**.
-4. Secret keys: `botToken`, `signingSecret` (as above).
-5. In agent-orca add the channel, or add the Secret to the one you saved earlier. The workspace id (`teamId`) is looked up from the bot token; events from other workspaces are ignored, and so is every event until the id is known. Progress reactions are on by default (see below). Ids: users `U...` (profile, Copy member ID), channels `C...` (channel details), direct messages `D...`.
-6. **Event Subscriptions**: on, Request URL = the receive URL (Slack sends a challenge, which agent-orca answers after verifying the signature, so save the channel first), subscribe the bot to `app_mention`, `message.im` and, for the `channel` mode, `message.channels` (and `message.groups`).
-7. **App Home**: tick "Allow users to send Slash commands and messages from the messages tab".
-8. Optional **Slash Commands**: create `/agent` with the same Request URL. The bot must be a member of the channel where the command is used, because the answer is posted with `chat.postMessage`; the command itself answers the user at once with a private "Working on it".
-9. Invite the bot to a channel (`/invite @name`).
+3. Choose delivery:
+   - **Events API over HTTPS**: **Basic Information**, copy the **Signing Secret**. Secret keys: `botToken`, `signingSecret`.
+   - **Socket Mode** (no public URL needed): enable **Socket Mode** on the app, generate an **App-Level Token** (`xapp-...`) with the `connections:write` scope, and set `socketMode: true` in the adapter config (or store `botToken` + `appToken` without `signingSecret`, which enables `socketMode` automatically). Secret keys: `botToken`, `appToken`.
+4. In agent-orca add the channel, or add the Secret to the one you saved earlier. The workspace id (`teamId`) is looked up from the bot token; events from other workspaces are ignored, and so is every event until the id is known. Progress reactions are on by default (see below). Ids: users `U...` (profile, Copy member ID), channels `C...` (channel details), direct messages `D...`.
+5. **Event Subscriptions**: on; for Events API set Request URL = the receive URL (Slack sends a challenge, which agent-orca answers after verifying the signature, so save the channel first). Subscribe the bot to `app_mention`, `message.im` and, for the `channel` mode, `message.channels` (and `message.groups`).
+6. **App Home**: tick "Allow users to send Slash commands and messages from the messages tab".
+7. Optional **Slash Commands**: create `/agent` (with the same Request URL for Events API). The bot must be a member of the channel where the command is used, because the answer is posted with `chat.postMessage`; the command itself answers the user at once with a private "Working on it".
+8. Invite the bot to a channel (`/invite @name`).
+
+Socket Mode runs on the elected leader (`inbound.Runner`, implementing `NeedLeaderElection() == true`): it opens a WebSocket via `apps.connections.open` using `appToken`, sends keepalive pings, acknowledges envelopes within Slack's 3-second deadline, reconnects promptly on `disconnect` (`refresh_requested`) or with exponential backoff on errors, and deduplicates redeliveries by both `envelope_id` (in-memory bounded cache) and `(team, channel, ts)` / `trigger_id` (database ledger). While `socketMode: true` is set, the HTTP `/inbound/slack/{id}` endpoint answers `404`. Interactive component payloads (approve/deny buttons) are intentionally ignored and not built until chat identity is linked to login.
+
+Not verified against the real service: Socket Mode frame fields (`events_api`, `slash_commands`, `disconnect` reasons, ephemeral ack payload), keepalive ping behaviour, and `apps.connections.open` error codes — tested only against local `httptest` WebSocket fakes.
 
 #### Progress reactions
 
@@ -157,17 +162,18 @@ Not verified against the real service: the webhook payload field names and the `
 | Threading | thread of the message; DM flat | `root_id`, from a lookup | channel thread = conversation id; chats flat | `thread.name`; DM flat | `parentId`, from a lookup; direct flat |
 | Reply dialect | mrkdwn | markdown | markdown | Chat markup (`mrkdwn-raw`) | markdown |
 | Reply limit | 3500 chars x 5 | 4000 chars x 5 | 20000 chars / 27000 bytes x 4 | 4000 chars x 5 | 7439 bytes x 5 |
-| Outbound auth | bot token | bot token | OAuth2 client credentials, cached | service-account JWT grant, cached | bot token |
-| Secret keys | `botToken`, `signingSecret` | `baseUrl`, `botToken`, `tokens` | `appId`, `appPassword`, `tenantId` | `serviceAccountKey` | `botToken`, `webhookSecret` |
+| Outbound auth | bot token (`botToken`); Socket Mode uses `appToken` | bot token | OAuth2 client credentials, cached | service-account JWT grant, cached | bot token |
+| Secret keys | `botToken`, `signingSecret` (Events API) or `appToken` (Socket Mode) | `baseUrl`, `botToken`, `tokens` | `appId`, `appPassword`, `tenantId` | `serviceAccountKey` | `botToken`, `webhookSecret` |
+| Proactive post / DM | `Poster` + `DirectOpener` (`chat.postMessage`, `conversations.open`) | `Poster` + `DirectOpener` (`/api/v4/posts`, `/api/v4/channels/direct`) | Neither (needs regional `serviceUrl`, stored `ConversationReference`s / `29:` ids or Graph permissions) | `Poster` + `DirectOpener` (`spaces.messages.create`, `spaces:findDirectMessage` — lookup only; user must DM app once first) | `Poster` + `DirectOpener` (`POST /v1/messages` with `roomId`, `toPersonEmail` or `toPersonId`) |
 | Group for allow-list | workspace id | team id | tenant id | email domain | email domain |
 | Progress shown | reactions | reactions | typing | none | none |
-| Not built | Socket Mode | websocket, DMs | emulator, managed identity, cards, files | add-on format, sync reply, cards | attachments, Government host |
+| Not built | interactive buttons/actions | inbound websocket (inbound DMs) | proactive posts/DMs, emulator, managed identity, cards, files | cold-creating DM spaces (`spaces:setup` needs user auth), add-on format, sync reply, cards | attachments, Government host |
 
 ## Limits and what is not built
 
 - Replicas share no replay memory; idempotency is by message id in the database.
 - A reply that fails after posting some parts is retried whole, so a part can appear twice.
 - Rejection notices are never sent: a refused message is recorded and dropped.
-- Attachments, edits, reactions as input, interactive components, Socket Mode, the Mattermost websocket, and what each platform section above lists.
+- Attachments, edits, reactions as input, interactive approve/deny buttons or chat group approvals (deferred until chat identity is linked to login), the Mattermost inbound websocket, Teams proactive posting/DMs, and what each platform section above lists.
 - Messages that fail to be recorded after the acknowledgement are lost (see the contract); for Webex this includes a message whose fetch failed.
 - `requireLinkedUser` (mapping a chat user to an agent-orca user) is future work.

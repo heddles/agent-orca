@@ -75,7 +75,7 @@ func (a *Adapter) Reply(ctx context.Context, c inbound.Connection, to inbound.Re
 		if t.Root != "" {
 			post["root_id"] = t.Root
 		}
-		if err := a.do(ctx, cr, http.MethodPost, "/api/v4/posts", post, nil); err != nil {
+		if err := a.do(ctx, cr, http.MethodPost, pathPosts, post, nil); err != nil {
 			return fmt.Errorf("posting the reply: %w", err)
 		}
 	}

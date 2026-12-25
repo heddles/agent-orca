@@ -785,3 +785,13 @@ func TestConfigValidationAndDescriptor(t *testing.T) {
 		t.Errorf("ack = %+v", got)
 	}
 }
+
+func TestTeamsDoesNotImplementProactivePosterOrDirectOpener(t *testing.T) {
+	var a inbound.Adapter = &Adapter{}
+	if _, ok := a.(inbound.Poster); ok {
+		t.Error("Teams adapter must not advertise inbound.Poster without regional serviceUrl and stored conversation references")
+	}
+	if _, ok := a.(inbound.DirectOpener); ok {
+		t.Error("Teams adapter must not advertise inbound.DirectOpener without regional serviceUrl and Graph/conversation references")
+	}
+}

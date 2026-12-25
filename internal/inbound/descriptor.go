@@ -75,6 +75,7 @@ type KindInfo struct {
 	Capabilities KindCapabilities `json:"capabilities"`
 	Testable     bool             `json:"testable"`
 	Receives     bool             `json:"receives"`
+	Streams      bool             `json:"streams,omitempty"`
 }
 
 // KindCapabilities is Capabilities as the API shows it.
@@ -106,6 +107,7 @@ func Info(a Adapter) KindInfo {
 	}
 	_, k.Testable = a.(Tester)
 	_, k.Receives = a.(Receiver)
+	_, k.Streams = a.(Streamer)
 	return k
 }
 

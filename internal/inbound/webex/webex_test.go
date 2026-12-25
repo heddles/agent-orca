@@ -88,7 +88,7 @@ func newFake(t *testing.T) *fakeWebex {
 				return
 			}
 			w.WriteHeader(404)
-		case r.URL.Path == "/v1/messages" && r.Method == http.MethodPost:
+		case r.URL.Path == pathMessages && r.Method == http.MethodPost:
 			_, _ = w.Write([]byte(`{"id":"new"}`))
 		default:
 			w.WriteHeader(404)

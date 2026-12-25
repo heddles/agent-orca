@@ -29,6 +29,7 @@ limitations under the License.
 package mattermost
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,9 +56,12 @@ const (
 )
 
 const (
-	maxBody       = 64 << 10
-	maxReplyChars = 4000
-	maxReplyParts = 5
+	maxBody        = 64 << 10
+	maxReplyChars  = 4000
+	maxReplyParts  = 5
+	maxReportParts = 40
+	reportPause    = 500 * time.Millisecond
+	pathPosts      = "/api/v4/posts"
 )
 
 // Config is the adapter's own, non-secret settings.
@@ -122,10 +126,13 @@ type Adapter struct {
 	// Client overrides the HTTP client (tests allow loopback). Nil uses a guarded
 	// client chosen by the Secret's allowPrivateAddresses.
 	Client *chat.Client
+	// Pause waits between the messages of a report; nil sleeps (tests).
+	Pause func(ctx context.Context, d time.Duration) error
 
 	mu      sync.Mutex
 	clients [2]*chat.Client
 	botIDs  sync.Map // connection id -> bot user id
+	posting sync.Map // connection id and channel -> *sync.Mutex
 }
 
 func (a *Adapter) api(allowPrivate bool) *chat.Client {
