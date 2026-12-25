@@ -69,7 +69,7 @@ export function EvalCases({ datasetId, caseCount, writable, onChanged }: {
         )
       ) : (
         <ScrollTable ariaLabel="Cases">
-          <table style={table}>
+          <table style={{ ...table, minWidth: 560 }}>
             <thead>
               <tr>
                 <th style={th}>Input</th><th style={th}>Expected</th><th style={th}>Tags</th><th style={th}>Weight</th>
@@ -83,7 +83,7 @@ export function EvalCases({ datasetId, caseCount, writable, onChanged }: {
                   <td style={{ ...td, minWidth: 140 }}>
                     {c.reference ? <>{c.reference} <DSChip size="sm" variant="neutral">{KIND_LABEL[c.referenceKind] ?? c.referenceKind}</DSChip></> : '-'}
                   </td>
-                  <td style={td}>{c.tags.length ? c.tags.map((t) => <DSChip key={t} size="sm" variant="neutral">{t}</DSChip>) : '-'}</td>
+                  <td style={{ ...td, minWidth: 120 }}>{c.tags.length ? c.tags.map((t) => <DSChip key={t} size="sm" variant="neutral">{t}</DSChip>) : '-'}</td>
                   <td style={{ ...td, whiteSpace: 'nowrap' }}>{c.weight}</td>
                   {writable && (
                     <td style={{ ...td, whiteSpace: 'nowrap' }}>

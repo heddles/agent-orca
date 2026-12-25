@@ -21,7 +21,12 @@ import { DSButton, DSChip } from '../lib/primitives'
 import { experimentPath, experimentsListPath } from '../lib/routes'
 import { useViewport } from '../lib/viewport'
 import { Field, field } from './BuilderParts'
-import { table, td, th } from './EvalDatasets'
+import { table as baseTable, td as baseTd, th } from './EvalDatasets'
+
+// A run row has seven columns: on a phone the table scrolls sideways inside ScrollTable
+// instead of squeezing every cell down to a few characters per line.
+const table: CSSProperties = { ...baseTable, minWidth: 640 }
+const td: CSSProperties = { ...baseTd, overflowWrap: 'break-word' }
 
 const POLL_MS = 4000
 
