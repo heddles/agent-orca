@@ -220,9 +220,10 @@ function TraceRow({ entry, markdown, feedback }: { entry: TraceEntry; markdown: 
 
   const row: React.CSSProperties = {
     display: 'flex',
-    gap: isPhone ? 6 : 10,
-    marginBottom: 6,
-    alignItems: 'flex-start',
+    flexWrap: isPhone ? 'wrap' : 'nowrap',
+    gap: isPhone ? '4px 6px' : 10,
+    marginBottom: isPhone ? 10 : 6,
+    alignItems: isPhone ? 'center' : 'flex-start',
     fontSize: 12,
     fontFamily: 'ui-monospace, "SFMono-Regular", "Menlo", "Monaco", monospace',
     color: 'var(--ds-text-secondary)',
@@ -236,8 +237,10 @@ function TraceRow({ entry, markdown, feedback }: { entry: TraceEntry; markdown: 
   const hi: React.CSSProperties = { color: 'var(--ds-text-primary)' }
   const content: React.CSSProperties = {
     color: 'var(--ds-text-secondary)',
-    flex: 1,
+    flex: isPhone ? '1 0 100%' : 1,
+    width: isPhone ? '100%' : undefined,
     minWidth: 0,
+    maxWidth: '100%',
     lineHeight: 1.5,
     whiteSpace: 'pre-wrap',
     wordBreak: 'break-word',
@@ -248,7 +251,8 @@ function TraceRow({ entry, markdown, feedback }: { entry: TraceEntry; markdown: 
     fontFamily: 'system-ui,sans-serif',
     fontSize: 12,
     lineHeight: 1.5,
-    flex: 1,
+    flex: isPhone ? '1 0 100%' : 1,
+    width: isPhone ? '100%' : undefined,
     minWidth: 0,
     maxWidth: '100%',
   }
