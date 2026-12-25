@@ -36,6 +36,14 @@ type Poster interface {
 	Post(ctx context.Context, c Connection, place, header, body string) error
 }
 
+// DirectOpener is an adapter that can open a direct-message conversation with a
+// user and return the place id to post to.
+type DirectOpener interface {
+	// OpenDirect opens (or looks up) the direct-message conversation between the
+	// app and userID, returning the place id accepted by Post.
+	OpenDirect(ctx context.Context, c Connection, userID string) (string, error)
+}
+
 // postTimeout bounds a whole report: a long one is many messages, paced.
 const postTimeout = 5 * time.Minute
 
@@ -86,6 +94,31 @@ func (p *Pipeline) PostToApp(ctx context.Context, tenantID, kind, app, place str
 	c, poster, err := p.sharedApp(ctx, tenantID, kind, app)
 	if err != nil {
 		return err
+	}
+	header, body := render(secretsOf(c))
+	if err := poster.Post(ctx, c, place, header, body); err != nil {
+		return fmt.Errorf("posting through the chat app %q failed: %s", app, safeErr(err, c))
+	}
+	return nil
+}
+
+// PostDirectToApp opens a direct message with userID through a tenant's shared
+// app and posts the rendered message there. render makes its header and body
+// and must mask the secrets it is given. The error is safe to show.
+func (p *Pipeline) PostDirectToApp(ctx context.Context, tenantID, kind, app, userID string, render func(*redact.Registry) (header, body string)) error {
+	ctx, cancel := context.WithTimeout(ctx, postTimeout)
+	defer cancel()
+	c, poster, err := p.sharedApp(ctx, tenantID, kind, app)
+	if err != nil {
+		return err
+	}
+	opener, can := poster.(DirectOpener)
+	if !can {
+		return fmt.Errorf("%s apps cannot open direct messages", kind)
+	}
+	place, err := opener.OpenDirect(ctx, c, userID)
+	if err != nil {
+		return fmt.Errorf("opening a direct message through the chat app %q failed: %s", app, safeErr(err, c))
 	}
 	header, body := render(secretsOf(c))
 	if err := poster.Post(ctx, c, place, header, body); err != nil {

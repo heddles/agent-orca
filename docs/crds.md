@@ -603,6 +603,7 @@ Each tenant also gets a generated ID (`status.tenantID`) that isolates its objec
 | `allowedAgents` | Agents the tenant may see and run. Omitted or empty: every agent in the allowed namespaces. Otherwise only those listed |
 | `rateLimit` | `requestsPerMinute` and `concurrentRuns` |
 | `budgetPerDayUSD` | Daily spend cap |
+| `notifications` | Admin/Git-owned notification config: `channels` (schedule destinations) plus `approvals` and `workflows` (Slack DM via `userID` or channel via `channelID` through a tenant's shared Slack app) |
 
 ---
 

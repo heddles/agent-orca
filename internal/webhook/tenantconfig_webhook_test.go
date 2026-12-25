@@ -154,6 +154,42 @@ func TestTenantConfigValidate(t *testing.T) {
 			t.DeletionTimestamp = &metav1.Time{Time: now}
 			t.Finalizers = []string{"test"}
 		})},
+
+		// spec.notifications.{approvals,workflows}
+		{name: "approvals DM and workflows channel are valid", obj: tc("new", "tenants", func(t *agentorcav1alpha1.TenantConfig) {
+			t.Spec.Notifications = &agentorcav1alpha1.TenantNotifications{
+				Approvals: &agentorcav1alpha1.TenantNoticeTarget{Slack: &agentorcav1alpha1.SlackNoticeTarget{App: "orca-bot", UserID: "U0123ABCD"}},
+				Workflows: &agentorcav1alpha1.TenantNoticeTarget{Slack: &agentorcav1alpha1.SlackNoticeTarget{App: "orca-bot", ChannelID: "C0123ABCD"}},
+			}
+		})},
+		{name: "approvals missing slack target", obj: tc("new", "tenants", func(t *agentorcav1alpha1.TenantConfig) {
+			t.Spec.Notifications = &agentorcav1alpha1.TenantNotifications{Approvals: &agentorcav1alpha1.TenantNoticeTarget{}}
+		}), wantErr: "spec.notifications.approvals.slack is required"},
+		{name: "approvals missing app name", obj: tc("new", "tenants", func(t *agentorcav1alpha1.TenantConfig) {
+			t.Spec.Notifications = &agentorcav1alpha1.TenantNotifications{
+				Approvals: &agentorcav1alpha1.TenantNoticeTarget{Slack: &agentorcav1alpha1.SlackNoticeTarget{UserID: "U0123ABCD"}},
+			}
+		}), wantErr: "spec.notifications.approvals.slack.app"},
+		{name: "approvals sets both userID and channelID", obj: tc("new", "tenants", func(t *agentorcav1alpha1.TenantConfig) {
+			t.Spec.Notifications = &agentorcav1alpha1.TenantNotifications{
+				Approvals: &agentorcav1alpha1.TenantNoticeTarget{Slack: &agentorcav1alpha1.SlackNoticeTarget{App: "orca-bot", UserID: "U0123ABCD", ChannelID: "C0123ABCD"}},
+			}
+		}), wantErr: "set exactly one of userID and channelID"},
+		{name: "workflows sets neither userID nor channelID", obj: tc("new", "tenants", func(t *agentorcav1alpha1.TenantConfig) {
+			t.Spec.Notifications = &agentorcav1alpha1.TenantNotifications{
+				Workflows: &agentorcav1alpha1.TenantNoticeTarget{Slack: &agentorcav1alpha1.SlackNoticeTarget{App: "orca-bot"}},
+			}
+		}), wantErr: "set exactly one of userID and channelID"},
+		{name: "approvals invalid userID", obj: tc("new", "tenants", func(t *agentorcav1alpha1.TenantConfig) {
+			t.Spec.Notifications = &agentorcav1alpha1.TenantNotifications{
+				Approvals: &agentorcav1alpha1.TenantNoticeTarget{Slack: &agentorcav1alpha1.SlackNoticeTarget{App: "orca-bot", UserID: "D0123ABCD"}},
+			}
+		}), wantErr: "must be a Slack member id"},
+		{name: "workflows invalid channelID", obj: tc("new", "tenants", func(t *agentorcav1alpha1.TenantConfig) {
+			t.Spec.Notifications = &agentorcav1alpha1.TenantNotifications{
+				Workflows: &agentorcav1alpha1.TenantNoticeTarget{Slack: &agentorcav1alpha1.SlackNoticeTarget{App: "orca-bot", ChannelID: "U0123ABCD"}},
+			}
+		}), wantErr: "must be a Slack channel id"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
