@@ -366,7 +366,7 @@ const w: Record<string, CSSProperties> = {
   pick: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 600, color: ds.textPrimary },
   pickPhone: { flexDirection: 'column', alignItems: 'stretch', gap: 6 },
   select: {
-    height: 32, minWidth: 0, flex: '1 1 200px', maxWidth: '100%', borderRadius: DESIGN.radii.md,
+    height: 32, minWidth: 200, maxWidth: '100%', borderRadius: DESIGN.radii.md,
     border: '1px solid var(--ds-border)', background: ds.bg, color: ds.textPrimary, fontSize: 13, padding: '0 8px',
   },
   selectPhone: {

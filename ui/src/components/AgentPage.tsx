@@ -100,7 +100,7 @@ export function RunForm({ namespace, name, schema, examples, onStarted, blocked 
     <form onSubmit={submit} noValidate aria-label={`Run ${name}`} style={s.form}>
       {showExamples && (
         <div style={s.examples}>
-          <span style={s.hint}>Examples, click to use:</span>
+          <span style={isPhone ? { ...s.hint, width: '100%' } : s.hint}>Examples, click to use:</span>
           {examples.map((x) => (
             <button
               key={x}
@@ -229,15 +229,17 @@ export function AgentPage({ namespace, name, tab, onTabChange, onNavigateToRun }
           </Link>
         }
       />
-      <div style={isPhone ? { ...s.meta, padding: '0 16px' } : s.meta}>
-        {entry && <DSChip variant={published ? 'success' : 'neutral'} size="sm" dot>{published ? 'Published' : 'Not published'}</DSChip>}
-        {entry?.maintainer && <DSChip size="sm">Maintained by: {entry.maintainer}</DSChip>}
-        {entry && (
-          <DSChip size="sm">
-            {entry.typicalCostUSD === null ? 'No cost data yet' : `Typically ${formatCost(entry.typicalCostUSD)} per run`}
-          </DSChip>
-        )}
-      </div>
+      {!(isPhone && active === 'chat') && (
+        <div style={isPhone ? { ...s.meta, padding: '0 16px' } : s.meta}>
+          {entry && <DSChip variant={published ? 'success' : 'neutral'} size="sm" dot>{published ? 'Published' : 'Not published'}</DSChip>}
+          {entry?.maintainer && <DSChip size="sm">Maintained by: {entry.maintainer}</DSChip>}
+          {entry && (
+            <DSChip size="sm">
+              {entry.typicalCostUSD === null ? 'No cost data yet' : `Typically ${formatCost(entry.typicalCostUSD)} per run`}
+            </DSChip>
+          )}
+        </div>
+      )}
       {entry && !published && entry.notPublishedReason && (
         <p style={isPhone ? { ...s.reason, padding: '6px 16px 0' } : s.reason}>{entry.notPublishedReason}</p>
       )}
