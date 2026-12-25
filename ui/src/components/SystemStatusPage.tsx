@@ -305,12 +305,14 @@ function SortableHeader({
   onClick: () => void
   align?: 'left' | 'right'
 }) {
+  const { isPhone } = useViewport()
   return (
-    <th style={{ ...ss.th, textAlign: align }}>
+    <th style={{ ...ss.th, ...(isPhone ? { padding: '0 10px' } : {}), textAlign: align }}>
       <button
         type="button"
         style={{
           ...ss.sortBtn,
+          ...(isPhone ? { minHeight: 44, display: 'inline-flex', alignItems: 'center' } : {}),
           ...(active ? { color: 'var(--ds-accent)', fontWeight: 700 } : {}),
         }}
         onClick={onClick}
@@ -361,9 +363,9 @@ function MetricsBody({ metrics }: { metrics: NonNullable<SystemStatus['metrics']
         </div>
         <LatencyHeatmap samples={samples} />
         <div style={ss.heatmapLegend}>
-          <span style={ss.legendDot}>●</span> Fast (&lt;100 ms)
-          <span style={{ ...ss.legendDot, color: 'var(--ds-warning)' }}>●</span> Moderate (100–500 ms)
-          <span style={{ ...ss.legendDot, color: 'var(--ds-error)' }}>●</span> Slow (&gt;500 ms)
+          <span style={ss.legendItem}><span style={ss.legendDot}>●</span> Fast (&lt;100 ms)</span>
+          <span style={ss.legendItem}><span style={{ ...ss.legendDot, color: 'var(--ds-warning)' }}>●</span> Moderate (100–500 ms)</span>
+          <span style={ss.legendItem}><span style={{ ...ss.legendDot, color: 'var(--ds-error)' }}>●</span> Slow (&gt;500 ms)</span>
         </div>
       </div>
 
@@ -804,9 +806,15 @@ const ss: Record<string, React.CSSProperties> = {
     fontSize: 11,
     color: 'var(--ds-text-muted)',
     display: 'flex',
-    gap: 10,
+    gap: '6px 12px',
     alignItems: 'center',
     flexWrap: 'wrap',
+  },
+  legendItem: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 4,
+    whiteSpace: 'nowrap',
   },
   legendDot: {
     fontSize: 12,

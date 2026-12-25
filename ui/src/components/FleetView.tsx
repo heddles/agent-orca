@@ -337,14 +337,21 @@ export function FleetView() {
                 </div>
                 <ScheduleBadge schedules={schedulesOf(r.namespace, r.name)} />
                 <div style={s.mobileMetricsGrid}>
-                  <div style={s.mobileMetric}>
-                    <span style={s.mobileMetricLabel}>Runs</span>
-                    <span style={s.mobileMetricValue}>
-                      {r.runCount > 0
-                        ? <Link to={agentRunsPath(r.name)} style={s.link} aria-label={`${r.runCount} runs of ${r.name}`}>{r.runCount}</Link>
-                        : 0}
-                    </span>
-                  </div>
+                  {r.runCount > 0 ? (
+                    <Link
+                      to={agentRunsPath(r.name)}
+                      style={{ ...s.mobileMetric, textDecoration: 'none' }}
+                      aria-label={`${r.runCount} runs of ${r.name}`}
+                    >
+                      <span style={s.mobileMetricLabel}>Runs</span>
+                      <span style={{ ...s.mobileMetricValue, color: ds.accent }}>{r.runCount}</span>
+                    </Link>
+                  ) : (
+                    <div style={s.mobileMetric}>
+                      <span style={s.mobileMetricLabel}>Runs</span>
+                      <span style={s.mobileMetricValue}>0</span>
+                    </div>
+                  )}
                   <div style={s.mobileMetric}>
                     <span style={s.mobileMetricLabel}>Error rate</span>
                     <span style={s.mobileMetricValue}>{formatPercent(r.errorRate)}</span>
