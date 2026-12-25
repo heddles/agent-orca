@@ -8,11 +8,13 @@ import { ICON } from '../lib/icons'
 import { EmptyState, Page, PageHeader } from '../lib/layout'
 import { DSButton } from '../lib/primitives'
 import { ROUTES } from '../lib/routes'
+import { useViewport } from '../lib/viewport'
 import { EvalCases } from './EvalCases'
 import { EvalGraders } from './EvalGraders'
 import { DatasetReplayDialog, DatasetRunsSection } from './DatasetReplay'
 
 export function EvalDatasetDetail({ id }: { id: number }) {
+  const { isPhone } = useViewport()
   const roles = useRoles()
   const [dataset, setDataset] = useState<EvalDataset | null>(null)
   const [error, setError] = useState<{ status?: number; message: string } | null>(null)
@@ -29,10 +31,18 @@ export function EvalDatasetDetail({ id }: { id: number }) {
   useEffect(() => load(), [load])
 
   const back = (
-    <nav aria-label="Breadcrumb" style={{ padding: '10px 24px 0', fontSize: 12 }}>
-      <Link to={ROUTES.evaluate} style={{ color: ds.accent, textDecoration: 'none' }}>Evaluate</Link>
+    <nav
+      aria-label="Breadcrumb"
+      style={isPhone ? { padding: '2px 16px 0', fontSize: 13, display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' } : { padding: '10px 24px 0', fontSize: 12 }}
+    >
+      <Link
+        to={ROUTES.evaluate}
+        style={isPhone ? { color: ds.accent, textDecoration: 'none', minHeight: 44, display: 'inline-flex', alignItems: 'center', padding: '0 4px', fontWeight: 500 } : { color: ds.accent, textDecoration: 'none' }}
+      >
+        Evaluate
+      </Link>
       <span style={{ color: ds.textMuted }}> / </span>
-      <span style={{ color: ds.textSecondary }}>{dataset?.name ?? 'Dataset'}</span>
+      <span style={{ color: ds.textSecondary, overflowWrap: 'anywhere' }}>{dataset?.name ?? 'Dataset'}</span>
     </nav>
   )
 
@@ -45,7 +55,7 @@ export function EvalDatasetDetail({ id }: { id: number }) {
     )
   }
   if (!dataset) {
-    return <Page>{back}<div role="status" style={{ padding: '0 24px', color: ds.textMuted, fontSize: 13 }}>Loading the dataset…</div></Page>
+    return <Page>{back}<div role="status" style={{ padding: isPhone ? '0 16px' : '0 24px', color: ds.textMuted, fontSize: 13 }}>Loading the dataset…</div></Page>
   }
   const writable = canWriteEvals(roles)
   const runnable = canGradeEvals(roles)
@@ -66,7 +76,7 @@ export function EvalDatasetDetail({ id }: { id: number }) {
       {back}
       <PageHeader
         actions={
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {runnable && dataset.caseCount > 0 && (
               <DSButton size="sm" variant="primary" onClick={() => setReplaying(true)}>Replay into workflow</DSButton>
             )}
@@ -76,7 +86,7 @@ export function EvalDatasetDetail({ id }: { id: number }) {
         title={dataset.name}
         description={[dataset.description, `Workspace ${dataset.namespace}`, dataset.agent ? `for agent ${dataset.agent}` : '', `version ${dataset.version}`].filter(Boolean).join(' · ')}
       />
-      <div style={{ padding: '0 24px 24px', display: 'flex', flexDirection: 'column', gap: 24 }}>
+      <div style={{ padding: isPhone ? '0 16px 24px' : '0 24px 24px', display: 'flex', flexDirection: 'column', gap: isPhone ? 16 : 24 }}>
         {exportError && <p role="alert" style={{ margin: 0, fontSize: 12, color: ds.error }}>Could not export the dataset: {exportError}</p>}
         {!writable && <p role="status" style={{ margin: 0, fontSize: 12, color: ds.textSecondary }}>You can read this dataset. Changing it needs the builder role.</p>}
         <DatasetRunsSection datasetId={dataset.id} namespace={dataset.namespace} />

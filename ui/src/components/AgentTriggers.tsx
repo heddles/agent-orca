@@ -12,9 +12,11 @@ import { canWriteEvals, useRoles } from '../lib/access'
 import { ds, DESIGN } from '../lib/designSystem'
 import { Dialog } from '../lib/dialog'
 import { DSButton, DSChip } from '../lib/primitives'
+import { useViewport } from '../lib/viewport'
 import { Field, field } from './BuilderParts'
 
 export function AgentTriggers({ namespace, name }: { namespace: string; name: string }) {
+  const { isPhone } = useViewport()
   const builder = canWriteEvals(useRoles())
   const [triggers, setTriggers] = useState<Trigger[] | null>(null)
   const [error, setError] = useState('')
@@ -48,7 +50,7 @@ export function AgentTriggers({ namespace, name }: { namespace: string; name: st
   if (triggers === null) return <div role="status" style={{ padding: 24, color: ds.textMuted, fontSize: 13 }}>Loading triggers…</div>
 
   return (
-    <section aria-label="Triggers" style={s.wrap}>
+    <section aria-label="Triggers" style={isPhone ? { ...s.wrap, padding: '12px 16px' } : s.wrap}>
       <p style={s.lead}>
         A trigger gives another system, such as a build server, a form or a ticket tool, a web address it can send a signed
         request to. Each request starts one run of this agent.

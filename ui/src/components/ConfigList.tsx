@@ -20,6 +20,7 @@ import {
 import type { ResourceSelection, ResourceTab } from './ResourceList'
 import { DESIGN } from '../lib/designSystem'
 import { Icon, ICON } from '../lib/icons'
+import { useViewport } from '../lib/viewport'
 
 type ConfigTab = 'agents' | 'tools' | 'mcpservers' | 'modelproviders' | 'knowledgebases' | 'modelselectors'
 
@@ -92,6 +93,7 @@ function toItems(tab: ConfigTab, agents: AgentSummary[], tools: ToolSummary[], m
 }
 
 export function ConfigList({ tab, namespace = 'default', selection, onSelect }: Props) {
+  const { isPhone } = useViewport()
   const [agents, setAgents] = useState<AgentSummary[]>([])
   const [tools, setTools] = useState<ToolSummary[]>([])
   const [mcps, setMCPs] = useState<MCPServerSummary[]>([])
@@ -144,12 +146,12 @@ export function ConfigList({ tab, namespace = 'default', selection, onSelect }: 
           placeholder="Filter by name…"
           value={filterText}
           onChange={(e) => setFilterText((e.target as HTMLInputElement).value)}
-          style={s.filterInput}
+          style={isPhone ? { ...s.filterInput, minHeight: 44, padding: '8px 34px 8px 28px', fontSize: 16 } : s.filterInput}
         />
         {filterText && (
           <button
             type="button"
-            style={s.filterClear}
+            style={isPhone ? { ...s.filterClear, width: 32, height: 32 } : s.filterClear}
             onClick={() => setFilterText('')}
             aria-label="Clear filter"
             title="Clear filter"
@@ -167,7 +169,11 @@ export function ConfigList({ tab, namespace = 'default', selection, onSelect }: 
           <button
             key={`${item.namespace}/${item.name}`}
             type="button"
-            style={{ ...s.item, ...(active ? s.itemActive : {}) }}
+            style={{
+              ...s.item,
+              ...(isPhone ? { minHeight: 44, padding: '10px 12px' } : {}),
+              ...(active ? s.itemActive : {}),
+            }}
             onClick={() => onSelect({ kind: item.kind, name: item.name, namespace: item.namespace })}
           >
             <div style={s.itemRow}>

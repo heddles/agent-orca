@@ -13,15 +13,17 @@ import { Dialog } from '../lib/dialog'
 import { ds } from '../lib/designSystem'
 import { pct } from '../lib/evalFormat'
 import { ICON } from '../lib/icons'
-import { EmptyState, Page, PageHeader, Section } from '../lib/layout'
+import { DefinitionList, EmptyState, Page, PageHeader, Section } from '../lib/layout'
 import { DSButton, DSChip } from '../lib/primitives'
 import { experimentPath, experimentsPath } from '../lib/routes'
+import { useViewport } from '../lib/viewport'
 import { Field, field } from './BuilderParts'
 import { actionsRow } from './EvalDatasets'
 
 const POLL_MS = 8000
 
 export function EvalReview({ id }: { id: number }) {
+  const { isPhone } = useViewport()
   const roles = useRoles()
   const canLabel = canGradeEvals(roles)
   const [exp, setExp] = useState<Experiment | null>(null)
@@ -46,11 +48,18 @@ export function EvalReview({ id }: { id: number }) {
     return () => clearInterval(t)
   }, [waiting, load])
 
+  const breadcrumbLinkStyle = isPhone
+    ? { color: ds.accent, textDecoration: 'none', minHeight: 44, display: 'inline-flex', alignItems: 'center', padding: '0 4px', fontWeight: 500 }
+    : { color: ds.accent, textDecoration: 'none' }
+
   const back = (
-    <nav aria-label="Breadcrumb" style={{ padding: '10px 24px 0', fontSize: 12 }}>
-      <Link to={experimentsPath} style={{ color: ds.accent, textDecoration: 'none' }}>Experiments</Link>
+    <nav
+      aria-label="Breadcrumb"
+      style={isPhone ? { padding: '2px 16px 0', fontSize: 13, display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' } : { padding: '10px 24px 0', fontSize: 12 }}
+    >
+      <Link to={experimentsPath} style={breadcrumbLinkStyle}>Experiments</Link>
       <span style={{ color: ds.textMuted }}> / </span>
-      <Link to={experimentPath(id)} style={{ color: ds.accent, textDecoration: 'none' }}>{exp?.name || `Experiment ${id}`}</Link>
+      <Link to={experimentPath(id)} style={breadcrumbLinkStyle}>{exp?.name || `Experiment ${id}`}</Link>
       <span style={{ color: ds.textMuted }}> / </span>
       <span style={{ color: ds.textSecondary }}>Review</span>
     </nav>
@@ -64,7 +73,7 @@ export function EvalReview({ id }: { id: number }) {
       </Page>
     )
   }
-  if (!queue) return <Page>{back}<div role="status" style={{ padding: '0 24px', color: ds.textMuted, fontSize: 13 }}>Loading the review queue…</div></Page>
+  if (!queue) return <Page>{back}<div role="status" style={{ padding: isPhone ? '0 16px' : '0 24px', color: ds.textMuted, fontSize: 13 }}>Loading the review queue…</div></Page>
 
   const { pending, done, closed } = queue.progress
   const item = queue.items[0]
@@ -76,7 +85,7 @@ export function EvalReview({ id }: { id: number }) {
         description="Judge each answer on its own. You are not told which version of the agent wrote it."
         actions={canWriteEvals(roles) && waiting ? <DSButton variant="secondary" onClick={() => setClosing(true)}>Close review</DSButton> : undefined}
       />
-      <div style={{ padding: '0 24px 24px', display: 'flex', flexDirection: 'column', gap: 24 }}>
+      <div style={{ padding: isPhone ? '0 16px 24px' : '0 24px 24px', display: 'flex', flexDirection: 'column', gap: isPhone ? 16 : 24 }}>
         <p role="status" style={{ margin: 0, fontSize: 13, color: ds.textSecondary }}>
           {pending} waiting, {done} labelled{closed > 0 ? `, ${closed} closed without a label` : ''}.
         </p>
@@ -99,6 +108,7 @@ export function EvalReview({ id }: { id: number }) {
 }
 
 function ReviewCard({ item, index, canLabel, onDone }: { item: ReviewItem; index: number; canLabel: boolean; onDone: () => void }) {
+  const { isPhone } = useViewport()
   const [stars, setStars] = useState(0)
   const [comment, setComment] = useState('')
   const [busy, setBusy] = useState(false)
@@ -134,9 +144,27 @@ function ReviewCard({ item, index, canLabel, onDone }: { item: ReviewItem; index
           {item.scale === '1to5' ? (
             <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
               <legend style={field.label}>How good is the answer? (1 is poor, 5 is excellent)</legend>
-              <div style={{ display: 'flex', gap: 12, marginTop: 4 }}>
+              <div style={{ display: 'flex', gap: isPhone ? 8 : 12, marginTop: 4, flexWrap: 'wrap' }}>
                 {[1, 2, 3, 4, 5].map((n) => (
-                  <label key={n} style={{ fontSize: 13, display: 'flex', gap: 4, alignItems: 'center' }}>
+                  <label
+                    key={n}
+                    style={
+                      isPhone
+                        ? {
+                            fontSize: 14,
+                            display: 'inline-flex',
+                            gap: 6,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            minHeight: 44,
+                            minWidth: 48,
+                            padding: '0 10px',
+                            border: `1px solid ${stars === n ? ds.accent : 'var(--ds-border)'}`,
+                            borderRadius: 6,
+                          }
+                        : { fontSize: 13, display: 'flex', gap: 4, alignItems: 'center' }
+                    }
+                  >
                     <input type="radio" name={`stars-${item.id}`} value={n} checked={stars === n} onChange={() => setStars(n)} /> {n}
                   </label>
                 ))}
@@ -147,13 +175,13 @@ function ReviewCard({ item, index, canLabel, onDone }: { item: ReviewItem; index
             {(p) => <textarea {...p} rows={2} maxLength={2048} style={field.control} value={comment} onChange={(e) => setComment(e.target.value)} />}
           </Field>
           {error && <p role="alert" style={field.error}>{error}</p>}
-          <div style={actionsRow}>
+          <div style={isPhone && item.scale !== '1to5' ? { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 } : actionsRow}>
             {item.scale === '1to5'
-              ? <DSButton variant="primary" disabled={busy || stars === 0} onClick={() => submit({ stars })}>Submit label</DSButton>
+              ? <DSButton variant="primary" disabled={busy || stars === 0} style={isPhone ? { width: '100%' } : undefined} onClick={() => submit({ stars })}>Submit label</DSButton>
               : (
                 <>
-                  <DSButton variant="danger" disabled={busy} onClick={() => submit({ pass: false })}>Fail</DSButton>
-                  <DSButton variant="primary" disabled={busy} onClick={() => submit({ pass: true })}>Pass</DSButton>
+                  <DSButton variant="danger" disabled={busy} style={isPhone ? { width: '100%' } : undefined} onClick={() => submit({ pass: false })}>Fail</DSButton>
+                  <DSButton variant="primary" disabled={busy} style={isPhone ? { width: '100%' } : undefined} onClick={() => submit({ pass: true })}>Pass</DSButton>
                 </>
               )}
           </div>
@@ -280,14 +308,16 @@ export function CalibrationPanel({ datasetId, experimentId }: { datasetId: numbe
             </p>
           )}
           {r.trustworthy && <p style={{ margin: 0, fontSize: 13, color: ds.success }}>The judge agrees with people well enough to be used, with a deterministic check beside it.</p>}
-          <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '4px 16px', fontSize: 13 }}>
-            <dt style={{ color: ds.textSecondary }}>Answers graded by both</dt><dd style={{ margin: 0 }}>{r.pairs}</dd>
-            <dt style={{ color: ds.textSecondary }}>Agreement</dt><dd style={{ margin: 0 }}>{pct(r.agreement)}</dd>
-            <dt style={{ color: ds.textSecondary }}>Kappa</dt><dd style={{ margin: 0 }}>{r.kappaDefined ? r.kappa.toFixed(2) : 'not defined'}</dd>
-            <dt style={{ color: ds.textSecondary }}>Both pass / both fail</dt><dd style={{ margin: 0 }}>{r.confusion.bothPass} / {r.confusion.bothFail}</dd>
-            <dt style={{ color: ds.textSecondary }}>Judge pass, human fail</dt><dd style={{ margin: 0 }}>{r.confusion.llmPassHumanFail}</dd>
-            <dt style={{ color: ds.textSecondary }}>Judge fail, human pass</dt><dd style={{ margin: 0 }}>{r.confusion.llmFailHumanPass}</dd>
-          </dl>
+          <DefinitionList
+            items={[
+              { term: 'Answers graded by both', detail: r.pairs },
+              { term: 'Agreement', detail: pct(r.agreement) },
+              { term: 'Kappa', detail: r.kappaDefined ? r.kappa.toFixed(2) : 'not defined' },
+              { term: 'Both pass / both fail', detail: `${r.confusion.bothPass} / ${r.confusion.bothFail}` },
+              { term: 'Judge pass, human fail', detail: r.confusion.llmPassHumanFail },
+              { term: 'Judge fail, human pass', detail: r.confusion.llmFailHumanPass },
+            ]}
+          />
           {(r.disagreements?.length ?? 0) > 0 && (
             <details>
               <summary style={{ cursor: 'pointer', fontSize: 13 }}>{r.disagreements!.length} disagreements{r.disagreementsCut ? ' (the biggest are shown)' : ''}</summary>
