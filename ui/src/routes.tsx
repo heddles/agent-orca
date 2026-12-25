@@ -65,6 +65,7 @@ import { ds } from './lib/designSystem'
 import { canSee, useRoles } from './lib/access'
 import { EmptyState, ListGroupHeading, MasterDetail, Page, PageHeader, Section, SubNav } from './lib/layout'
 import { useNamespace } from './lib/namespace'
+import { useViewport } from './lib/viewport'
 import {
   ROUTES, archivedRunPath, experimentsPath, legacyTabPath, liveRunPath, pathForSelection, pathForTab, selectionFromPath,
 } from './lib/routes'
@@ -88,12 +89,29 @@ function HomeRoute() {
 function PlatformOverview({ onOpen }: { onOpen: (tab: ResourceTab) => void }) {
   const [show, setShow] = useState(false)
   const roles = useRoles()
+  const { isPhone } = useViewport()
   if (!canSee(roles, 'operate')) return null
   return (
     <Section
       title="Platform overview"
       actions={
-        <button type="button" style={{ background: 'none', border: 'none', color: ds.accent, cursor: 'pointer', fontSize: 12 }} aria-expanded={show} onClick={() => setShow((v) => !v)}>
+        <button
+          type="button"
+          style={{
+            background: 'none',
+            border: 'none',
+            color: ds.accent,
+            cursor: 'pointer',
+            fontSize: isPhone ? 13 : 12,
+            minHeight: isPhone ? 44 : undefined,
+            minWidth: isPhone ? 44 : undefined,
+            display: isPhone ? 'inline-flex' : undefined,
+            alignItems: isPhone ? 'center' : undefined,
+            justifyContent: isPhone ? 'flex-end' : undefined,
+          }}
+          aria-expanded={show}
+          onClick={() => setShow((v) => !v)}
+        >
           {show ? 'Hide' : 'Show'}
         </button>
       }

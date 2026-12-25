@@ -22,6 +22,7 @@ import { AgentTriggers } from './AgentTriggers'
 import { AgentWidget } from './AgentWidget'
 import { RequiredConnections, useInvokerIdentities, useOwnerNeedsReconnect, useRequiredConnections } from './RequiredConnections'
 import { formatCost } from './AgentCatalog'
+import { useViewport } from '../lib/viewport'
 
 /** The input shape every agent has: one free-text field. */
 const DEFAULT_SCHEMA: JSONSchema = {
@@ -41,6 +42,7 @@ interface RunFormProps {
 }
 
 export function RunForm({ namespace, name, schema, examples, onStarted, blocked = false }: RunFormProps) {
+  const { isPhone } = useViewport()
   const effective = useMemo<JSONSchema | undefined>(
     () => (isFormSchema(schema) ? { ...schema, properties: withInputTitle(schema) } : undefined),
     [schema],
@@ -100,7 +102,14 @@ export function RunForm({ namespace, name, schema, examples, onStarted, blocked 
         <div style={s.examples}>
           <span style={s.hint}>Examples, click to use:</span>
           {examples.map((x) => (
-            <button key={x} type="button" style={s.exampleBtn} onClick={() => useExample(x)}>{x}</button>
+            <button
+              key={x}
+              type="button"
+              style={isPhone ? { ...s.exampleBtn, ...s.exampleBtnPhone } : s.exampleBtn}
+              onClick={() => useExample(x)}
+            >
+              {x}
+            </button>
           ))}
         </div>
       )}
@@ -112,7 +121,7 @@ export function RunForm({ namespace, name, schema, examples, onStarted, blocked 
           </p>
           <textarea
             id="run-raw"
-            style={{ ...s.textarea, fontFamily: DESIGN.font.mono }}
+            style={{ ...s.textarea, ...(isPhone ? { fontSize: 16 } : {}), fontFamily: DESIGN.font.mono }}
             spellCheck={false}
             value={rawText}
             aria-invalid={rawError ? true : undefined}
@@ -125,10 +134,22 @@ export function RunForm({ namespace, name, schema, examples, onStarted, blocked 
         <SchemaForm schema={form} values={values} onChange={setValues} errors={errors} />
       )}
       {failure && <p role="alert" style={s.error}>Could not start the run: {failure}</p>}
-      <div style={s.actions}>
-        <DSButton type="submit" variant="primary" disabled={busy || blocked}>{busy ? 'Starting…' : 'Run agent'}</DSButton>
+      <div style={isPhone ? { ...s.actions, ...s.actionsPhone } : s.actions}>
+        <DSButton
+          type="submit"
+          variant="primary"
+          disabled={busy || blocked}
+          style={isPhone ? { width: '100%', minHeight: 44, fontSize: 14 } : undefined}
+        >
+          {busy ? 'Starting…' : 'Run agent'}
+        </DSButton>
         {formSupported && !plain && (
-          <DSButton type="button" variant="ghost" onClick={() => setRawMode((m) => !m)}>
+          <DSButton
+            type="button"
+            variant="ghost"
+            style={isPhone ? { width: '100%', minHeight: 44 } : undefined}
+            onClick={() => setRawMode((m) => !m)}
+          >
             {rawMode ? 'Use the form' : 'Edit as JSON'}
           </DSButton>
         )}
@@ -153,6 +174,7 @@ interface Props {
 }
 
 export function AgentPage({ namespace, name, tab, onTabChange, onNavigateToRun }: Props) {
+  const { isPhone } = useViewport()
   const [manifest, setManifest] = useState<AgentManifest | null>(null)
   const [entry, setEntry] = useState<CatalogEntry | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -192,17 +214,22 @@ export function AgentPage({ namespace, name, tab, onTabChange, onNavigateToRun }
 
   return (
     <Page>
-      <nav aria-label="Breadcrumb" style={{ padding: '10px 24px 0', fontSize: 12 }}>
-        <Link to={ROUTES.agents} style={{ color: ds.accent, textDecoration: 'none' }}>Agents</Link>
+      <nav aria-label="Breadcrumb" style={isPhone ? s.breadcrumbPhone : s.breadcrumb}>
+        <Link to={ROUTES.agents} style={isPhone ? s.breadcrumbLinkPhone : s.breadcrumbLink}>Agents</Link>
         <span style={{ color: ds.textMuted }}> / </span>
         <span style={{ color: ds.textSecondary }}>{name}</span>
       </nav>
       <PageHeader
         title={name}
         description={firstLine(manifest.description) || 'No description yet.'}
-        actions={<Link to={agentPath(namespace, name)} style={{ color: ds.accent, fontSize: 12 }}>How it is set up</Link>}
+        compactOnMobile={active === 'chat'}
+        actions={
+          <Link to={agentPath(namespace, name)} style={isPhone ? s.setupLinkPhone : s.setupLink}>
+            How it is set up
+          </Link>
+        }
       />
-      <div style={s.meta}>
+      <div style={isPhone ? { ...s.meta, padding: '0 16px' } : s.meta}>
         {entry && <DSChip variant={published ? 'success' : 'neutral'} size="sm" dot>{published ? 'Published' : 'Not published'}</DSChip>}
         {entry?.maintainer && <DSChip size="sm">Maintained by: {entry.maintainer}</DSChip>}
         {entry && (
@@ -211,8 +238,10 @@ export function AgentPage({ namespace, name, tab, onTabChange, onNavigateToRun }
           </DSChip>
         )}
       </div>
-      {entry && !published && entry.notPublishedReason && <p style={s.reason}>{entry.notPublishedReason}</p>}
-      <div style={{ padding: '8px 24px 0' }}>
+      {entry && !published && entry.notPublishedReason && (
+        <p style={isPhone ? { ...s.reason, padding: '6px 16px 0' } : s.reason}>{entry.notPublishedReason}</p>
+      )}
+      <div style={isPhone ? { padding: '8px 0 0' } : { padding: '8px 24px 0' }}>
         <DSTabBar tabs={tabs} active={active} onChange={onTabChange} />
       </div>
       {active === 'run' ? (
@@ -252,7 +281,12 @@ export function AgentPage({ namespace, name, tab, onTabChange, onNavigateToRun }
           <AgentWidget namespace={namespace} name={name} />
         </div>
       ) : (
-        <div role="tabpanel" id="chat-panel" aria-label="Chat" style={{ flex: 1, minHeight: 480, display: 'flex' }}>
+        <div
+          role="tabpanel"
+          id="chat-panel"
+          aria-label="Chat"
+          style={{ flex: 1, minHeight: isPhone ? 420 : 480, display: 'flex', minWidth: 0 }}
+        >
           <DeploymentView namespace={namespace} name={entry?.deployment ?? name} onNavigateToRun={onNavigateToRun} examplePrompts={examples} />
         </div>
       )}
@@ -266,6 +300,12 @@ function firstLine(text: string): string {
 }
 
 const s: Record<string, CSSProperties> = {
+  breadcrumb: { padding: '10px 24px 0', fontSize: 12 },
+  breadcrumbPhone: { padding: '4px 16px 0', fontSize: 13, display: 'flex', alignItems: 'center', gap: 4 },
+  breadcrumbLink: { color: ds.accent, textDecoration: 'none' },
+  breadcrumbLinkPhone: { color: ds.accent, textDecoration: 'none', minHeight: 44, display: 'inline-flex', alignItems: 'center' },
+  setupLink: { color: ds.accent, fontSize: 12 },
+  setupLinkPhone: { color: ds.accent, fontSize: 13, minHeight: 44, display: 'inline-flex', alignItems: 'center' },
   form: { display: 'flex', flexDirection: 'column', gap: 14 },
   meta: { display: 'flex', gap: 8, flexWrap: 'wrap', padding: '0 24px' },
   reason: { margin: 0, padding: '6px 24px 0', fontSize: 12, color: ds.textSecondary },
@@ -279,9 +319,13 @@ const s: Record<string, CSSProperties> = {
     color: ds.textPrimary, fontSize: 13, minHeight: 140, width: '100%', boxSizing: 'border-box', resize: 'vertical',
   },
   actions: { display: 'flex', gap: 8 },
+  actionsPhone: { flexDirection: 'column', alignItems: 'stretch' },
   examples: { display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' },
   exampleBtn: {
     background: 'var(--ds-muted-bg)', border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.md,
     color: ds.textSecondary, fontSize: 12, padding: '3px 8px', cursor: 'pointer', textAlign: 'left',
+  },
+  exampleBtnPhone: {
+    minHeight: 44, padding: '10px 12px', fontSize: 13, display: 'inline-flex', alignItems: 'center',
   },
 }
