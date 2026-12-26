@@ -538,6 +538,9 @@ func (r *AgentRunReconciler) startRun(ctx context.Context, run *agentorcav1alpha
 	run.Status.StartTime = &now
 	run.Status.CheckpointRef = fmt.Sprintf("agentorca/runs/%s/state", run.Name)
 	run.Status.InputMode = agent.Spec.Runtime.InputMode
+	// Read now, when the router reads it: the prior checkpoint can expire
+	// while this run is working.
+	r.stampPriorSpend(ctx, run)
 
 	// Record the initial routing configuration on first start only (not restarts).
 	// Only include providers with weight > 0 — weight=0 providers are reserved for

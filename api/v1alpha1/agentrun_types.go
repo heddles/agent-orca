@@ -383,6 +383,12 @@ type AgentRunStatus struct {
 	// +optional
 	SpendUSD string `json:"spendUSD,omitempty"`
 
+	// PriorSpendUSD is the part of SpendUSD inherited from spec.priorRunRef,
+	// recorded with it so the run's own share survives the prior run being
+	// deleted. "0" means nothing was inherited; empty means not recorded.
+	// +optional
+	PriorSpendUSD string `json:"priorSpendUSD,omitempty"`
+
 	// Output is the agent's final output. It is no longer written here: a status
 	// write is an etcd write, and an answer can be large. The answer is kept in the
 	// state store and the archived run, and the API returns it (GET /api/runs/...).

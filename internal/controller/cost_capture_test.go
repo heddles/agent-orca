@@ -367,3 +367,14 @@ func TestReconcile_TerminalRunWithoutSpendIsStamped(t *testing.T) {
 		t.Fatalf("SpendUSD = %q, want 3.250000", got.Status.SpendUSD)
 	}
 }
+
+func TestStampSpend_RecordsInheritedSpend(t *testing.T) {
+	for store, want := range map[float64]string{1.5: "1.500000", 0: "0"} {
+		run := &agentorcav1alpha1.AgentRun{Spec: agentorcav1alpha1.AgentRunSpec{PriorRunRef: "earlier"}}
+		r, _ := costReconciler(t, &spendStore{usd: store}, run)
+		r.stampSpend(context.Background(), run)
+		if run.Status.PriorSpendUSD != want {
+			t.Errorf("prior spend = %q, want %q", run.Status.PriorSpendUSD, want)
+		}
+	}
+}
