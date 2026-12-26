@@ -29,6 +29,7 @@ import (
 
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/postgresql"
+	"github.com/heddles/agent-orca/internal/quota"
 )
 
 // costArchive is the part of the PostgreSQL archive the cost endpoint reads.
@@ -68,6 +69,42 @@ type costEntry struct {
 	// (CostCapture=Incomplete). Its spend is only a lower bound.
 	incomplete bool
 	when       time.Time
+	// priorKey is the run this one continues ("" for none); spend includes
+	// that run's total until ownSpends removes it.
+	priorKey string
+	// priorSpend is that total as the archive recorded it, used when the prior
+	// run is not among the loaded runs.
+	priorSpend float64
+	// priorRecorded says priorSpend was recorded on the run itself, which wins
+	// over looking the prior run up.
+	priorRecorded bool
+	// own marks spend that is already this run's alone.
+	own bool
+}
+
+// ownSpends turns cumulative chain totals into each run's own spend. totals
+// holds the cumulative spend of every loaded run, by key, including runs that
+// the filters leave out of entries.
+func ownSpends(entries []costEntry, totals map[string]float64) {
+	for i := range entries {
+		e := &entries[i]
+		if e.own || e.priorKey == "" {
+			continue
+		}
+		prior, ok := totals[e.priorKey]
+		if !ok || e.priorRecorded {
+			prior = e.priorSpend
+		}
+		e.spend = quota.OwnSpend(e.spend, prior)
+	}
+}
+
+// priorRunKey is the key of the run that a run continues, "" for none.
+func priorRunKey(namespace, name string) string {
+	if name == "" {
+		return ""
+	}
+	return namespace + "/" + name
 }
 
 // costDay is one day's spend, split by run outcome (the run phase).
@@ -201,6 +238,10 @@ func entryFromRun(run *agentorcav1alpha1.AgentRun) costEntry {
 		spend:    parseFloatCost(run.Status.SpendUSD),
 		terminal: postgresql.IsTerminalPhase(run.Status.Phase),
 		when:     run.CreationTimestamp.Time,
+		priorKey: priorRunKey(run.Namespace, run.Spec.PriorRunRef),
+	}
+	if v, err := strconv.ParseFloat(run.Status.PriorSpendUSD, 64); err == nil {
+		e.priorSpend, e.priorRecorded = v, true
 	}
 	if n := len(run.Status.RoutingDecisions); n > 0 {
 		e.model = run.Status.RoutingDecisions[n-1].Model
@@ -222,7 +263,7 @@ func entryFromRun(run *agentorcav1alpha1.AgentRun) costEntry {
 
 // entryFromArchive converts an archived run row.
 func entryFromArchive(r postgresql.CostRow) costEntry {
-	return costEntry{
+	e := costEntry{
 		key:        r.Namespace + "/" + r.Name,
 		agent:      r.AgentRef,
 		phase:      r.Phase,
@@ -231,21 +272,31 @@ func entryFromArchive(r postgresql.CostRow) costEntry {
 		terminal:   postgresql.IsTerminalPhase(agentorcav1alpha1.AgentRunPhase(r.Phase)),
 		incomplete: r.CostIncomplete,
 		when:       r.When,
+		priorKey:   priorRunKey(r.Namespace, r.PriorRunRef),
+		priorSpend: parseFloatCost(r.PriorSpendUSD),
 	}
+	if v, err := strconv.ParseFloat(r.RecordedPriorUSD, 64); err == nil {
+		e.priorSpend, e.priorRecorded = v, true
+	}
+	return e
 }
 
 // mergeCostEntries combines live and archived runs. A run still present in the
 // cluster is also in the archive once it finished; the live copy wins so a
 // run is never counted twice. Entries are returned newest first.
 func mergeCostEntries(live, archived []costEntry) []costEntry {
-	seen := make(map[string]bool, len(live))
+	seen := make(map[string]int, len(live))
 	out := make([]costEntry, 0, len(live)+len(archived))
 	for _, e := range live {
-		seen[e.key] = true
+		seen[e.key] = len(out)
 		out = append(out, e)
 	}
 	for _, e := range archived {
-		if !seen[e.key] {
+		if i, ok := seen[e.key]; ok {
+			if !out[i].priorRecorded {
+				out[i].priorSpend, out[i].priorRecorded = e.priorSpend, e.priorRecorded
+			}
+		} else {
 			out = append(out, e)
 		}
 	}
@@ -335,7 +386,9 @@ func (s *UIServer) handleCosts(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	resp := aggregateCosts(mergeCostEntries(live, archived))
+	merged := mergeCostEntries(live, archived)
+	ownSpends(merged, quota.SpendTotals(list.Items))
+	resp := aggregateCosts(merged)
 	resp.ArchiveUnavailable = archiveFailed
 	resp.Evaluations = s.evalSpendLine(r, since, ns)
 	resp.InFlightUnscraped = unscraped

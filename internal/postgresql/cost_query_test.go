@@ -39,7 +39,7 @@ func costMock(t *testing.T) (*Store, sqlmock.Sqlmock) {
 	return &Store{db: db, defaultScope: PlatformScope}, mock
 }
 
-var costCols = []string{"name", "namespace", "agent_ref", "phase", "spend_usd", "cost_capture", "model", "when", "start_time", "completion_time"}
+var costCols = []string{"name", "namespace", "agent_ref", "phase", "spend_usd", "cost_capture", "model", "when", "start_time", "completion_time", "prior_run_ref", "prior_spend_usd", "recorded_prior_usd"}
 
 // Archived runs must contribute to cost totals once their CRD is GC'd.
 func TestQueryCostRows_ReturnsArchivedRuns(t *testing.T) {
@@ -49,8 +49,8 @@ func TestQueryCostRows_ReturnsArchivedRuns(t *testing.T) {
 	mock.ExpectQuery(`SELECT name, namespace, agent_ref, phase.*FROM archived_runs`).
 		WithArgs(maxCostRows).
 		WillReturnRows(sqlmock.NewRows(costCols).
-			AddRow("a", "ns", "agent-1", "Succeeded", "0.5", "complete", "gpt-4o", done, nil, nil).
-			AddRow("b", "ns", "agent-1", "Failed", "", "incomplete", "", done, nil, nil))
+			AddRow("a", "ns", "agent-1", "Succeeded", "0.5", "complete", "gpt-4o", done, nil, nil, "", "", "").
+			AddRow("b", "ns", "agent-1", "Failed", "", "incomplete", "", done, nil, nil, "", "", ""))
 	mock.ExpectCommit()
 
 	rows, err := s.QueryCostRows(context.Background(), CostQuery{})
@@ -131,7 +131,7 @@ func TestArchiveRunBindsCostCapture(t *testing.T) {
 			}
 			expectScopeBegin(mock)
 			mock.ExpectExec(`INSERT INTO archived_runs`).
-				WithArgs(append(args, tc.want, "")...).
+				WithArgs(append(args, tc.want, "", "")...).
 				WillReturnResult(sqlmock.NewResult(1, 1))
 			mock.ExpectExec(`INSERT INTO run_outcomes`).WillReturnResult(sqlmock.NewResult(1, 1))
 			mock.ExpectCommit()

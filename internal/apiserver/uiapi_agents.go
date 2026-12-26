@@ -14,6 +14,7 @@ import (
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/dispatch/catalogue"
 	"github.com/heddles/agent-orca/internal/postgresql"
+	"github.com/heddles/agent-orca/internal/quota"
 	"github.com/heddles/agent-orca/internal/schedule"
 	"github.com/heddles/agent-orca/internal/tenancy"
 )
@@ -250,6 +251,7 @@ func (s *UIServer) handleCatalog(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	spend := map[string][]float64{}
+	totals := quota.SpendTotals(runs.Items)
 	for i := range runs.Items {
 		run := &runs.Items[i]
 		switch run.Status.Phase {
@@ -262,7 +264,7 @@ func (s *UIServer) handleCatalog(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		key := run.Namespace + "/" + run.Spec.AgentRef
-		spend[key] = append(spend[key], v)
+		spend[key] = append(spend[key], quota.RunOwnSpend(run, v, totals))
 	}
 
 	out := make([]catalogEntry, 0, len(agents.Items))
