@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -85,14 +86,12 @@ const (
 
 func newMCPTool(name, description string, kind mcpKind, required, optional mcpProps) mcpTool {
 	props := mcpProps{}
-	names := []string{}
+	names := make([]string, 0, len(required))
 	for k, v := range required {
 		props[k] = v
 		names = append(names, k)
 	}
-	for k, v := range optional {
-		props[k] = v
-	}
+	maps.Copy(props, optional)
 	slices.Sort(names)
 	annotations := map[string]any{"readOnlyHint": kind == mcpRead}
 	if kind != mcpRead {
@@ -111,9 +110,7 @@ func mcpTools() []mcpTool {
 	enum := func(values ...string) map[string]any { return map[string]any{"type": "string", "enum": values} }
 	board := func(more mcpProps) mcpProps {
 		p := mcpProps{"namespace": str, "board_id": str}
-		for k, v := range more {
-			p[k] = v
-		}
+		maps.Copy(p, more)
 		return p
 	}
 	return []mcpTool{

@@ -111,7 +111,7 @@ func serveMCP(ctx context.Context, client *Client, in io.Reader, out io.Writer) 
 	defer wg.Wait()
 	enc := json.NewEncoder(out)
 	send := func(r mcpResponse) {
-		r.JSONRPC = "2.0"
+		r.JSONRPC = acpJSONRPCVersion
 		mu.Lock()
 		defer mu.Unlock()
 		_ = enc.Encode(r)

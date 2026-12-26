@@ -44,12 +44,12 @@ func fakeOrca(t *testing.T) (*Client, func() []string) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		switch r.URL.Path {
-		case "/runs/live":
+		switch strings.TrimPrefix(r.URL.Path, "/") {
+		case "runs/live":
 			w.Header().Set("Content-Type", "text/event-stream")
-		case "/runs/asking":
+		case "runs/asking":
 			_, _ = io.WriteString(w, `{"status":"awaiting","output":[{"role":"assistant","parts":[{"content":"Which one?"}]}]}`)
-		case "/agents":
+		case "agents":
 			_, _ = io.WriteString(w, `{"agents":[{"name":"a","description":"`+strings.Repeat("x", 400)+`"}]}`)
 		default:
 			_, _ = io.WriteString(w, `{}`)
@@ -82,7 +82,8 @@ func TestMCPToolsCallTheirRoutes(t *testing.T) {
 		{"list_agents", mcpArgs{}, "GET /agents?limit=1000"},
 		{"get_agent", mcpArgs{Agent: "a"}, "GET /agents/a"},
 		{"start_run", mcpArgs{Agent: "a", Task: "t", SessionID: "s1"},
-			`POST /agents/a/run {"input":[{"role":"user","parts":[{"content_type":"text/plain","content":"t"}]}],"session_id":"s1"}`},
+			`POST /agents/a/run {"input":[{"role":"user","parts":[`+
+				`{"content_type":"text/plain","content":"t"}]}],"session_id":"s1"}`},
 		{"get_run", mcpArgs{RunID: "r1"}, "GET /runs/r1"},
 		{"reply_run", mcpArgs{RunID: "r1", Answer: "yes"}, `POST /runs/r1 {"await_resume":{"answer":"yes"}}`},
 		{"cancel_run", mcpArgs{RunID: "r1"}, "POST /runs/r1/cancel"},
