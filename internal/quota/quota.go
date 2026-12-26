@@ -153,6 +153,17 @@ func CountActiveRuns(ctx context.Context, kube client.Client, namespaces []strin
 	return n, nil
 }
 
+// OwnSpend is a run's share of spend. status.spendUSD of a run that continues
+// another (spec.priorRunRef) is cumulative over the chain, so summing it over
+// runs counts earlier turns again. A total below the prior one was not
+// inherited from it and is the run's own.
+func OwnSpend(total, prior float64) float64 {
+	if prior > 0 && total >= prior {
+		return total - prior
+	}
+	return total
+}
+
 // SumTodaySpend sums status.spendUSD over the tenant's runs created today (UTC).
 // Runs in flight contribute what they last reported.
 func SumTodaySpend(ctx context.Context, kube client.Client, tenantName, tenantID string, now time.Time) (float64, error) {
@@ -167,6 +178,13 @@ func SumTodaySpend(ctx context.Context, kube client.Client, tenantName, tenantID
 		return 0, err
 	}
 	today := now.UTC().Truncate(24 * time.Hour)
+	spent := make(map[string]float64, len(list.Items))
+	for i := range list.Items {
+		r := &list.Items[i]
+		if v, err := strconv.ParseFloat(r.Status.SpendUSD, 64); err == nil {
+			spent[r.Namespace+"/"+r.Name] = v
+		}
+	}
 	var total float64
 	for i := range list.Items {
 		r := &list.Items[i]
@@ -174,7 +192,7 @@ func SumTodaySpend(ctx context.Context, kube client.Client, tenantName, tenantID
 			continue
 		}
 		if v, err := strconv.ParseFloat(r.Status.SpendUSD, 64); err == nil {
-			total += v
+			total += OwnSpend(v, spent[r.Namespace+"/"+r.Spec.PriorRunRef])
 		}
 	}
 	return total, nil

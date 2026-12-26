@@ -478,6 +478,10 @@ type CostRow struct {
 	AgentRef  string
 	Phase     string
 	SpendUSD  string
+	// PriorRunRef is the run this one continues, and PriorSpendUSD that run's
+	// cumulative spend, looked up regardless of the query's filters.
+	PriorRunRef   string
+	PriorSpendUSD string
 	// CostIncomplete is true when the run's spend could not be captured.
 	CostIncomplete bool
 	// Model is the model of the run's last routing decision ("" if none).
@@ -553,7 +557,12 @@ func queryCostRows(ctx context.Context, tx dbtx, scope string, q CostQuery) ([]C
 		       COALESCE(cost_capture, ''),
 		       COALESCE(routing_decisions -> -1 ->> 'model', ''),
 		       COALESCE(completion_time, start_time, created_at),
-		       start_time, completion_time
+		       start_time, completion_time,
+		       COALESCE(prior_run_ref, ''),
+		       COALESCE((SELECT p.spend_usd FROM archived_runs p
+		                  WHERE p.namespace = archived_runs.namespace AND p.name = archived_runs.prior_run_ref
+		                    AND p.tenant_id IS NOT DISTINCT FROM archived_runs.tenant_id
+		                  LIMIT 1), '')
 		FROM archived_runs %s
 		ORDER BY COALESCE(completion_time, start_time, created_at) DESC
 		LIMIT $%d
@@ -570,7 +579,7 @@ func queryCostRows(ctx context.Context, tx dbtx, scope string, q CostQuery) ([]C
 	for rows.Next() {
 		var r CostRow
 		var capture string
-		if err := rows.Scan(&r.Name, &r.Namespace, &r.AgentRef, &r.Phase, &r.SpendUSD, &capture, &r.Model, &r.When, &r.Started, &r.Completed); err != nil {
+		if err := rows.Scan(&r.Name, &r.Namespace, &r.AgentRef, &r.Phase, &r.SpendUSD, &capture, &r.Model, &r.When, &r.Started, &r.Completed, &r.PriorRunRef, &r.PriorSpendUSD); err != nil {
 			return nil, fmt.Errorf("scanning cost row: %w", err)
 		}
 		r.CostIncomplete = capture == "incomplete"

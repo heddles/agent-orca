@@ -294,6 +294,7 @@ func (s *UIServer) applyInFlightSpend(ctx context.Context, entries []costEntry, 
 		// router's counter is the more current of the two while the run lives.
 		if rs.usd > e.spend {
 			e.spend = rs.usd
+			e.own = true // the router counter holds only this run's calls
 		}
 		if e.model == "" {
 			e.model = rs.model

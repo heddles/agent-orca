@@ -1749,8 +1749,7 @@ func (r *Router) recordSpend(usage TokenUsage, provider *ProviderConfig, outcome
 	if provider == nil {
 		return
 	}
-	spent := float64(usage.PromptTokens)*provider.CostPerInputToken +
-		float64(usage.CompletionTokens)*provider.CostPerOutputToken
+	spent := usageCost(usage, provider)
 	r.spendUSD += spent
 	r.noteBudgetSpendLocked()
 	r.ruleRouter.UpdateSpend(spent)
@@ -4684,6 +4683,9 @@ type TokenUsage struct {
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
 	TotalTokens      int `json:"total_tokens"`
+	// ReportedCostUSD is what the provider says this call cost, nil when it
+	// does not say. See UnmarshalJSON in usage_cost.go.
+	ReportedCostUSD *float64 `json:"-"`
 }
 
 // --- Format translation helpers ---

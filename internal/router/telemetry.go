@@ -390,8 +390,12 @@ func (r *Router) beginCall(sel Selection, provider *ProviderConfig, fallbackFrom
 	}
 }
 
-// usageCost prices a call's token usage on provider.
+// usageCost is what a call cost: the provider's own figure when it reports one,
+// otherwise its token usage priced on the provider's configured list prices.
 func usageCost(u TokenUsage, p *ProviderConfig) float64 {
+	if u.ReportedCostUSD != nil {
+		return *u.ReportedCostUSD
+	}
 	return float64(u.PromptTokens)*p.CostPerInputToken + float64(u.CompletionTokens)*p.CostPerOutputToken
 }
 

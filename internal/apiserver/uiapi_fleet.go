@@ -14,6 +14,7 @@ import (
 
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/postgresql"
+	"github.com/heddles/agent-orca/internal/quota"
 	"github.com/heddles/agent-orca/internal/tenancy"
 )
 
@@ -175,11 +176,15 @@ type fleetRun struct {
 	spend    float64
 	when     time.Time
 	duration *time.Duration
+	// priorKey and priorSpend are as on costEntry: spend includes the total of
+	// the run this one continues until aggregateFleetRuns removes it.
+	priorKey   string
+	priorSpend float64
 }
 
 func fleetRunFromLive(run *agentorcav1alpha1.AgentRun) fleetRun {
 	e := entryFromRun(run)
-	r := fleetRun{key: e.key, agent: run.Namespace + "/" + run.Spec.AgentRef, phase: e.phase, spend: e.spend, when: e.when}
+	r := fleetRun{key: e.key, agent: run.Namespace + "/" + run.Spec.AgentRef, phase: e.phase, spend: e.spend, when: e.when, priorKey: e.priorKey}
 	if st, ct := run.Status.StartTime, run.Status.CompletionTime; st != nil && ct != nil {
 		d := ct.Sub(st.Time)
 		r.duration = &d
@@ -189,7 +194,7 @@ func fleetRunFromLive(run *agentorcav1alpha1.AgentRun) fleetRun {
 
 func fleetRunFromArchive(row postgresql.CostRow) fleetRun {
 	e := entryFromArchive(row)
-	r := fleetRun{key: e.key, agent: row.Namespace + "/" + row.AgentRef, phase: e.phase, spend: e.spend, when: e.when}
+	r := fleetRun{key: e.key, agent: row.Namespace + "/" + row.AgentRef, phase: e.phase, spend: e.spend, when: e.when, priorKey: e.priorKey, priorSpend: e.priorSpend}
 	if row.Started != nil && row.Completed != nil {
 		d := row.Completed.Sub(*row.Started)
 		r.duration = &d
@@ -207,6 +212,15 @@ type fleetStats struct {
 // aggregateFleetRuns groups runs in the window by agent. A run counts once even
 // when it is both live and archived: live wins, as in the cost dashboard.
 func aggregateFleetRuns(live, archived []fleetRun, since time.Time) (map[string]*fleetStats, float64) {
+	// Totals and archived priors of every run, in the window or not.
+	totals := make(map[string]float64, len(live))
+	for _, r := range live {
+		totals[r.key] = r.spend
+	}
+	archivedPrior := make(map[string]float64, len(archived))
+	for _, r := range archived {
+		archivedPrior[r.key] = r.priorSpend
+	}
 	seen := make(map[string]bool, len(live))
 	byAgent := map[string]*fleetStats{}
 	var total float64
@@ -220,6 +234,13 @@ func aggregateFleetRuns(live, archived []fleetRun, since time.Time) (map[string]
 			byAgent[r.agent] = st
 		}
 		st.runs++
+		prior, ok := totals[r.priorKey]
+		if !ok {
+			prior = max(r.priorSpend, archivedPrior[r.key])
+		}
+		if r.priorKey != "" {
+			r.spend = quota.OwnSpend(r.spend, prior)
+		}
 		st.spend += r.spend
 		total += r.spend
 		if postgresql.IsTerminalPhase(agentorcav1alpha1.AgentRunPhase(r.phase)) {

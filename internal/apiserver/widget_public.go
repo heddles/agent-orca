@@ -39,6 +39,7 @@ import (
 
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/postgresql"
+	"github.com/heddles/agent-orca/internal/quota"
 )
 
 // The chat widget (docs/integrations.md): a script a page loads to chat with one
@@ -312,6 +313,10 @@ func (s *UIServer) widgetUsage(ctx context.Context, k postgresql.WidgetKey) (spe
 		return 0, 0, err
 	}
 	today := s.hooks.now().UTC().Truncate(24 * time.Hour)
+	spent := make(map[string]float64, len(runs.Items))
+	for i := range runs.Items {
+		spent[runs.Items[i].Name] = parseFloatCost(runs.Items[i].Status.SpendUSD)
+	}
 	for i := range runs.Items {
 		r := &runs.Items[i]
 		switch r.Status.Phase {
@@ -323,7 +328,7 @@ func (s *UIServer) widgetUsage(ctx context.Context, k postgresql.WidgetKey) (spe
 			continue
 		}
 		if v, err := strconv.ParseFloat(r.Status.SpendUSD, 64); err == nil {
-			spend += v
+			spend += quota.OwnSpend(v, spent[r.Spec.PriorRunRef])
 		}
 	}
 	return spend, active, nil
