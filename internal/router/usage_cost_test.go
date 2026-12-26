@@ -3,6 +3,7 @@ package router
 import (
 	"encoding/json"
 	"math"
+	"net/http"
 	"testing"
 )
 
@@ -30,5 +31,25 @@ func TestUsageCostPrefersReportedCost(t *testing.T) {
 		if got := usageCost(u, provider); math.Abs(got-tc.want) > 1e-12 {
 			t.Errorf("%s: cost = %v, want %v", name, got, tc.want)
 		}
+	}
+}
+
+func TestWithHeaderCost(t *testing.T) {
+	header := http.Header{}
+	header.Set(litellmCostHeader, "0.5")
+	cost := func(body string) float64 {
+		var resp struct {
+			Usage TokenUsage `json:"usage"`
+		}
+		if err := json.Unmarshal(withHeaderCost([]byte(body), header), &resp); err != nil {
+			t.Fatal(err)
+		}
+		return usageCost(resp.Usage, &ProviderConfig{CostPerInputToken: 1})
+	}
+	if got := cost(`{"usage":{"prompt_tokens":2}}`); got != 0.5 {
+		t.Errorf("header cost = %v, want 0.5", got)
+	}
+	if got := cost(`{"usage":{"prompt_tokens":2,"cost":0.1}}`); got != 0.1 {
+		t.Errorf("body cost = %v, want 0.1", got)
 	}
 }

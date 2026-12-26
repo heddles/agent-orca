@@ -44,3 +44,12 @@ func TestAggregateFleetRunsCountsChainSpendOnce(t *testing.T) {
 		t.Errorf("total = %v, want 1.5", total)
 	}
 }
+
+func TestRecordedPriorSpendWinsOverLookup(t *testing.T) {
+	// The prior checkpoint had expired, so nothing was inherited.
+	entries := []costEntry{{key: "ns/b", spend: 6, priorKey: "ns/a", priorRecorded: true}}
+	ownSpends(entries, map[string]float64{"ns/a": 5})
+	if entries[0].spend != 6 {
+		t.Errorf("spend = %v, want 6", entries[0].spend)
+	}
+}

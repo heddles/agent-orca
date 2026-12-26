@@ -164,6 +164,30 @@ func OwnSpend(total, prior float64) float64 {
 	return total
 }
 
+// RunOwnSpend is a run's own share of its spendUSD total. The baseline recorded
+// on the run wins; otherwise the prior run is looked up in totals, the spend of
+// runs by "namespace/name".
+func RunOwnSpend(run *agentorcav1alpha1.AgentRun, total float64, totals map[string]float64) float64 {
+	if run.Spec.PriorRunRef == "" {
+		return total
+	}
+	if v, err := strconv.ParseFloat(run.Status.PriorSpendUSD, 64); err == nil {
+		return OwnSpend(total, v)
+	}
+	return OwnSpend(total, totals[run.Namespace+"/"+run.Spec.PriorRunRef])
+}
+
+// SpendTotals is the recorded spendUSD of runs, by "namespace/name".
+func SpendTotals(runs []agentorcav1alpha1.AgentRun) map[string]float64 {
+	totals := make(map[string]float64, len(runs))
+	for i := range runs {
+		if v, err := strconv.ParseFloat(runs[i].Status.SpendUSD, 64); err == nil && v > 0 {
+			totals[runs[i].Namespace+"/"+runs[i].Name] = v
+		}
+	}
+	return totals
+}
+
 // SumTodaySpend sums status.spendUSD over the tenant's runs created today (UTC).
 // Runs in flight contribute what they last reported.
 func SumTodaySpend(ctx context.Context, kube client.Client, tenantName, tenantID string, now time.Time) (float64, error) {
@@ -178,13 +202,7 @@ func SumTodaySpend(ctx context.Context, kube client.Client, tenantName, tenantID
 		return 0, err
 	}
 	today := now.UTC().Truncate(24 * time.Hour)
-	spent := make(map[string]float64, len(list.Items))
-	for i := range list.Items {
-		r := &list.Items[i]
-		if v, err := strconv.ParseFloat(r.Status.SpendUSD, 64); err == nil {
-			spent[r.Namespace+"/"+r.Name] = v
-		}
-	}
+	totals := SpendTotals(list.Items)
 	var total float64
 	for i := range list.Items {
 		r := &list.Items[i]
@@ -192,7 +210,7 @@ func SumTodaySpend(ctx context.Context, kube client.Client, tenantName, tenantID
 			continue
 		}
 		if v, err := strconv.ParseFloat(r.Status.SpendUSD, 64); err == nil {
-			total += OwnSpend(v, spent[r.Namespace+"/"+r.Spec.PriorRunRef])
+			total += RunOwnSpend(r, v, totals)
 		}
 	}
 	return total, nil

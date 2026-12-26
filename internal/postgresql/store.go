@@ -62,7 +62,9 @@ type RunArchive struct {
 	// CostCapture mirrors the run's CostCapture condition: "complete" when the
 	// spend was read from the state store, "incomplete" when it could not be,
 	// "" for rows archived before the column existed (spend unknown either way).
-	CostCapture       string     `db:"cost_capture"`
+	CostCapture string `db:"cost_capture"`
+	// PriorSpendUSD is status.priorSpendUSD, "" when not recorded.
+	PriorSpendUSD     string     `db:"prior_spend_usd"`
 	Output            string     `db:"output"`
 	RawOutput         string     `db:"raw_output"`
 	RestartCount      int        `db:"restart_count"`
@@ -249,15 +251,16 @@ func (s *Store) ArchiveRun(ctx context.Context, run *agentorcav1alpha1.AgentRun,
 			raw_output, restart_count, start_time, completion_time,
 			context_used_tokens, max_context_tokens, tenant,
 			routing_decisions, child_run_refs, trace_events, created_at, updated_at,
-			cost_capture, tenant_id
+			cost_capture, tenant_id, prior_spend_usd
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-			$15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, NULLIF($27, '')
+			$15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, NULLIF($27, ''), $28
 		)
 		ON CONFLICT (id) DO UPDATE SET
 			phase = EXCLUDED.phase,
 			spend_usd = EXCLUDED.spend_usd,
 			cost_capture = EXCLUDED.cost_capture,
+			prior_spend_usd = COALESCE(NULLIF(EXCLUDED.prior_spend_usd, ''), archived_runs.prior_spend_usd),
 			output = CASE WHEN archived_runs.payload_pruned_at IS NOT NULL
 			              THEN archived_runs.output
 			              ELSE COALESCE(NULLIF(EXCLUDED.output, ''), archived_runs.output) END,
@@ -321,6 +324,7 @@ func archiveRun(ctx context.Context, tx dbtx, q string, run *agentorcav1alpha1.A
 		archived.ContextUsedTokens, archived.MaxContextTokens, archived.Tenant,
 		archived.RoutingDecisionsJSON, archived.ChildRunRefsJSON,
 		archived.TraceEventsJSON, now, now, archived.CostCapture, archived.TenantID,
+		archived.PriorSpendUSD,
 	)
 	if err != nil {
 		return err
@@ -482,6 +486,8 @@ type CostRow struct {
 	// cumulative spend, looked up regardless of the query's filters.
 	PriorRunRef   string
 	PriorSpendUSD string
+	// RecordedPriorUSD is what the run itself recorded as inherited, "" if not.
+	RecordedPriorUSD string
 	// CostIncomplete is true when the run's spend could not be captured.
 	CostIncomplete bool
 	// Model is the model of the run's last routing decision ("" if none).
@@ -562,7 +568,8 @@ func queryCostRows(ctx context.Context, tx dbtx, scope string, q CostQuery) ([]C
 		       COALESCE((SELECT p.spend_usd FROM archived_runs p
 		                  WHERE p.namespace = archived_runs.namespace AND p.name = archived_runs.prior_run_ref
 		                    AND p.tenant_id IS NOT DISTINCT FROM archived_runs.tenant_id
-		                  LIMIT 1), '')
+		                  LIMIT 1), ''),
+		       prior_spend_usd
 		FROM archived_runs %s
 		ORDER BY COALESCE(completion_time, start_time, created_at) DESC
 		LIMIT $%d
@@ -579,7 +586,7 @@ func queryCostRows(ctx context.Context, tx dbtx, scope string, q CostQuery) ([]C
 	for rows.Next() {
 		var r CostRow
 		var capture string
-		if err := rows.Scan(&r.Name, &r.Namespace, &r.AgentRef, &r.Phase, &r.SpendUSD, &capture, &r.Model, &r.When, &r.Started, &r.Completed, &r.PriorRunRef, &r.PriorSpendUSD); err != nil {
+		if err := rows.Scan(&r.Name, &r.Namespace, &r.AgentRef, &r.Phase, &r.SpendUSD, &capture, &r.Model, &r.When, &r.Started, &r.Completed, &r.PriorRunRef, &r.PriorSpendUSD, &r.RecordedPriorUSD); err != nil {
 			return nil, fmt.Errorf("scanning cost row: %w", err)
 		}
 		r.CostIncomplete = capture == "incomplete"
@@ -672,6 +679,7 @@ func fromAgentRun(run *agentorcav1alpha1.AgentRun) RunArchive {
 		PodName:           run.Status.PodName,
 		Phase:             string(run.Status.Phase),
 		SpendUSD:          run.Status.SpendUSD,
+		PriorSpendUSD:     run.Status.PriorSpendUSD,
 		Output:            run.Status.Output,
 		RawOutput:         run.Status.RawOutput,
 		RestartCount:      run.Status.RestartCount,

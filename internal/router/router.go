@@ -1646,7 +1646,7 @@ func (r *Router) forwardToProviderWithin(parent context.Context, provider *Provi
 	if resp.StatusCode != http.StatusOK {
 		return nil, newProviderHTTPError(provider.Name, resp.StatusCode, body)
 	}
-	return body, nil
+	return withHeaderCost(body, resp.Header), nil
 }
 
 // forwardToAnthropic sends a request to the Anthropic Messages API.

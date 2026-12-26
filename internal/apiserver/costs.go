@@ -75,6 +75,9 @@ type costEntry struct {
 	// priorSpend is that total as the archive recorded it, used when the prior
 	// run is not among the loaded runs.
 	priorSpend float64
+	// priorRecorded says priorSpend was recorded on the run itself, which wins
+	// over looking the prior run up.
+	priorRecorded bool
 	// own marks spend that is already this run's alone.
 	own bool
 }
@@ -89,22 +92,11 @@ func ownSpends(entries []costEntry, totals map[string]float64) {
 			continue
 		}
 		prior, ok := totals[e.priorKey]
-		if !ok {
+		if !ok || e.priorRecorded {
 			prior = e.priorSpend
 		}
 		e.spend = quota.OwnSpend(e.spend, prior)
 	}
-}
-
-// liveTotals is the recorded spend of the runs in the cluster, by key.
-func liveTotals(runs []agentorcav1alpha1.AgentRun) map[string]float64 {
-	totals := make(map[string]float64, len(runs))
-	for i := range runs {
-		if v := parseFloatCost(runs[i].Status.SpendUSD); v > 0 {
-			totals[runs[i].Namespace+"/"+runs[i].Name] = v
-		}
-	}
-	return totals
 }
 
 // priorRunKey is the key of the run that a run continues, "" for none.
@@ -248,6 +240,9 @@ func entryFromRun(run *agentorcav1alpha1.AgentRun) costEntry {
 		when:     run.CreationTimestamp.Time,
 		priorKey: priorRunKey(run.Namespace, run.Spec.PriorRunRef),
 	}
+	if v, err := strconv.ParseFloat(run.Status.PriorSpendUSD, 64); err == nil {
+		e.priorSpend, e.priorRecorded = v, true
+	}
 	if n := len(run.Status.RoutingDecisions); n > 0 {
 		e.model = run.Status.RoutingDecisions[n-1].Model
 	}
@@ -268,7 +263,7 @@ func entryFromRun(run *agentorcav1alpha1.AgentRun) costEntry {
 
 // entryFromArchive converts an archived run row.
 func entryFromArchive(r postgresql.CostRow) costEntry {
-	return costEntry{
+	e := costEntry{
 		key:        r.Namespace + "/" + r.Name,
 		agent:      r.AgentRef,
 		phase:      r.Phase,
@@ -280,6 +275,10 @@ func entryFromArchive(r postgresql.CostRow) costEntry {
 		priorKey:   priorRunKey(r.Namespace, r.PriorRunRef),
 		priorSpend: parseFloatCost(r.PriorSpendUSD),
 	}
+	if v, err := strconv.ParseFloat(r.RecordedPriorUSD, 64); err == nil {
+		e.priorSpend, e.priorRecorded = v, true
+	}
+	return e
 }
 
 // mergeCostEntries combines live and archived runs. A run still present in the
@@ -294,7 +293,9 @@ func mergeCostEntries(live, archived []costEntry) []costEntry {
 	}
 	for _, e := range archived {
 		if i, ok := seen[e.key]; ok {
-			out[i].priorSpend = e.priorSpend
+			if !out[i].priorRecorded {
+				out[i].priorSpend, out[i].priorRecorded = e.priorSpend, e.priorRecorded
+			}
 		} else {
 			out = append(out, e)
 		}
@@ -386,7 +387,7 @@ func (s *UIServer) handleCosts(w http.ResponseWriter, r *http.Request) {
 	}
 
 	merged := mergeCostEntries(live, archived)
-	ownSpends(merged, liveTotals(list.Items))
+	ownSpends(merged, quota.SpendTotals(list.Items))
 	resp := aggregateCosts(merged)
 	resp.ArchiveUnavailable = archiveFailed
 	resp.Evaluations = s.evalSpendLine(r, since, ns)

@@ -19,6 +19,8 @@ package router
 import (
 	"encoding/json"
 	"math"
+	"net/http"
+	"strconv"
 )
 
 // xaiTicksPerUSD converts xAI's cost_in_usd_ticks.
@@ -85,4 +87,32 @@ func (u TokenUsage) MarshalJSON() ([]byte, error) {
 		counts
 		Cost *float64 `json:"cost,omitempty"`
 	}{counts(u), u.ReportedCostUSD})
+}
+
+// litellmCostHeader is where a LiteLLM proxy states a call's cost when the body
+// does not.
+const litellmCostHeader = "x-litellm-response-cost"
+
+// withHeaderCost copies the cost header of a non-streaming response into the
+// body's usage.cost, unless the body states a cost itself. A body it cannot
+// read is returned unchanged.
+func withHeaderCost(body []byte, header http.Header) []byte {
+	cost, err := strconv.ParseFloat(header.Get(litellmCostHeader), 64)
+	if err != nil || cost < 0 || math.IsInf(cost, 0) || math.IsNaN(cost) {
+		return body
+	}
+	var resp, usage map[string]json.RawMessage
+	var have TokenUsage
+	if json.Unmarshal(body, &resp) != nil || json.Unmarshal(resp["usage"], &usage) != nil || usage == nil ||
+		json.Unmarshal(resp["usage"], &have) != nil || have.ReportedCostUSD != nil {
+		return body
+	}
+	usage["cost"] = json.RawMessage(strconv.FormatFloat(cost, 'f', -1, 64))
+	if resp["usage"], err = json.Marshal(usage); err != nil {
+		return body
+	}
+	if out, err := json.Marshal(resp); err == nil {
+		return out
+	}
+	return body
 }

@@ -178,13 +178,14 @@ type fleetRun struct {
 	duration *time.Duration
 	// priorKey and priorSpend are as on costEntry: spend includes the total of
 	// the run this one continues until aggregateFleetRuns removes it.
-	priorKey   string
-	priorSpend float64
+	priorKey      string
+	priorSpend    float64
+	priorRecorded bool
 }
 
 func fleetRunFromLive(run *agentorcav1alpha1.AgentRun) fleetRun {
 	e := entryFromRun(run)
-	r := fleetRun{key: e.key, agent: run.Namespace + "/" + run.Spec.AgentRef, phase: e.phase, spend: e.spend, when: e.when, priorKey: e.priorKey}
+	r := fleetRun{key: e.key, agent: run.Namespace + "/" + run.Spec.AgentRef, phase: e.phase, spend: e.spend, when: e.when, priorKey: e.priorKey, priorSpend: e.priorSpend, priorRecorded: e.priorRecorded}
 	if st, ct := run.Status.StartTime, run.Status.CompletionTime; st != nil && ct != nil {
 		d := ct.Sub(st.Time)
 		r.duration = &d
@@ -194,7 +195,7 @@ func fleetRunFromLive(run *agentorcav1alpha1.AgentRun) fleetRun {
 
 func fleetRunFromArchive(row postgresql.CostRow) fleetRun {
 	e := entryFromArchive(row)
-	r := fleetRun{key: e.key, agent: row.Namespace + "/" + row.AgentRef, phase: e.phase, spend: e.spend, when: e.when, priorKey: e.priorKey, priorSpend: e.priorSpend}
+	r := fleetRun{key: e.key, agent: row.Namespace + "/" + row.AgentRef, phase: e.phase, spend: e.spend, when: e.when, priorKey: e.priorKey, priorSpend: e.priorSpend, priorRecorded: e.priorRecorded}
 	if row.Started != nil && row.Completed != nil {
 		d := row.Completed.Sub(*row.Started)
 		r.duration = &d
@@ -217,9 +218,9 @@ func aggregateFleetRuns(live, archived []fleetRun, since time.Time) (map[string]
 	for _, r := range live {
 		totals[r.key] = r.spend
 	}
-	archivedPrior := make(map[string]float64, len(archived))
+	archivedPrior := make(map[string]fleetRun, len(archived))
 	for _, r := range archived {
-		archivedPrior[r.key] = r.priorSpend
+		archivedPrior[r.key] = r
 	}
 	seen := make(map[string]bool, len(live))
 	byAgent := map[string]*fleetStats{}
@@ -234,11 +235,14 @@ func aggregateFleetRuns(live, archived []fleetRun, since time.Time) (map[string]
 			byAgent[r.agent] = st
 		}
 		st.runs++
-		prior, ok := totals[r.priorKey]
-		if !ok {
-			prior = max(r.priorSpend, archivedPrior[r.key])
-		}
 		if r.priorKey != "" {
+			if a, ok := archivedPrior[r.key]; ok && !r.priorRecorded {
+				r.priorSpend, r.priorRecorded = a.priorSpend, a.priorRecorded
+			}
+			prior, ok := totals[r.priorKey]
+			if !ok || r.priorRecorded {
+				prior = r.priorSpend
+			}
 			r.spend = quota.OwnSpend(r.spend, prior)
 		}
 		st.spend += r.spend

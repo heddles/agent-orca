@@ -200,7 +200,7 @@ func TestArchiveRunWritesTraceEvents(t *testing.T) {
 			0, sqlmock.AnyArg(), sqlmock.AnyArg(),
 			0, 0, "",
 			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-			sqlmock.AnyArg(), sqlmock.AnyArg(), "", "",
+			sqlmock.AnyArg(), sqlmock.AnyArg(), "", "", "",
 		).WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectExec(`INSERT INTO run_outcomes`).WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
