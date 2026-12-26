@@ -36,12 +36,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/heddles/agent-orca/internal/notify"
+	"github.com/heddles/agent-orca/internal/netguard"
 )
 
 // Client calls a platform's HTTP API on behalf of a connection. The zero value is
 // ready to use. It
-//   - dials through the SSRF guard (notify.GuardedDialer): loopback, private,
+//   - dials through the SSRF guard (netguard.GuardedDialer): loopback, private,
 //     link-local and metadata addresses are refused after DNS unless AllowPrivate;
 //   - follows no redirect (the token would travel with it) and uses no proxy;
 //   - bounds every attempt, and retries transport errors, 5xx and 429, waiting
@@ -96,7 +96,7 @@ func (c *Client) client() *http.Client {
 			Timeout: timeout,
 			Transport: &http.Transport{
 				Proxy:               nil, // a proxy would dial on our behalf, past the guard
-				DialContext:         notify.GuardedDialer(c.AllowPrivate, timeout).DialContext,
+				DialContext:         netguard.GuardedDialer(c.AllowPrivate, timeout).DialContext,
 				TLSClientConfig:     c.TLS,
 				TLSHandshakeTimeout: timeout,
 				MaxIdleConnsPerHost: 4,
@@ -123,7 +123,7 @@ func (c *Client) wait(ctx context.Context, d time.Duration) error {
 }
 
 // ErrBlocked means the destination is an address the guard refuses.
-var ErrBlocked = notify.ErrBlockedAddress
+var ErrBlocked = netguard.ErrBlockedAddress
 
 // Do sends a request and returns the platform's final answer.
 func (c *Client) Do(ctx context.Context, method, rawURL string, header http.Header, body []byte) (*Response, error) {

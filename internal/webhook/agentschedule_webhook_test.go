@@ -155,6 +155,58 @@ func TestAgentScheduleValidator(t *testing.T) {
 			old:  scheduleIn("a-ns", nil),
 			obj:  scheduleIn("a-ns", func(s *agentorcav1alpha1.AgentSchedule) { s.Spec.Input = "changed" }),
 		},
+		{
+			name: "notify chat channel target allowed",
+			obj: scheduleIn("a-ns", func(s *agentorcav1alpha1.AgentSchedule) {
+				s.Spec.Result = &agentorcav1alpha1.ScheduleResult{Notify: &agentorcav1alpha1.ScheduleNotify{
+					Chat: &agentorcav1alpha1.ScheduleChatTarget{Kind: "slack", App: "orca-bot", ChannelID: "C0123ABCD"},
+				}}
+			}),
+		},
+		{
+			name: "notify chat DM target allowed",
+			obj: scheduleIn("a-ns", func(s *agentorcav1alpha1.AgentSchedule) {
+				s.Spec.Result = &agentorcav1alpha1.ScheduleResult{Notify: &agentorcav1alpha1.ScheduleNotify{
+					Chat: &agentorcav1alpha1.ScheduleChatTarget{Kind: "slack", App: "orca-bot", UserID: "U0123ABCD", UserName: "Ada"},
+				}}
+			}),
+		},
+		{
+			name: "notify legacy slack alias allowed",
+			obj: scheduleIn("a-ns", func(s *agentorcav1alpha1.AgentSchedule) {
+				s.Spec.Result = &agentorcav1alpha1.ScheduleResult{Notify: &agentorcav1alpha1.ScheduleNotify{
+					Slack: &agentorcav1alpha1.ScheduleSlackTarget{App: "orca-bot", ChannelID: "C0123ABCD"},
+				}}
+			}),
+		},
+		{
+			name: "notify channel and chat together rejected",
+			obj: scheduleIn("a-ns", func(s *agentorcav1alpha1.AgentSchedule) {
+				s.Spec.Result = &agentorcav1alpha1.ScheduleResult{Notify: &agentorcav1alpha1.ScheduleNotify{
+					Channel: "ops",
+					Chat:    &agentorcav1alpha1.ScheduleChatTarget{Kind: "slack", App: "orca-bot", ChannelID: "C0123ABCD"},
+				}}
+			}),
+			wantDeny: "set exactly one of channel, chat and slack",
+		},
+		{
+			name: "notify chat with both channelID and userID rejected",
+			obj: scheduleIn("a-ns", func(s *agentorcav1alpha1.AgentSchedule) {
+				s.Spec.Result = &agentorcav1alpha1.ScheduleResult{Notify: &agentorcav1alpha1.ScheduleNotify{
+					Chat: &agentorcav1alpha1.ScheduleChatTarget{Kind: "slack", App: "orca-bot", ChannelID: "C0123ABCD", UserID: "U0123ABCD"},
+				}}
+			}),
+			wantDeny: "set exactly one of channelID and userID",
+		},
+		{
+			name: "notify chat slack invalid userID rejected",
+			obj: scheduleIn("a-ns", func(s *agentorcav1alpha1.AgentSchedule) {
+				s.Spec.Result = &agentorcav1alpha1.ScheduleResult{Notify: &agentorcav1alpha1.ScheduleNotify{
+					Chat: &agentorcav1alpha1.ScheduleChatTarget{Kind: "slack", App: "orca-bot", UserID: "C0123ABCD"},
+				}}
+			}),
+			wantDeny: "must be a Slack member id",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

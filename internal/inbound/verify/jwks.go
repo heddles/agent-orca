@@ -33,7 +33,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/golang-jwt/jwt/v5"
 
-	"github.com/heddles/agent-orca/internal/notify"
+	"github.com/heddles/agent-orca/internal/netguard"
 )
 
 // Errors of the JWT check.
@@ -283,7 +283,7 @@ func (v *JWTVerifier) fetch(ctx context.Context) (map[string]jose.JSONWebKey, ma
 		Timeout: timeout,
 		Transport: &http.Transport{
 			Proxy:               nil, // a proxy would dial past the address guard
-			DialContext:         notify.GuardedDialer(v.cfg.AllowPrivate, timeout).DialContext,
+			DialContext:         netguard.GuardedDialer(v.cfg.AllowPrivate, timeout).DialContext,
 			TLSClientConfig:     v.cfg.TLS,
 			TLSHandshakeTimeout: timeout,
 		},

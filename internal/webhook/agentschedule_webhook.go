@@ -20,9 +20,13 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	admissionv1 "k8s.io/api/admission/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -117,6 +121,46 @@ func (v *AgentScheduleValidator) now() time.Time {
 
 func (v *AgentScheduleValidator) validate(ctx context.Context, s, old *agentorcav1alpha1.AgentSchedule) (warnings []string, err error) {
 	spec := &s.Spec
+	warnings, err = v.validateStatic(s)
+	if err != nil {
+		return nil, err
+	}
+
+	// The checks that read the cluster run on create and when the target or the
+	// ceiling changes; an unrelated edit does not re-litigate them.
+	if old != nil && old.Spec.AgentRef == spec.AgentRef && old.Spec.WorkflowTemplateRef == spec.WorkflowTemplateRef &&
+		equality.Semantic.DeepEqual(old.Spec.Budget, spec.Budget) && equality.Semantic.DeepEqual(old.Spec.Spend, spec.Spend) {
+		return warnings, nil
+	}
+
+	template, terr := v.checkTarget(ctx, s)
+	if terr != nil {
+		return warnings, terr
+	}
+	tenant, terr := v.tenantOf(ctx, s)
+	if terr != nil {
+		return warnings, terr
+	}
+	if tenant != nil {
+		for _, name := range targetAgents(spec, template) {
+			if !tenancy.AgentAllowed(tenant.Spec.AllowedAgents, name) {
+				return warnings, deny("agent %q is not in the allowed agents of tenant %q", name, tenant.Name)
+			}
+		}
+	}
+	budget := ""
+	if tenant != nil {
+		budget = tenant.Spec.BudgetPerDayUSD
+	}
+	if !schedule.HasCeiling(spec, budget, template) {
+		return warnings, deny("an unattended schedule needs a spending ceiling: set spec.budget (per run) or spec.spend, " +
+			"or ask a tenant admin to set budgetPerDayUSD on the TenantConfig")
+	}
+	return warnings, nil
+}
+
+func (v *AgentScheduleValidator) validateStatic(s *agentorcav1alpha1.AgentSchedule) (warnings []string, err error) {
+	spec := &s.Spec
 	if len(s.Name) > schedule.MaxNameLength {
 		return nil, deny("the name is %d characters; a schedule's name is at most %d because each run is named <schedule>-<unix time>", len(s.Name), schedule.MaxNameLength)
 	}
@@ -155,36 +199,10 @@ func (v *AgentScheduleValidator) validate(ctx context.Context, s, old *agentorca
 	if spec.WorkflowTemplateRef != "" && spec.ConcurrencyPolicy == agentorcav1alpha1.ScheduleConcurrencyReplace {
 		return nil, deny("spec.concurrencyPolicy Replace needs a run to cancel: a workflow cannot be cancelled, so use Forbid or Allow with workflowTemplateRef")
 	}
-
-	// The checks that read the cluster run on create and when the target or the
-	// ceiling changes; an unrelated edit does not re-litigate them.
-	if old != nil && old.Spec.AgentRef == spec.AgentRef && old.Spec.WorkflowTemplateRef == spec.WorkflowTemplateRef &&
-		equality.Semantic.DeepEqual(old.Spec.Budget, spec.Budget) && equality.Semantic.DeepEqual(old.Spec.Spend, spec.Spend) {
-		return warnings, nil
-	}
-
-	template, terr := v.checkTarget(ctx, s)
-	if terr != nil {
-		return warnings, terr
-	}
-	tenant, terr := v.tenantOf(ctx, s)
-	if terr != nil {
-		return warnings, terr
-	}
-	if tenant != nil {
-		for _, name := range targetAgents(spec, template) {
-			if !tenancy.AgentAllowed(tenant.Spec.AllowedAgents, name) {
-				return warnings, deny("agent %q is not in the allowed agents of tenant %q", name, tenant.Name)
-			}
+	if spec.Result != nil && spec.Result.Notify != nil {
+		if nerr := validateScheduleNotify(spec.Result.Notify); nerr != nil {
+			return nil, deny("%v", nerr)
 		}
-	}
-	budget := ""
-	if tenant != nil {
-		budget = tenant.Spec.BudgetPerDayUSD
-	}
-	if !schedule.HasCeiling(spec, budget, template) {
-		return warnings, deny("an unattended schedule needs a spending ceiling: set spec.budget (per run) or spec.spend, " +
-			"or ask a tenant admin to set budgetPerDayUSD on the TenantConfig")
 	}
 	return warnings, nil
 }
@@ -242,6 +260,80 @@ func targetAgents(spec *agentorcav1alpha1.AgentScheduleSpec, template *agentorca
 		}
 	}
 	return out
+}
+
+var (
+	scheduleSlackChannelRe = regexp.MustCompile(`^[CGD][A-Z0-9]{2,30}$`)
+	scheduleSlackUserRe    = regexp.MustCompile(`^[UW][A-Z0-9]{2,30}$`)
+)
+
+func validateScheduleNotify(n *agentorcav1alpha1.ScheduleNotify) error {
+	count := 0
+	if n.Channel != "" {
+		count++
+	}
+	if n.Chat != nil {
+		count++
+	}
+	if n.Slack != nil {
+		count++
+	}
+	if count != 1 {
+		return fmt.Errorf("spec.result.notify: set exactly one of channel, chat and slack")
+	}
+	if n.Chat != nil {
+		return validateScheduleChatTarget("spec.result.notify.chat", n.Chat)
+	}
+	if n.Slack != nil {
+		return validateScheduleChatTarget("spec.result.notify.slack", &agentorcav1alpha1.ScheduleChatTarget{
+			Kind:        "slack",
+			App:         n.Slack.App,
+			ChannelID:   n.Slack.ChannelID,
+			ChannelName: n.Slack.ChannelName,
+			UserID:      n.Slack.UserID,
+			UserName:    n.Slack.UserName,
+		})
+	}
+	return nil
+}
+
+func validateScheduleChatTarget(field string, t *agentorcav1alpha1.ScheduleChatTarget) error {
+	kind := t.Kind
+	if kind == "" {
+		kind = "slack"
+	}
+	if len(kind) > 40 || strings.IndexFunc(kind, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) >= 0 {
+		return fmt.Errorf("%s.kind must be 1..40 characters without spaces", field)
+	}
+	if len(t.App) == 0 || len(t.App) > 80 {
+		return fmt.Errorf("%s.app must be 1..80 characters", field)
+	}
+	hasChan, hasUser := t.ChannelID != "", t.UserID != ""
+	if hasChan == hasUser {
+		return fmt.Errorf("%s: set exactly one of channelID and userID", field)
+	}
+	if kind == "slack" {
+		if hasChan && !scheduleSlackChannelRe.MatchString(t.ChannelID) {
+			return fmt.Errorf("%s.channelID %q must be a Slack channel or conversation id (C..., G..., or D...)", field, t.ChannelID)
+		}
+		if hasUser && !scheduleSlackUserRe.MatchString(t.UserID) {
+			return fmt.Errorf("%s.userID %q must be a Slack member id (U... or W...)", field, t.UserID)
+		}
+	} else {
+		if hasChan && (len(t.ChannelID) > 128 || strings.IndexFunc(t.ChannelID, unicode.IsControl) >= 0) {
+			return fmt.Errorf("%s.channelID must be 1..128 characters on one line", field)
+		}
+		if hasUser && (len(t.UserID) > 128 || strings.IndexFunc(t.UserID, unicode.IsControl) >= 0) {
+			return fmt.Errorf("%s.userID must be 1..128 characters on one line", field)
+		}
+	}
+	if utf8.RuneCountInString(t.ChannelName) > 100 || strings.IndexFunc(t.ChannelName, unicode.IsControl) >= 0 {
+		return fmt.Errorf("%s.channelName must be at most 100 characters on one line", field)
+	}
+	if utf8.RuneCountInString(t.UserName) > 100 || strings.IndexFunc(t.UserName, unicode.IsControl) >= 0 {
+		return fmt.Errorf("%s.userName must be at most 100 characters on one line", field)
+	}
+	return nil
 }
 
 // SetupAgentScheduleWebhook registers the AgentSchedule validating webhook.

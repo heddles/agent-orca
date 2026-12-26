@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	inboundslack "github.com/heddles/agent-orca/internal/inbound/slack"
 	"github.com/heddles/agent-orca/internal/redact"
 )
 
@@ -88,7 +89,7 @@ func (s *Sender) SendNotice(ctx context.Context, ch *Channel, n Notice) error {
 func (s *Sender) postNotice(ctx context.Context, ch *Channel, n Notice) error {
 	var payload any
 	if ch.Type == TypeSlack {
-		payload = map[string]string{"text": n.Text}
+		payload = inboundslack.WebhookPayload(n.Text)
 	} else {
 		payload = map[string]any{
 			"event":   n.Event,

@@ -31,7 +31,11 @@ import { stringifyYAML } from '../lib/yaml'
 import { Field, field } from './BuilderParts'
 import { CopyButton } from './AgentTriggers'
 import { lastResultText, ScheduleStateChip } from './ScheduleParts'
-import { ChangeChannelDialog, DestinationFields, DestinationLine, VIA_SLACK, destinationText, runNowHint, runNowMessage, slackProblem, type DestinationForm } from './ScheduleDestination'
+import {
+  ChangeChannelDialog, DestinationFields, DestinationLine, VIA_CHAT,
+  chatDestinationProblem, chatSpecOf, chatTargetOf, destinationText, runNowHint, runNowMessage,
+  type DestinationForm,
+} from './ScheduleDestination'
 
 export function SchedulesView() {
   const { isPhone } = useViewport()
@@ -128,7 +132,7 @@ export function SchedulesView() {
                 <DSButton size="sm" variant="secondary" title={runNowHint(r.targetKind, r.notify)}
                   onClick={() => act(() => runScheduleNow(r.namespace, r.name), (run) => runNowMessage(r.name, r.notify, run.reportOn))}>Run now</DSButton>
                 {admin && git && r.targetKind === 'agent' && r.notify && (
-                  <DSButton size="sm" variant="secondary" onClick={() => setRouting(r)}>Change channel</DSButton>
+                  <DSButton size="sm" variant="secondary" onClick={() => setRouting(r)}>Change destination</DSButton>
                 )}
                 <DSButton size="sm" variant="ghost" onClick={() => setOpen(open === key ? '' : key)} aria-expanded={open === key}>
                   {open === key ? 'Hide history' : 'History'}
@@ -268,20 +272,29 @@ function emptyForm(namespace: string): FormState {
   return {
     name: '', namespace, agent: '', when: DEFAULT_WHEN, timeZone: browserTimeZone(), input: '',
     concurrency: 'Forbid', maxPerRun: '1.00', maxPerDay: '', maxPerMonth: '',
-    notifyChannel: '', slackApp: '', slackChannelID: '', slackChannelName: '', notifyOn: ['Failed'], notifyOutput: false,
+    notifyChannel: '', chatKind: 'slack', chatApp: '', chatTargetType: 'channel',
+    chatChannelID: '', chatChannelName: '', chatUserID: '', chatUserName: '',
+    notifyOn: ['Failed'], notifyOutput: false,
   }
 }
 
 function formOf(obj: KubeObject): FormState {
   const spec = (obj.spec ?? {}) as Record<string, any>
+  const chat = chatTargetOf(spec.result?.notify)
   return {
     name: obj.metadata.name ?? '', namespace: obj.metadata.namespace ?? '',
     agent: spec.agentRef ?? '', when: whenOf(spec.schedule ?? ''), timeZone: spec.timeZone ?? 'UTC', input: spec.input ?? '',
     concurrency: spec.concurrencyPolicy ?? 'Forbid',
     maxPerRun: spec.budget?.maxUSD ?? '', maxPerDay: spec.spend?.maxUSDPerDay ?? '', maxPerMonth: spec.spend?.maxUSDPerMonth ?? '',
-    notifyChannel: spec.result?.notify?.slack ? VIA_SLACK : spec.result?.notify?.channel ?? '',
-    slackApp: spec.result?.notify?.slack?.app ?? '', slackChannelID: spec.result?.notify?.slack?.channelID ?? '',
-    slackChannelName: spec.result?.notify?.slack?.channelName ?? '', notifyOn: spec.result?.notify?.on ?? ['Failed'], notifyOutput: spec.result?.notify?.includeOutput ?? false,
+    notifyChannel: chat ? VIA_CHAT : spec.result?.notify?.channel ?? '',
+    chatKind: chat?.kind || 'slack',
+    chatApp: chat?.app ?? '',
+    chatTargetType: chat?.userID ? 'direct' : 'channel',
+    chatChannelID: chat?.channelID ?? '',
+    chatChannelName: chat?.channelName ?? '',
+    chatUserID: chat?.userID ?? '',
+    chatUserName: chat?.userName ?? '',
+    notifyOn: spec.result?.notify?.on ?? ['Failed'], notifyOutput: spec.result?.notify?.includeOutput ?? false,
   }
 }
 
@@ -298,7 +311,7 @@ export function formProblems(f: FormState, existing: boolean): Record<string, st
   for (const [k, v] of [['maxPerRun', f.maxPerRun], ['maxPerDay', f.maxPerDay], ['maxPerMonth', f.maxPerMonth]] as const) {
     if (v && (!MONEY.test(v) || Number(v) <= 0)) p[k] = 'Enter an amount in dollars, such as 1.50.'
   }
-  if (f.notifyChannel === VIA_SLACK && slackProblem(f)) p.slack = slackProblem(f)
+  if (f.notifyChannel === VIA_CHAT && chatDestinationProblem(f)) p.chat = chatDestinationProblem(f)
   if (f.notifyChannel && f.notifyOn.length === 0) p.notifyOn = 'Choose at least one thing to be told about.'
   else if (f.notifyChannel && f.notifyOutput && !f.notifyOn.some((e) => e === 'Succeeded' || e === 'Failed')) p.notifyOutput = 'Only a finished run has output: also choose "A run fails" or "A run succeeds".'
   if (!f.maxPerRun && !f.maxPerDay && !f.maxPerMonth) p.maxPerRun = 'Set a spend limit: a schedule that runs by itself needs one.'
@@ -363,7 +376,7 @@ function ScheduleDialog({ target, builder, admin, summary, onClose, onSaved }: {
     e.preventDefault()
     const p = formProblems(form, !isNew)
     // What the caller cannot change is not theirs to fix.
-    if (!admin) { delete p.slack; delete p.notifyOn; delete p.notifyOutput }
+    if (!admin) { delete p.chat; delete p.notifyOn; delete p.notifyOutput }
     setErrors(p)
     setFailure('')
     if (Object.keys(p).length > 0) return
@@ -383,8 +396,8 @@ function ScheduleDialog({ target, builder, admin, summary, onClose, onSaved }: {
       // may change notify, so for anyone else it goes back as it was read.
       const result = { ...((spec.result as Record<string, unknown> | undefined) ?? {}) }
       if (admin) {
-        const to = form.notifyChannel === VIA_SLACK
-          ? { slack: { app: form.slackApp, channelID: form.slackChannelID, ...(form.slackChannelName ? { channelName: form.slackChannelName } : {}) } }
+        const to = form.notifyChannel === VIA_CHAT
+          ? { chat: chatSpecOf(form) }
           : { channel: form.notifyChannel }
         if (form.notifyChannel) result.notify = { ...to, on: form.notifyOn, includeOutput: form.notifyOutput }
         else delete result.notify
@@ -500,11 +513,11 @@ function ScheduleDialog({ target, builder, admin, summary, onClose, onSaved }: {
 
           <h3 style={s.h3}>Send the result to</h3>
           <p style={s.muted}>The result is always kept on the run, which you can open from the history. A channel gets a short message as well.</p>
-          {git && <p role="status" style={s.warn}>This schedule is managed in Git. What is shown here is what Git says (<code>spec.result.notify</code>). To send its messages to another Slack channel without changing Git, an admin can use Change channel on the schedule list.</p>}
-          {git && summary?.notify?.override && <p style={s.warn}>A channel chosen here is in force: messages go to {destinationText(summary.notify)}.</p>}
+          {git && <p role="status" style={s.warn}>This schedule is managed in Git. What is shown here is what Git says (<code>spec.result.notify</code>). To send its messages to another chat channel or direct message without changing Git, an admin can use Change destination on the schedule list.</p>}
+          {git && summary?.notify?.override && <p style={s.warn}>A destination chosen here is in force: messages go to {destinationText(summary.notify)}.</p>}
           {!git && !admin && <p style={s.muted}>Only an admin can change where reports go and what they include.</p>}
           <fieldset disabled={!canRoute} aria-label="Report destination" style={s.fieldset}>
-            <DestinationFields form={form} channels={channels} editable={canRoute} error={errors.slack} onChange={setDestination} />
+            <DestinationFields form={form} channels={channels} editable={canRoute} error={errors.chat} onChange={setDestination} />
             {form.notifyChannel && (
               <>
                 <fieldset aria-label="Send a message when" style={{ ...s.fieldset, gap: 4 }}>
@@ -520,9 +533,14 @@ function ScheduleDialog({ target, builder, admin, summary, onClose, onSaved }: {
                 <label style={s.radio}>
                   <input type="checkbox" checked={form.notifyOutput} onChange={(e) => set('notifyOutput', e.target.checked)} /> Include the run's output in the message
                 </label>
-                <p style={s.muted}>{form.notifyChannel === VIA_SLACK
-                  ? 'The whole output is sent; a long one takes several messages.'
-                  : 'The output is cut to 2000 characters.'} Anyone who can read the channel can read it, so leave this off for private results.</p>
+                <p style={s.muted}>
+                  {form.notifyChannel === VIA_CHAT
+                    ? 'The whole output is sent; a long one takes several messages.'
+                    : 'The output is cut to 2000 characters.'}{' '}
+                  {form.notifyChannel === VIA_CHAT && form.chatTargetType === 'direct'
+                    ? 'Only the recipient can read a direct message.'
+                    : 'Anyone who can read the channel can read it, so leave this off for private results.'}
+                </p>
                 {errors.notifyOutput && <span role="alert" style={field.error}>{errors.notifyOutput}</span>}
               </>
             )}

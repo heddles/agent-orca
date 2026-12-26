@@ -44,21 +44,35 @@ export interface ScheduleSummary {
   notify?: ScheduleNotifyView
 }
 
-/** A Slack channel reached through one of the tenant's chat apps. */
+/** A chat channel or direct message reached through one of the tenant's chat apps. */
+export interface ScheduleChatTarget {
+  kind?: string
+  app: string
+  channelID?: string
+  channelName?: string
+  userID?: string
+  userName?: string
+}
+
+/** Backward-compatible Slack alias for ScheduleChatTarget (kind: slack). */
 export interface SlackTarget {
   app: string
-  channelID: string
+  channelID?: string
   channelName?: string
+  userID?: string
+  userName?: string
 }
 
 export interface ScheduleNotifyView {
-  /** A notification channel of the TenantConfig; absent with slack. */
+  /** A notification channel of the TenantConfig; absent with chat/slack. */
   channel?: string
+  chat?: ScheduleChatTarget
+  /** Backward-compatible alias for chat with kind: slack. */
   slack?: SlackTarget
   /** Why messages cannot be sent there, when they cannot. */
   problem?: string
   /** Set when the destination above was chosen here in place of the one in Git. */
-  override?: { setBy: string; setAt: string; git: { channel?: string; slack?: SlackTarget } }
+  override?: { setBy: string; setAt: string; git: { channel?: string; chat?: ScheduleChatTarget; slack?: SlackTarget } }
 }
 
 export interface SchedulePreview {
@@ -105,8 +119,8 @@ export async function listScheduleRuns(namespace: string, name: string, before =
 }
 
 const action = (ns: string, name: string, what: string) => `/api/schedules/${enc(ns)}/${enc(name)}/${what}`
-/** Sends the reports of a Git-managed schedule to a channel chosen here (admin). The schedule itself is not changed. */
-export async function chooseDestination(ns: string, name: string, to: SlackTarget): Promise<void> {
+/** Sends the reports of a Git-managed schedule to a chat destination chosen here (admin). The schedule itself is not changed. */
+export async function chooseDestination(ns: string, name: string, to: ScheduleChatTarget): Promise<void> {
   const res = await apiFetch(action(ns, name, 'destination'), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(to) })
   if (!res.ok) throw await failure(res)
 }

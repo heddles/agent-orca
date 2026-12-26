@@ -88,9 +88,9 @@ After `operator.schedule.maxConsecutiveFailures` (default 5) finished runs in a 
 
 ## Result notifications
 
-The result of a run is always kept on the run. `spec.result.notify` also sends a short message to one of two destinations: a **channel** an administrator set up on the tenant, or a **Slack channel through a connected app**. Set exactly one of `channel` and `slack`.
+The result of a run is always kept on the run. `spec.result.notify` also sends a short message to one of two destinations: a **channel** an administrator set up on the tenant, or a **chat channel or direct message through a connected chat app** (`chat`, with `slack` kept as a backward-compatible alias for `chat` with `kind: slack`). Set exactly one of `channel`, `chat` and `slack`.
 
-**In the UI and its API, only an admin can change where messages go or what they hold.** Any change to `result.notify` needs the admin role: choosing, changing or removing the destination, the events, or `includeOutput`. A builder can still edit the rest of such a schedule, and duplicating a schedule copies its destination only for an admin. Changing the agent or the instruction changes what gets sent there and stays a builder's edit. A schedule managed in Git is changed in Git, with one exception: an admin can [choose another Slack channel in the UI](#changing-the-channel-of-a-schedule-managed-in-git). Writes made straight to Kubernetes are governed by Kubernetes RBAC.
+**In the UI and its API, only an admin can change where messages go or what they hold.** Any change to `result.notify` needs the admin role: choosing, changing or removing the destination, the events, or `includeOutput`. A builder can still edit the rest of such a schedule, and duplicating a schedule copies its destination only for an admin. Changing the agent or the instruction changes what gets sent there and stays a builder's edit. A schedule managed in Git is changed in Git, with one exception: an admin can [choose another chat channel or direct message in the UI](#changing-the-channel-of-a-schedule-managed-in-git). Writes made straight to Kubernetes are governed by Kubernetes RBAC.
 
 ```yaml
 spec:
@@ -101,34 +101,39 @@ spec:
       includeOutput: false  # default false
 ```
 
-### Slack, through a connected app
+### Chat, through a connected app (channel or direct message)
 
 ```yaml
 spec:
   result:
     notify:
-      slack:
+      chat:
+        kind: slack             # chat platform (defaults to slack)
         app: orca-bot           # the name of a shared app (Settings, Chat apps)
-        channelID: C0123456789  # Slack's id of the channel, from the channel's details
+        channelID: C0123456789  # channel or conversation id (set channelID OR userID)
         channelName: "#reports" # optional; a label for the UI, not used to send
+        # userID: U0123456789   # direct message recipient (Slack U.../W...; needs im:write)
+        # userName: "Ada"       # optional; a label for the UI, not used to send
       on: [Succeeded, Failed]
       includeOutput: true
 ```
 
+Existing manifests using `spec.result.notify.slack` remain supported as a backward-compatible alias for `chat` with `kind: slack`.
+
 This uses a [shared chat app](inbound-channels.md) already connected to the tenant, so no webhook is needed for each channel. Notes:
 
-- The app must be **invited to the channel**. It needs the `chat:write` scope; picking channels by name in the UI also needs `channels:read` and `groups:read`. An app created from the UI's setup link has all three.
+- For a channel, the app must be **invited to the channel** (`chat:write`; picking channels by name in the UI also needs `channels:read` and `groups:read`). For a direct message (`userID`), the platform adapter must support opening DMs (on Slack, `conversations.open` needs the `im:write` scope). An app created from the UI's setup link has all of these scopes.
 - No agent has to answer in the channel, and the app's lists of people and places do not limit reports.
-- The whole report is posted in the channel. The output's Markdown is formatted for Slack as the app's chat replies are: headings, bold, lists, links and code. Slack has no tables, so a table is shown as an aligned code block. A long report is split into messages of at most 3500 characters, at a paragraph or line break where there is one, about one a second; two reports to the same channel do not interleave. After 40 messages (about 140,000 characters), the rest is cut and the last message says so.
-- Only apps of the schedule's own tenant are looked up. Anyone who can write schedules straight to Kubernetes can name any of that tenant's apps and any channel the app is in.
-- Renaming or deleting the app breaks the reference; so does turning it off. The schedule then has `NotifyReady: False` with the reason.
-- `NotifyReady` does not call Slack. A channel the app was not invited to shows up when a message is sent, as a `NotifyFailed` event on the schedule.
+- The whole report is posted. On Slack, the output's Markdown is formatted as the app's chat replies are: headings, bold, lists, links and code. Slack has no tables, so a table is shown as an aligned code block. A long report is split into messages of at most 3500 characters, at a paragraph or line break where there is one, about one a second; two reports to the same channel do not interleave. After 40 messages (about 140,000 characters), the rest is cut and the last message says so.
+- Only apps of the schedule's own tenant are looked up. Anyone who can write schedules straight to Kubernetes can name any of that tenant's apps and any channel or member the app can message.
+- Renaming or deleting the app breaks the reference; so does turning it off, or targeting a DM on a platform that does not support DMs. The schedule then has `NotifyReady: False` with the reason.
+- `NotifyReady` does not call Slack. A channel the app was not invited to (or a missing `im:write` scope on DM) shows up when a message is sent, as a `NotifyFailed` event on the schedule.
 - The message looks like the incoming-webhook one, and output cannot mention anyone or make a link. Requests are retried as chat replies are, so a lost connection can post a message twice.
 - It needs the database, as chat channels do.
 
 ### Changing the channel of a schedule managed in Git
 
-On **Operate > Schedules**, an admin can press **Change channel** on an agent schedule that Git (or `kubectl`) manages and that already has `spec.result.notify`, pick a Slack app and channel, and save. This is the one thing the UI changes about such a schedule.
+On **Operate > Schedules**, an admin can press **Change destination** on an agent schedule that Git (or `kubectl`) manages and that already has `spec.result.notify`, pick a chat app and a channel or direct message, and save. This is the one thing the UI changes about such a schedule.
 
 - **Only the destination is replaced.** `on` and `includeOutput` stay what Git says, and so does everything else. A schedule with no `notify` in Git sends nothing, and the UI cannot add it.
 - **The schedule object is not written.** The choice is kept in PostgreSQL (`schedule_destinations`), so a Git sync neither sees nor undoes it. The card says who changed it and what Git says; **Reset to Git** removes it. Both are audited.
@@ -176,7 +181,7 @@ The webhook body has `schedule`, `namespace`, `agent`, `outcome`, `run`, `durati
 
 Timed runs and **Run now** runs are both reported, which makes Run now the way to test a destination. Run now runs started before this behaviour was added are not reported.
 
-Each run is announced **at most once**. The schedule controller claims the run in the same write that counts it (annotation `agentorca.io/schedule-notified`, whose value is the channel, or `slack:<app>/<channelID>`), before anything is sent, so a repeated reconcile, a restart or a second replica does not send it again. The cost is that a message whose delivery fails for good is not retried later.
+Each run is announced **at most once**. The schedule controller claims the run in the same write that counts it (annotation `agentorca.io/schedule-notified`, whose value is the channel, `<kind>:<app>/<channelID>`, or `<kind>:<app>/dm:<userID>`), before anything is sent, so a repeated reconcile, a restart or a second replica does not send it again. The cost is that a message whose delivery fails for good is not retried later.
 
 A report of several messages that fails part way stays partly posted. The `NotifyFailed` event says how many messages arrived; the same happens if the operator restarts while posting, without the event.
 
@@ -186,7 +191,7 @@ If the channel is not in the tenant's `TenantConfig`, or its Secret is missing o
 
 ### What a message may contain
 
-- The output is added only when `includeOutput: true`. **Through a Slack chat app (`slack`), all of it is sent**; to a tenant `channel` of any type, it is cut to 2000 characters and says that it was shortened (a failure reason is cut the same way for both). Anything that matches a secret of the channel (its URL, signing key, password, host) or a credential registered with `internal/redact` is masked first, then the text is cut. This is exact-match masking: it cannot know a secret the operator was never given, so anyone who can read the channel can read the output. Leave `includeOutput` off for private results.
+- The output is added only when `includeOutput: true`. **Through a connected chat app (`chat` / `slack`), all of it is sent**; to a tenant `channel` of any type, it is cut to 2000 characters and says that it was shortened (a failure reason is cut the same way for both). Anything that matches a secret of the channel (its URL, signing key, password, host) or a credential registered with `internal/redact` is masked first, then the text is cut. This is exact-match masking: it cannot know a secret the operator was never given, so anyone who can read the destination can read the output. Leave `includeOutput` off for private results in shared channels.
 - The failure reason is treated the same way.
 - Slack text is escaped (`&`, `<`, `>`), so output cannot make a mention or a link; email headers are single-line.
 - The Secret's contents are never in a log line, an event, the status, a condition, an annotation or a message. Errors name a key, never its value.

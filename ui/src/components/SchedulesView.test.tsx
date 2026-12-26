@@ -277,7 +277,7 @@ describe('SchedulesView', () => {
     expect(calls.find((x) => x.method === 'PUT')!.body.spec.result).toEqual({ egress: { type: 'redis' } })
   })
 
-  it('an admin sends reports to a Slack channel picked from a connected app', async () => {
+  it('an admin sends reports to a chat channel picked from a connected app', async () => {
     mockGetMe.mockResolvedValue(ADMIN)
     routes['GET /api/chat-apps$'] = { body: [{ id: 'inb_1', name: 'orca-bot', kind: 'slack', canListPlaces: true, canPost: true, canDirect: true }, { id: 'inb_2', name: 'mm', kind: 'mattermost', canListPlaces: false, canPost: false, canDirect: false }] }
     routes['GET /api/chat-apps/inb_1/places'] = { body: [{ id: 'C0REPORTS', name: '#reports', member: true }, { id: 'C0OTHER', name: '#other', member: false }] }
@@ -288,14 +288,14 @@ describe('SchedulesView', () => {
     setup()
     await userEvent.click(within(await card()).getByRole('button', { name: 'Edit' }))
     const d = await screen.findByRole('dialog')
-    await userEvent.selectOptions(await within(d).findByLabelText('Also send a message to'), '__slack__')
+    await userEvent.selectOptions(await within(d).findByLabelText('Also send a message to'), '__chat__')
     await userEvent.click(within(d).getByRole('button', { name: 'Save changes' }))
-    expect(await within(d).findByText(/Choose a channel \(its ID|Choose the Slack app and channel/)).toBeInTheDocument()
+    expect(await within(d).findByText(/Choose a channel \(its ID|Choose a connected chat app/)).toBeInTheDocument()
     expect(calls.some((x) => x.method === 'PUT')).toBe(false)
-    // The only Slack app is chosen for them; the Mattermost one is not offered.
-    await waitFor(() => expect(within(d).getByLabelText('Slack app')).toHaveValue('orca-bot'))
-    expect(within(d).queryByRole('option', { name: 'mm' })).toBeNull()
-    const picker = await within(d).findByRole('combobox', { name: 'Slack channel' })
+    // The only postable app is chosen for them; the non-postable Mattermost one is not offered.
+    await waitFor(() => expect(within(d).getByLabelText('Chat app')).toHaveValue('orca-bot'))
+    expect(within(within(d).getByLabelText('Chat app')).queryByRole('option', { name: /mm/ })).toBeNull()
+    const picker = await within(d).findByRole('combobox', { name: 'Channel' })
     expect(within(picker).getByRole('option', { name: '#other (invite the app first)' })).toBeInTheDocument()
     await userEvent.selectOptions(picker, 'C0REPORTS')
     if (!(within(d).getByLabelText("Include the run's output in the message") as HTMLInputElement).checked) {
@@ -304,7 +304,34 @@ describe('SchedulesView', () => {
     await userEvent.click(within(d).getByRole('button', { name: 'Save changes' }))
     await waitFor(() => expect(calls.some((x) => x.method === 'PUT')).toBe(true))
     expect(calls.find((x) => x.method === 'PUT')!.body.spec.result).toEqual({
-      notify: { slack: { app: 'orca-bot', channelID: 'C0REPORTS', channelName: '#reports' }, on: ['Failed'], includeOutput: false },
+      notify: { chat: { kind: 'slack', app: 'orca-bot', channelID: 'C0REPORTS', channelName: '#reports' }, on: ['Failed'], includeOutput: false },
+    })
+  })
+
+  it('an admin sends reports to a direct message through a connected chat app', async () => {
+    mockGetMe.mockResolvedValue(ADMIN)
+    routes['GET /api/chat-apps$'] = {
+      body: [{
+        id: 'inb_1', name: 'orca-bot', kind: 'slack', canListPlaces: true, canPost: true, canDirect: true,
+        people: [{ id: 'U0123ABCD', name: 'Ada' }],
+      }],
+    }
+    routes['GET /api/chat-apps/inb_1/places'] = { body: [] }
+    const withResult = stored()
+    routes['GET /api/resources/agentschedules/team-a/weekday-digest'] = { body: withResult }
+    routes['PUT /api/resources/agentschedules/team-a/weekday-digest'] = { body: withResult }
+    setup()
+    await userEvent.click(within(await card()).getByRole('button', { name: 'Edit' }))
+    const d = await screen.findByRole('dialog')
+    await userEvent.selectOptions(await within(d).findByLabelText('Also send a message to'), '__chat__')
+    await waitFor(() => expect(within(d).getByLabelText('Chat app')).toHaveValue('orca-bot'))
+    await userEvent.click(within(d).getByRole('radio', { name: /Direct message/ }))
+    await userEvent.selectOptions(within(d).getByRole('combobox', { name: 'Person' }), 'U0123ABCD')
+    expect(within(d).getByText(/Only the recipient can read a direct message\./)).toBeInTheDocument()
+    await userEvent.click(within(d).getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(calls.some((x) => x.method === 'PUT')).toBe(true))
+    expect(calls.find((x) => x.method === 'PUT')!.body.spec.result).toEqual({
+      notify: { chat: { kind: 'slack', app: 'orca-bot', userID: 'U0123ABCD', userName: 'Ada' }, on: ['Failed'], includeOutput: false },
     })
   })
 
@@ -347,27 +374,46 @@ describe('SchedulesView', () => {
   const gitRow = (notify: ScheduleSummary['notify']) =>
     summary({ ownership: { owner: 'git', editable: false, handoff: { pending: false } } as ScheduleSummary['ownership'], notify })
 
-  it('an admin picks another channel for a Git-managed schedule by name, without touching the schedule', async () => {
+  it('an admin picks another destination for a Git-managed schedule by name, without touching the schedule', async () => {
     mockGetMe.mockResolvedValue(ADMIN)
     list = [gitRow({ channel: 'home-slack' })]
     routes['GET /api/chat-apps$'] = { body: [{ id: 'inb_1', name: 'orca-bot', kind: 'slack', canListPlaces: true, canPost: true, canDirect: true }] }
     routes['GET /api/chat-apps/inb_1/places'] = { body: [{ id: 'C0REPORTS', name: '#team-reports', member: true }] }
     routes['PUT /api/schedules/team-a/weekday-digest/destination'] = { body: { status: 'saved' } }
     setup()
-    await userEvent.click(within(await card()).getByRole('button', { name: 'Change channel' }))
+    await userEvent.click(within(await card()).getByRole('button', { name: 'Change destination' }))
     const d = await screen.findByRole('dialog')
     expect(within(d).queryByRole('button', { name: 'Reset to Git' })).toBeNull()
-    await userEvent.click(within(d).getByRole('button', { name: 'Save channel' }))
-    expect(await within(d).findByText(/Choose a channel \(its ID|Choose the Slack app and channel/)).toBeInTheDocument()
+    await userEvent.click(within(d).getByRole('button', { name: 'Save destination' }))
+    expect(await within(d).findByText(/Choose a channel \(its ID|Choose a connected chat app/)).toBeInTheDocument()
     expect(calls.some((x) => x.method === 'PUT')).toBe(false)
-    await userEvent.selectOptions(await within(d).findByRole('combobox', { name: 'Slack channel' }), 'C0REPORTS')
-    await userEvent.click(within(d).getByRole('button', { name: 'Save channel' }))
+    await userEvent.selectOptions(await within(d).findByRole('combobox', { name: 'Channel' }), 'C0REPORTS')
+    await userEvent.click(within(d).getByRole('button', { name: 'Save destination' }))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('now sends its messages to #team-reports'))
     const writes = calls.filter((x) => x.method !== 'GET')
-    expect(writes).toEqual([{ method: 'PUT', url: '/api/schedules/team-a/weekday-digest/destination', body: { app: 'orca-bot', channelID: 'C0REPORTS', channelName: '#team-reports' } }])
+    expect(writes).toEqual([{ method: 'PUT', url: '/api/schedules/team-a/weekday-digest/destination', body: { kind: 'slack', app: 'orca-bot', channelID: 'C0REPORTS', channelName: '#team-reports' } }])
   })
 
-  it('shows a channel chosen here next to what Git says, resets it, and says why a save was refused', async () => {
+  it('an admin picks a direct message override for a Git-managed schedule', async () => {
+    mockGetMe.mockResolvedValue(ADMIN)
+    list = [gitRow({ channel: 'home-slack' })]
+    routes['GET /api/chat-apps$'] = {
+      body: [{ id: 'inb_1', name: 'orca-bot', kind: 'slack', canListPlaces: false, canPost: true, canDirect: true, people: [{ id: 'U0123ABCD', name: 'Ada' }] }],
+    }
+    routes['PUT /api/schedules/team-a/weekday-digest/destination'] = { body: { status: 'saved' } }
+    setup()
+    await userEvent.click(within(await card()).getByRole('button', { name: 'Change destination' }))
+    const d = await screen.findByRole('dialog')
+    await waitFor(() => expect(within(d).getByLabelText('Chat app')).toHaveValue('orca-bot'))
+    await userEvent.click(within(d).getByRole('radio', { name: /Direct message/ }))
+    await userEvent.selectOptions(within(d).getByRole('combobox', { name: 'Person' }), 'U0123ABCD')
+    await userEvent.click(within(d).getByRole('button', { name: 'Save destination' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('now sends its messages to Ada'))
+    const writes = calls.filter((x) => x.method !== 'GET')
+    expect(writes).toEqual([{ method: 'PUT', url: '/api/schedules/team-a/weekday-digest/destination', body: { kind: 'slack', app: 'orca-bot', userID: 'U0123ABCD', userName: 'Ada' } }])
+  })
+
+  it('shows a destination chosen here next to what Git says, resets it, and says why a save was refused', async () => {
     mockGetMe.mockResolvedValue(ADMIN)
     list = [gitRow({ slack: { app: 'orca-bot', channelID: 'C0REPORTS', channelName: '#team-reports' }, override: { setBy: 'ada', setAt: '2026-11-26T00:00:00Z', git: { channel: 'home-slack' } } })]
     routes['PUT /destination'] = { status: 422, body: { error: 'the chat app "orca-bot" is turned off' } }
@@ -375,16 +421,16 @@ describe('SchedulesView', () => {
     setup()
     const c = await card()
     expect(within(c).getByText(/changed here by ada\. Git says the notification channel home-slack\./)).toBeInTheDocument()
-    await userEvent.click(within(c).getByRole('button', { name: 'Change channel' }))
+    await userEvent.click(within(c).getByRole('button', { name: 'Change destination' }))
     const d = await screen.findByRole('dialog')
-    await userEvent.click(within(d).getByRole('button', { name: 'Save channel' }))
+    await userEvent.click(within(d).getByRole('button', { name: 'Save destination' }))
     expect(await within(d).findByText(/is turned off/)).toBeInTheDocument()
     await userEvent.click(within(d).getByRole('button', { name: 'Reset to Git' }))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('where Git says again'))
     expect(calls.some((x) => x.method === 'DELETE' && x.url.endsWith('/destination'))).toBe(true)
   })
 
-  it('offers Change channel only to an admin, and only for a Git-managed schedule that sends messages', async () => {
+  it('offers Change destination only to an admin, and only for a Git-managed schedule that sends messages', async () => {
     for (const [who, row] of [[BUILDER, gitRow({ channel: 'home-slack' })], [ADMIN, gitRow(undefined)], [ADMIN, summary({ notify: { channel: 'ops' } })]] as const) {
       mockGetMe.mockResolvedValue(who)
       list = [row]
@@ -392,7 +438,7 @@ describe('SchedulesView', () => {
       const c = await card()
       await waitFor(() => expect(mockGetMe).toHaveBeenCalled())
       await new Promise((r) => setTimeout(r, 20))
-      expect(within(c).queryByRole('button', { name: 'Change channel' })).toBeNull()
+      expect(within(c).queryByRole('button', { name: 'Change destination' })).toBeNull()
       view.unmount()
     }
   })
@@ -433,7 +479,7 @@ describe('SchedulesView', () => {
 })
 
 describe('formProblems', () => {
-  const ok = { name: 'a', namespace: 'x', agent: 'ag', when: { preset: 'daily' as const, hour: 8, minute: 0, weekday: 1, cron: '' }, timeZone: 'UTC', input: 'go', concurrency: 'Forbid' as const, maxPerRun: '1', maxPerDay: '', maxPerMonth: '', notifyChannel: '', slackApp: '', slackChannelID: '', slackChannelName: '', notifyOn: ['Failed'], notifyOutput: false }
+  const ok = { name: 'a', namespace: 'x', agent: 'ag', when: { preset: 'daily' as const, hour: 8, minute: 0, weekday: 1, cron: '' }, timeZone: 'UTC', input: 'go', concurrency: 'Forbid' as const, maxPerRun: '1', maxPerDay: '', maxPerMonth: '', notifyChannel: '', chatKind: 'slack', chatApp: '', chatTargetType: 'channel' as const, chatChannelID: '', chatChannelName: '', chatUserID: '', chatUserName: '', notifyOn: ['Failed'], notifyOutput: false }
   it('accepts a complete form', () => expect(formProblems(ok, false)).toEqual({}))
   it('names every problem', () => {
     const p = formProblems({ ...ok, name: 'Bad Name', agent: '', input: ' ', maxPerRun: 'x', maxPerMonth: '0' }, false)
