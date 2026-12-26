@@ -18,7 +18,9 @@ package slack
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -28,16 +30,64 @@ import (
 	"github.com/heddles/agent-orca/internal/inbound/chat"
 )
 
-var _ inbound.Poster = (*Adapter)(nil)
+var (
+	_ inbound.Poster       = (*Adapter)(nil)
+	_ inbound.DirectOpener = (*Adapter)(nil)
+)
 
-// methodPostMessage is the Web API method that posts a message.
-const methodPostMessage = "chat.postMessage"
+const (
+	// methodPostMessage is the Web API method that posts a message.
+	methodPostMessage = "chat.postMessage"
+	// methodConversationsOpen is the Web API method that opens a DM with a user.
+	methodConversationsOpen = "conversations.open"
+)
+
+var (
+	// userRe matches a Slack member ID (U... in a workspace, W... in Enterprise Grid).
+	userRe = regexp.MustCompile(`^[UW][A-Z0-9]{2,30}$`)
+	// dmChannelRe matches a Slack conversation ID returned by conversations.open.
+	dmChannelRe = regexp.MustCompile(`^[CDG][A-Z0-9]{2,30}$`)
+)
 
 // postHelp says what to do about the refusals a person can fix.
 var postHelp = map[string]string{
 	"not_in_channel":    "invite the app to the channel",
 	"channel_not_found": "check the channel id, and invite the app if the channel is private",
 	"is_archived":       "the channel is archived",
+}
+
+// directHelp says what to do about conversations.open refusals a person can fix.
+var directHelp = map[string]string{
+	"missing_scope":    "add the im:write scope to the app and reinstall it",
+	"user_not_found":   "check the Slack member id",
+	"user_not_visible": "the app cannot open a direct message with that member",
+	"cannot_dm_bot":    "cannot open a direct message with a bot",
+}
+
+// OpenDirect opens (or looks up) the direct-message channel between the app and
+// userID via conversations.open (needs the im:write scope) and returns the
+// channel id to pass to Post.
+func (a *Adapter) OpenDirect(ctx context.Context, c inbound.Connection, userID string) (string, error) {
+	if !userRe.MatchString(userID) {
+		return "", errors.New("user id must be a Slack member id, like U0123ABCD")
+	}
+	var out struct {
+		Channel struct {
+			ID string `json:"id"`
+		} `json:"channel"`
+	}
+	if _, err := a.call(ctx, c, methodConversationsOpen, map[string]any{"users": userID}, &out); err != nil {
+		for code, help := range directHelp {
+			if strings.HasSuffix(err.Error(), ": "+code) {
+				err = fmt.Errorf("%w (%s)", err, help)
+			}
+		}
+		return "", err
+	}
+	if !dmChannelRe.MatchString(out.Channel.ID) {
+		return "", errors.New("conversations.open: Slack did not return a valid channel id")
+	}
+	return out.Channel.ID, nil
 }
 
 // Post sends a report to a channel the app is a member of: all of body,
@@ -85,6 +135,9 @@ func (a *Adapter) reportParts(header, body string) []string {
 	caps := a.Capabilities()
 	caps.MaxReplyParts = maxReportParts
 	parts := chat.Render(body, caps)
+	if header == "" {
+		return parts
+	}
 	if len(parts) > 0 && utf8.RuneCountInString(header)+1+utf8.RuneCountInString(parts[0]) <= caps.MaxReplyChars {
 		parts[0] = header + "\n" + parts[0]
 		return parts

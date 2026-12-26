@@ -1,0 +1,188 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
+	"github.com/heddles/agent-orca/internal/inbound"
+	"github.com/heddles/agent-orca/internal/inbound/chat"
+	inboundslack "github.com/heddles/agent-orca/internal/inbound/slack"
+	"github.com/heddles/agent-orca/internal/postgresql"
+)
+
+type memInboundConnStore struct {
+	inbound.Store
+	conns []postgresql.InboundConnection
+}
+
+func (m *memInboundConnStore) ListInboundConnections(context.Context, []string, string) ([]postgresql.InboundConnection, error) {
+	return m.conns, nil
+}
+
+// TestApprovalDispatcherEndToEndThroughSlackPipeline exercises the full PR 1
+// vertical slice with zero mocks between ApprovalDispatcher, inbound.Pipeline,
+// and inbound/slack.Adapter against an httptest Slack Web API server.
+func TestApprovalDispatcherEndToEndThroughSlackPipeline(t *testing.T) {
+	const (
+		tokA = "xoxb-tenant-a-real-bot-token"
+		tokB = "xoxb-tenant-b-real-bot-token"
+	)
+	type slackReq struct {
+		path string
+		auth string
+		body map[string]any
+	}
+	var (
+		mu   sync.Mutex
+		reqs []slackReq
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		reqs = append(reqs, slackReq{
+			path: strings.TrimPrefix(r.URL.Path, "/"),
+			auth: r.Header.Get("Authorization"),
+			body: body,
+		})
+		mu.Unlock()
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/conversations.open"):
+			_, _ = w.Write([]byte(`{"ok":true,"channel":{"id":"D0OWNERDM"}}`))
+		case strings.HasSuffix(r.URL.Path, "/chat.postMessage"):
+			_, _ = w.Write([]byte(`{"ok":true,"ts":"1700.01"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	reg := inbound.NewRegistry()
+	reg.Register(&inboundslack.Adapter{
+		APIBase: srv.URL,
+		Client:  &chat.Client{AllowPrivate: true, Wait: func(context.Context, time.Duration) error { return nil }},
+		Pause:   func(context.Context, time.Duration) error { return nil },
+	})
+	pipe := &inbound.Pipeline{
+		Registry: reg,
+		Store: &memInboundConnStore{
+			conns: []postgresql.InboundConnection{
+				{ID: "conn-a", TenantID: dispTenantA, Kind: inboundslack.Kind, Name: testNoticeApp, Enabled: true, SecretRef: "sec-a", Config: []byte(`{"adapter":{"teamId":"T0TENANTA"}}`)},
+				{ID: "conn-b", TenantID: dispTenantB, Kind: inboundslack.Kind, Name: "orca-b", Enabled: true, SecretRef: "sec-b", Config: []byte(`{"adapter":{"teamId":"T0TENANTB"}}`)},
+			},
+		},
+		Secrets: func(_ context.Context, _, name string) (map[string][]byte, error) {
+			switch name {
+			case "sec-a":
+				return map[string][]byte{inboundslack.KeyBotToken: []byte(tokA), inboundslack.KeySigningSecret: []byte("sig-a-secret-1234")}, nil
+			case "sec-b":
+				return map[string][]byte{inboundslack.KeyBotToken: []byte(tokB), inboundslack.KeySigningSecret: []byte("sig-b-secret-1234")}, nil
+			default:
+				return nil, nil
+			}
+		},
+	}
+
+	tcA := tenantWithNotices("tenant-a", dispTenantA, []string{"team-a"},
+		&agentorcav1alpha1.TenantNoticeTarget{Slack: &agentorcav1alpha1.SlackNoticeTarget{App: testNoticeApp, UserID: testOwnerUserID}},
+		&agentorcav1alpha1.TenantNoticeTarget{Slack: &agentorcav1alpha1.SlackNoticeTarget{App: testNoticeApp, UserID: testOwnerUserID}},
+	)
+	// Tenant B deliberately names Tenant A's app name to prove cross-tenant isolation.
+	tcB := tenantWithNotices("tenant-b", dispTenantB, []string{"team-b"},
+		&agentorcav1alpha1.TenantNoticeTarget{Slack: &agentorcav1alpha1.SlackNoticeTarget{App: testNoticeApp, UserID: "U0OTHER456"}},
+		nil,
+	)
+
+	d := &ApprovalDispatcher{
+		Client: newDispatcherClient(t, tcA, tcB),
+		UIURL:  "https://orca.example.com/",
+	}
+	d.SetChat(pipe)
+
+	// 1. Approval for Tenant A opens a DM with U0OWNER123 via conversations.open
+	// and posts to D0OWNERDM with the UI inbox link, masked token, and inert mentions.
+	err := d.NotifyApproval(context.Background(), postgresql.Approval{
+		ID:             "appr-e2e",
+		TenantID:       dispTenantA,
+		Namespace:      "team-a",
+		RunName:        "coder-1",
+		Summary:        "wants to push with " + tokA + " @channel <!here>",
+		ApproverGroups: []string{"admins"},
+		ExpiresAt:      time.Date(2026, 10, 23, 23, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("NotifyApproval: %v", err)
+	}
+
+	// 2. Workflow completion for Tenant A goes to the same DM with Markdown rendered
+	// and mentions neutralised.
+	err = d.NotifyText(context.Background(), dispTenantA, "team-a",
+		":white_check_mark: Workflow team-a/wf-1 finished (spend $0.12).\nOpened **PR #42** for @here with "+tokA)
+	if err != nil {
+		t.Fatalf("NotifyText: %v", err)
+	}
+
+	// 3. Tenant B referencing Tenant A's app name fails closed without calling Slack.
+	err = d.NotifyApproval(context.Background(), postgresql.Approval{
+		ID: "appr-b", TenantID: dispTenantB, Namespace: "team-b", RunName: "r", Summary: "s", ExpiresAt: time.Now(),
+	})
+	if err == nil || !strings.Contains(err.Error(), "no shared") {
+		t.Fatalf("cross-tenant app reference err = %v, want no shared app", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(reqs) != 4 {
+		t.Fatalf("got %d Slack requests, want 4 (2x open+post): %+v", len(reqs), reqs)
+	}
+	if reqs[0].path != "conversations.open" || reqs[0].auth != "Bearer "+tokA || reqs[0].body["users"] != testOwnerUserID {
+		t.Errorf("req[0] = %+v", reqs[0])
+	}
+	if reqs[1].path != "chat.postMessage" || reqs[1].body["channel"] != "D0OWNERDM" || reqs[1].body["parse"] != "none" || reqs[1].body["link_names"] != false {
+		t.Errorf("req[1] = %+v", reqs[1])
+	}
+	apprText, _ := reqs[1].body["text"].(string)
+	if strings.Contains(apprText, tokA) || strings.Contains(apprText, "@channel") || strings.Contains(apprText, "<!here>") {
+		t.Errorf("approval DM text leaked secret or mention: %q", apprText)
+	}
+	if !strings.Contains(apprText, "<https://orca.example.com/?tab=approvals|Review it>") || !strings.Contains(apprText, "Approvers: admins.") {
+		t.Errorf("approval DM text missing link or approvers: %q", apprText)
+	}
+
+	if reqs[2].path != "conversations.open" || reqs[2].body["users"] != testOwnerUserID {
+		t.Errorf("req[2] = %+v", reqs[2])
+	}
+	if reqs[3].path != "chat.postMessage" || reqs[3].body["channel"] != "D0OWNERDM" {
+		t.Errorf("req[3] = %+v", reqs[3])
+	}
+	wfText, _ := reqs[3].body["text"].(string)
+	if strings.Contains(wfText, tokA) || strings.Contains(wfText, "@here") {
+		t.Errorf("workflow DM text leaked secret or mention: %q", wfText)
+	}
+	if !strings.Contains(wfText, "*PR #42*") {
+		t.Errorf("workflow DM text did not format markdown body: %q", wfText)
+	}
+}

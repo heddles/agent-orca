@@ -181,7 +181,7 @@ func (*Adapter) Describe() inbound.Descriptor {
 		},
 		Setup: []string{
 			"Create an app at api.slack.com/apps (from scratch) in your workspace.",
-			"OAuth & Permissions, Bot Token Scopes: app_mentions:read, chat:write, im:history (direct messages), commands (slash command), channels:history and groups:history only for the channel mode, reactions:write for the progress reactions. Install the app and copy the Bot User OAuth Token.",
+			"OAuth & Permissions, Bot Token Scopes: app_mentions:read, chat:write, im:history (direct messages), im:write (opening direct messages for approval and workflow notices), commands (slash command), channels:history and groups:history only for the channel mode, reactions:write for the progress reactions. Install the app and copy the Bot User OAuth Token.",
 			"Basic Information: copy the Signing Secret.",
 			"Ask your administrator to create a Secret with the keys botToken and signingSecret, labelled agentorca.io/inbound-secret=true, and give its name to this channel.",
 			"Event Subscriptions: turn on, Request URL {{url}} (it must show Verified; save this channel first), subscribe the bot to app_mention, message.im and, for the channel mode, message.channels.",

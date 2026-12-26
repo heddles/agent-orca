@@ -455,10 +455,13 @@ github:
     # https://<host>/api/v3
     apiURL: ""
 
-# Egress approvals (SandboxClass spec.approval; needs PostgreSQL).
+# Approvals (egress, tool, budget, workflow, routing; needs PostgreSQL).
+# Per-tenant Slack DM or channel delivery is configured on TenantConfig
+# (spec.notifications.approvals and spec.notifications.workflows).
 approvals:
-  # Secret holding an incoming-webhook URL (e.g. Slack) that gets a message for
-  # each request waiting for a person. Empty: no notifications.
+  # Legacy single-tenant fallback: Secret holding an HTTPS incoming-webhook URL
+  # (e.g. Slack) used only when the cluster has at most one live TenantConfig
+  # and it does not configure spec.notifications.{approvals,workflows}.
   notifyWebhookSecret:
     name: ""
     key: url

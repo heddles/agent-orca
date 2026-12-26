@@ -27,7 +27,7 @@ For Slack, the guided setup on the channel's card ([inbound-channels.md](inbound
 Events API over HTTPS. Socket Mode is not built.
 
 1. api.slack.com/apps, Create New App, From scratch, pick the workspace.
-2. **OAuth & Permissions**, Bot Token Scopes: `app_mentions:read`, `chat:write`, `im:history` (direct messages), `commands` (slash command); `channels:history` and `groups:history` only if you enable the `channel` mode; `reactions:write` for the progress reactions. Install to the workspace and copy the **Bot User OAuth Token** (`xoxb-...`; a user token is refused).
+2. **OAuth & Permissions**, Bot Token Scopes: `app_mentions:read`, `chat:write`, `im:history` (direct messages), `im:write` (opening direct messages for approval and workflow notices via `TenantConfig.spec.notifications.{approvals,workflows}`), `commands` (slash command); `channels:history` and `groups:history` only if you enable the `channel` mode; `reactions:write` for the progress reactions. Install to the workspace and copy the **Bot User OAuth Token** (`xoxb-...`; a user token is refused). An app created from the UI's setup link asks for `im:write` automatically; an existing app needs `im:write` added and the app reinstalled before sending DM notices.
 3. **Basic Information**: copy the **Signing Secret**.
 4. Secret keys: `botToken`, `signingSecret` (as above).
 5. In agent-orca add the channel, or add the Secret to the one you saved earlier. The workspace id (`teamId`) is looked up from the bot token; events from other workspaces are ignored, and so is every event until the id is known. Progress reactions are on by default (see below). Ids: users `U...` (profile, Copy member ID), channels `C...` (channel details), direct messages `D...`.

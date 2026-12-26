@@ -30,9 +30,10 @@ const (
 )
 
 // botScopes are what the created app asks for: to hear mentions and direct
-// messages, to answer, to show it is working, and to name channels and people.
+// messages, to answer, to open direct messages, to show it is working, and to
+// name channels and people.
 var botScopes = []string{
-	"app_mentions:read", "chat:write", "im:history", "reactions:write", "channels:read", "groups:read", "users:read",
+	"app_mentions:read", "chat:write", "im:history", "im:write", "reactions:write", "channels:read", "groups:read", "users:read",
 }
 
 // SetupLink opens Slack's "create an app" page with a manifest filled in

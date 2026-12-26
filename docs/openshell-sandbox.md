@@ -350,12 +350,22 @@ and each request shows:
 Approve or Reject with a reason. **Recent** lists decided requests with who decided and
 why. `?tab=approvals` links straight to the inbox.
 
-**Notifications:** set the chart's `approvals.notifyWebhookSecret` to a Secret holding a
-Slack incoming-webhook URL (key `url`) to get one message per request that needs a
-person. Auto-approved requests and repeats don't send one. The message names the
-namespace, run, request, approver groups and deadline. With `approvals.uiURL` set, it
-links to the inbox. Any webhook receiver works: the body is `{"text": ..., "approval":
-{...}}`.
+**Notifications:** configure `spec.notifications.approvals` on the tenant's `TenantConfig` (in Git / Kubernetes; not editable from the UI) to send one message per request that needs a person to a Slack DM or channel through the tenant's shared Slack app:
+
+```yaml
+apiVersion: agentorca.agentorca.io/v1alpha1
+kind: TenantConfig
+spec:
+  notifications:
+    approvals:
+      slack:
+        app: orca-bot       # name of a shared Slack app of this tenant (Settings, Chat apps)
+        userID: U0123456789 # DM opened via conversations.open (needs im:write); or set channelID (C.../G...)
+```
+
+Auto-approved requests and repeats don't send a notice. The message names the namespace, run, request, approver groups and deadline, with known secrets redacted and mentions neutralised. With `approvals.uiURL` set, it links straight to the console inbox (`?tab=approvals`); notices carry no chat buttons and `approverGroups` remain console-only.
+
+For legacy single-tenant clusters (at most one live `TenantConfig` without `spec.notifications.approvals`), setting the chart's `approvals.notifyWebhookSecret` to a Secret holding an HTTPS incoming-webhook URL (key `url`) still works as a fallback (`{"text": ..., "approval": {...}}`, SSRF-guarded, redirects refused, secrets redacted). In a multi-tenant cluster, or when a tenant configures `spec.notifications.approvals`, the legacy webhook fallback is never used.
 
 The UI API serves them:
 
