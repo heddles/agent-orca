@@ -5,7 +5,7 @@ server. Any MCP client that can launch a stdio server (Claude Code, Claude
 Desktop and other agent harnesses) gets agent-orca's agents, runs, tasks,
 workflows and boards as tools.
 
-It runs on your own computer and calls the APIs with your token, so agent-orca's
+On stdio it runs on your own computer and calls the APIs with your token, so agent-orca's
 roles and tenant rules decide what each tool may do. Nothing new is exposed by
 the cluster.
 
@@ -33,6 +33,22 @@ the cluster.
 
 Pass `--endpoint` and `--acp-endpoint` in `args` (or set `AOCTL_ENDPOINT` and
 `AOCTL_ACP_ENDPOINT`) to override the saved login.
+
+## Over HTTP
+
+For clients that connect to a URL, run the same server with `--listen` behind a
+proxy that signs users in and passes each user's agent-orca token on:
+
+```bash
+aoctl mcp serve --listen :8080 --token-header X-Orca-Token \
+  --endpoint http://tasks.internal:8084 --acp-endpoint http://acp.internal:8000
+```
+
+The server is stateless and holds no credential: a request without a token gets
+401, and no saved login is used. With the default `--token-header Authorization`
+the header takes the `Bearer <token>` form. It serves plain HTTP and does not
+sign anyone in, so keep it reachable only through the proxy. `GET /healthz` is
+for probes.
 
 ## Sign-in lifetime
 

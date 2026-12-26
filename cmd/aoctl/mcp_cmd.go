@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os/signal"
 	"strings"
@@ -48,9 +49,10 @@ func newMCPCommand(s *settings) *cobra.Command {
 		Use:   "mcp",
 		Short: "Model Context Protocol server: agent-orca as tools for any MCP client",
 	}
-	mcp.AddCommand(&cobra.Command{
+	var listen, tokenHeader string
+	serve := &cobra.Command{
 		Use:   "serve",
-		Short: "Run the MCP server on stdio",
+		Short: "Run the MCP server on stdio, or over HTTP with --listen",
 		Long: `Run a Model Context Protocol server on stdio.
 
 An MCP client (Claude Code, Claude Desktop, and other agent harnesses) launches
@@ -62,14 +64,25 @@ Client configuration:
   {"mcpServers": {"agent-orca": {"command": "aoctl", "args": ["mcp", "serve"]}}}
 
 Set --endpoint (External Task API) and --acp-endpoint (ACP API) if they are not
-in the saved login.`,
+in the saved login.
+
+With --listen the server speaks MCP's Streamable HTTP transport instead, for use
+behind a proxy that signs users in. It uses no saved login: each request must
+carry its user's token in --token-header.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
+			if listen != "" {
+				return s.runMCPListen(ctx, listen, tokenHeader)
+			}
 			return s.runMCPServe(ctx, cmd.InOrStdin(), s.out)
 		},
-	})
+	}
+	serve.Flags().StringVar(&listen, "listen", "", "serve over HTTP on this address, e.g. :8080")
+	serve.Flags().StringVar(&tokenHeader, "token-header", "Authorization",
+		"with --listen, the request header that carries the user's token")
+	mcp.AddCommand(serve)
 	return mcp
 }
 
@@ -81,6 +94,18 @@ func (s *settings) runMCPServe(ctx context.Context, in io.Reader, out io.Writer)
 	s.keepTokenFresh(ctx, client)
 	_, _ = fmt.Fprintf(s.errw, "aoctl mcp serve: task API %s, ACP API %s\n", client.Endpoint, client.ACP)
 	return serveMCP(ctx, client, in, out)
+}
+
+func (s *settings) runMCPListen(ctx context.Context, address, tokenHeader string) error {
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", address)
+	if err != nil {
+		return err
+	}
+	// No token: every request brings its own.
+	client := newClient(s.endpoint, s.acp, "", s.timeout, s.insecure)
+	_, _ = fmt.Fprintf(s.errw, "aoctl mcp serve: listening on %s, task API %s, ACP API %s\n",
+		listener.Addr(), client.Endpoint, client.ACP)
+	return serveMCPHTTP(ctx, listener, mcpHTTPHandler(client, tokenHeader))
 }
 
 type mcpRequest struct {
