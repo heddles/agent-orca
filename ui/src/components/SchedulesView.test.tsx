@@ -279,7 +279,7 @@ describe('SchedulesView', () => {
 
   it('an admin sends reports to a Slack channel picked from a connected app', async () => {
     mockGetMe.mockResolvedValue(ADMIN)
-    routes['GET /api/chat-apps$'] = { body: [{ id: 'inb_1', name: 'orca-bot', kind: 'slack', canListPlaces: true }, { id: 'inb_2', name: 'mm', kind: 'mattermost', canListPlaces: false }] }
+    routes['GET /api/chat-apps$'] = { body: [{ id: 'inb_1', name: 'orca-bot', kind: 'slack', canListPlaces: true, canPost: true, canDirect: true }, { id: 'inb_2', name: 'mm', kind: 'mattermost', canListPlaces: false, canPost: false, canDirect: false }] }
     routes['GET /api/chat-apps/inb_1/places'] = { body: [{ id: 'C0REPORTS', name: '#reports', member: true }, { id: 'C0OTHER', name: '#other', member: false }] }
     const withResult = stored()
     ;(withResult.spec as Record<string, unknown>).result = { notify: { channel: 'ops', on: ['Failed'] } }
@@ -350,7 +350,7 @@ describe('SchedulesView', () => {
   it('an admin picks another channel for a Git-managed schedule by name, without touching the schedule', async () => {
     mockGetMe.mockResolvedValue(ADMIN)
     list = [gitRow({ channel: 'home-slack' })]
-    routes['GET /api/chat-apps$'] = { body: [{ id: 'inb_1', name: 'orca-bot', kind: 'slack', canListPlaces: true }] }
+    routes['GET /api/chat-apps$'] = { body: [{ id: 'inb_1', name: 'orca-bot', kind: 'slack', canListPlaces: true, canPost: true, canDirect: true }] }
     routes['GET /api/chat-apps/inb_1/places'] = { body: [{ id: 'C0REPORTS', name: '#team-reports', member: true }] }
     routes['PUT /api/schedules/team-a/weekday-digest/destination'] = { body: { status: 'saved' } }
     setup()

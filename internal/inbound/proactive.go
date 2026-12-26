@@ -85,6 +85,19 @@ func (p *Pipeline) CheckApp(ctx context.Context, tenantID, kind, app string) err
 	return err
 }
 
+// CheckDirectApp reports whether a tenant's shared app can open and post to
+// direct messages. It does not call the platform. The error is safe to show.
+func (p *Pipeline) CheckDirectApp(ctx context.Context, tenantID, kind, app string) error {
+	_, poster, err := p.sharedApp(ctx, tenantID, kind, app)
+	if err != nil {
+		return err
+	}
+	if _, can := poster.(DirectOpener); !can {
+		return fmt.Errorf("%s apps cannot open direct messages", kind)
+	}
+	return nil
+}
+
 // PostToApp posts a report to a place through a tenant's shared app. render
 // makes its header and body and must mask the secrets it is given. The error is
 // safe to show.

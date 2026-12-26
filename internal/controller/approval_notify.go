@@ -32,6 +32,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -61,11 +63,24 @@ type ChatNoticePoster interface {
 	PostDirectToApp(ctx context.Context, tenantID, kind, app, userID string, render func(*redact.Registry) (header, body string)) error
 }
 
+// NotificationTargetStore reads per-tenant UI overrides from PostgreSQL.
+// *postgresql.Store satisfies this interface.
+type NotificationTargetStore interface {
+	GetTenantNotificationTarget(ctx context.Context, tenantID, event string) (postgresql.TenantNotificationTarget, bool, error)
+}
+
+// NoticeSender delivers an operational notice through a TenantConfig
+// notification channel (webhook, slack incoming webhook, or smtp).
+// *notify.Sender satisfies this interface.
+type NoticeSender interface {
+	SendNotice(ctx context.Context, ch *notify.Channel, n notify.Notice) error
+}
+
 type noticeKind string
 
 const (
-	noticeKindApprovals noticeKind = "approvals"
-	noticeKindWorkflows noticeKind = "workflows"
+	noticeKindApprovals noticeKind = postgresql.NoticeEventApprovals
+	noticeKindWorkflows noticeKind = postgresql.NoticeEventWorkflows
 
 	maxApprovalSummary = 500
 	webhookTimeout     = 10 * time.Second
@@ -75,28 +90,38 @@ const (
 
 var (
 	slackNoticeUserIDRe    = regexp.MustCompile(`^[UW][A-Z0-9]{2,30}$`)
-	slackNoticeChannelIDRe = regexp.MustCompile(`^[CG][A-Z0-9]{2,30}$`)
+	slackNoticeChannelIDRe = regexp.MustCompile(`^[CGD][A-Z0-9]{2,30}$`)
 	slackMrkdwnEsc         = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 )
 
-// ApprovalDispatcher routes approval and workflow-completion notices to the
-// owning tenant's Slack DM or channel configured in TenantConfig
-// (spec.notifications.{approvals,workflows}) through that tenant's shared Slack
-// app. When no per-tenant destination is configured and the cluster has at most
-// one live TenantConfig, it falls back to the legacy operator-wide webhook.
+// ApprovalDispatcher routes approval and workflow-completion notices for each
+// tenant using strict precedence:
+//  1. Per-tenant DB override (tenant_notification_targets, managed by tenant
+//     admins in Settings -> Notifications — may be off, chat app channel/DM,
+//     or a TenantConfig notification channel).
+//  2. TenantConfig spec.notifications.{approvals,workflows} in Git/Kubernetes.
+//  3. Legacy operator-wide APPROVALS_NOTIFY_WEBHOOK_URL fallback (only when no
+//     per-tenant target is set and the cluster has at most one live TenantConfig).
 //
 // Security invariants:
-//   - Only the notice's own tenant's TenantConfig and shared Slack app are used.
-//   - A configured per-tenant destination never falls back to the legacy webhook
-//     on error or when chat apps are unavailable.
+//   - Only the notice's own tenant's DB override, TenantConfig and shared chat
+//     app are used.
+//   - A DB read failure or configured per-tenant destination (including "off")
+//     never falls back to Git or the legacy webhook.
 //   - In a multi-tenant cluster (>1 live TenantConfig), the un-scoped legacy
 //     webhook fallback is never used, so one tenant's notice can never reach
 //     another tenant's channel.
-//   - Destination ids come exclusively from TenantConfig in Git/Kubernetes,
-//     never from approval, run, workflow or alert payloads.
+//   - Destination ids come exclusively from the tenant's audited DB override or
+//     TenantConfig in Git/Kubernetes, never from approval, run, workflow or
+//     alert payloads.
 type ApprovalDispatcher struct {
 	Client client.Reader
-	Chat   ChatNoticePoster
+	// Targets reads per-tenant UI overrides (tenant_notification_targets).
+	Targets NotificationTargetStore
+	// Notifier delivers notices to TenantConfig notification channels when
+	// selected by a DB override.
+	Notifier NoticeSender
+	Chat     ChatNoticePoster
 	// UIURL is the UI's public base URL; approval notices link to its approvals inbox.
 	UIURL string
 	// Fallback is the legacy operator-wide APPROVALS_NOTIFY_WEBHOOK_URL notifier.
@@ -106,6 +131,84 @@ type ApprovalDispatcher struct {
 	TextFallback TextNotifier
 
 	mu sync.RWMutex
+}
+
+// resolvedNotice describes the winning destination for one tenant notice after
+// applying DB override -> TenantConfig -> legacy webhook precedence.
+type resolvedNotice struct {
+	tenantID      string
+	owner         *agentorcav1alpha1.TenantConfig
+	mode          string // "off", "chat", "channel", or "" (none)
+	chatKind      string
+	chatApp       string
+	channelID     string
+	userID        string
+	channelRef    string
+	allowFallback bool
+}
+
+// LegacyWebhookConfigured reports whether the operator-wide legacy
+// APPROVALS_NOTIFY_WEBHOOK_URL fallback is set (without exposing the URL).
+func (d *ApprovalDispatcher) LegacyWebhookConfigured() bool {
+	if d == nil {
+		return false
+	}
+	return d.Fallback != nil || d.TextFallback != nil
+}
+
+// SendChannelNotice resolves a named TenantConfig notification channel (and its
+// Secret) on owner and sends n via Notifier. Used both by live dispatch and by
+// the admin test-send endpoint.
+func (d *ApprovalDispatcher) SendChannelNotice(
+	ctx context.Context, owner *agentorcav1alpha1.TenantConfig, channelName string, n notify.Notice,
+) error {
+	if owner == nil {
+		return errors.New("no TenantConfig owns this notice, so notification channels cannot be resolved")
+	}
+	if d.Client == nil {
+		return errors.New("cluster client is unavailable, so notification channel secrets cannot be read")
+	}
+	sender := d.Notifier
+	if sender == nil {
+		sender = &notify.Sender{}
+	}
+	var def *agentorcav1alpha1.NotificationChannel
+	if owner.Spec.Notifications != nil {
+		for i := range owner.Spec.Notifications.Channels {
+			if owner.Spec.Notifications.Channels[i].Name == channelName {
+				def = &owner.Spec.Notifications.Channels[i]
+				break
+			}
+		}
+	}
+	if def == nil {
+		return fmt.Errorf("the tenant has no notification channel %q: an administrator adds it to the TenantConfig", channelName)
+	}
+	ns := def.SecretRef.Namespace
+	if ns == "" {
+		ns = owner.Namespace
+	}
+	var sec corev1.Secret
+	if err := d.Client.Get(ctx, client.ObjectKey{Namespace: ns, Name: def.SecretRef.Name}, &sec); err != nil {
+		if apierrors.IsNotFound(err) {
+			return fmt.Errorf("the Secret of channel %q was not found", channelName)
+		}
+		return fmt.Errorf("the Secret of channel %q could not be read", channelName)
+	}
+	ch, err := notify.FromSecret(def.Name, def.Type, def.Insecure, def.AllowPrivateAddresses, sec.Data)
+	if err != nil {
+		return fmt.Errorf("channel %q: %w", channelName, err)
+	}
+	return sender.SendNotice(ctx, ch, n)
+}
+
+// SendLegacyTestNotice sends a plain test notice through the legacy
+// operator-wide webhook fallback when configured.
+func (d *ApprovalDispatcher) SendLegacyTestNotice(ctx context.Context, tenantID, namespace, text string) error {
+	if d == nil || d.TextFallback == nil {
+		return errors.New("legacy webhook fallback is not configured")
+	}
+	return d.TextFallback.NotifyText(ctx, tenantID, namespace, text)
 }
 
 var (
@@ -130,16 +233,26 @@ func (d *ApprovalDispatcher) chat() ChatNoticePoster {
 
 // NotifyApproval implements ApprovalNotifier.
 func (d *ApprovalDispatcher) NotifyApproval(ctx context.Context, a postgresql.Approval) error {
-	tenantID, target, allowFallback, err := d.resolveNoticeTarget(ctx, a.TenantID, a.Namespace, noticeKindApprovals)
+	res, err := d.resolveNoticeTarget(ctx, a.TenantID, a.Namespace, noticeKindApprovals)
 	if err != nil {
 		return err
 	}
-	if target != nil {
-		return d.sendToTarget(ctx, tenantID, target, func(extra *redact.Registry) (string, string) {
+	switch res.mode {
+	case postgresql.NoticeModeOff:
+		return nil
+	case postgresql.NoticeModeChat:
+		return d.sendToChat(ctx, res, func(extra *redact.Registry) (string, string) {
 			return approvalMessage(a, d.UIURL, extra), ""
 		})
+	case postgresql.NoticeModeChannel:
+		msg := approvalMessage(a, d.UIURL, nil)
+		return d.SendChannelNotice(ctx, res.owner, res.channelRef, notify.Notice{
+			Event:   string(noticeKindApprovals),
+			Subject: fmt.Sprintf("Approval needed in %s", a.Namespace),
+			Text:    msg,
+		})
 	}
-	if allowFallback && d.Fallback != nil {
+	if res.allowFallback && d.Fallback != nil {
 		return d.Fallback.NotifyApproval(ctx, a)
 	}
 	return nil
@@ -147,34 +260,41 @@ func (d *ApprovalDispatcher) NotifyApproval(ctx context.Context, a postgresql.Ap
 
 // NotifyText implements TextNotifier.
 func (d *ApprovalDispatcher) NotifyText(ctx context.Context, tenantID, namespace, text string) error {
-	resolvedTenantID, target, allowFallback, err := d.resolveNoticeTarget(ctx, tenantID, namespace, noticeKindWorkflows)
+	res, err := d.resolveNoticeTarget(ctx, tenantID, namespace, noticeKindWorkflows)
 	if err != nil {
 		return err
 	}
-	if target != nil {
-		return d.sendToTarget(ctx, resolvedTenantID, target, func(extra *redact.Registry) (string, string) {
+	switch res.mode {
+	case postgresql.NoticeModeOff:
+		return nil
+	case postgresql.NoticeModeChat:
+		return d.sendToChat(ctx, res, func(extra *redact.Registry) (string, string) {
 			return renderNoticeText(text, extra)
 		})
+	case postgresql.NoticeModeChannel:
+		header, body := renderNoticeText(text, nil)
+		full := header
+		if body != "" {
+			full = header + "\n" + body
+		}
+		return d.SendChannelNotice(ctx, res.owner, res.channelRef, notify.Notice{
+			Event:   string(noticeKindWorkflows),
+			Subject: header,
+			Text:    full,
+		})
 	}
-	if allowFallback && d.TextFallback != nil {
+	if res.allowFallback && d.TextFallback != nil {
 		return d.TextFallback.NotifyText(ctx, tenantID, namespace, text)
 	}
 	return nil
 }
 
-// resolveNoticeTarget finds the owning TenantConfig and its configured target
-// for kind. On any ambiguity, cross-tenant mismatch, or list failure it returns
-// an error with allowFallback=false so nothing leaks to another tenant or the
-// legacy webhook.
-func (d *ApprovalDispatcher) resolveNoticeTarget(
-	ctx context.Context, tenantID, namespace string, kind noticeKind,
-) (resolvedTenantID string, target *agentorcav1alpha1.TenantNoticeTarget, allowFallback bool, err error) {
-	if d.Client == nil {
-		return "", nil, true, nil
-	}
+func (d *ApprovalDispatcher) resolveNoticeOwner(
+	ctx context.Context, tenantID, namespace string,
+) (owner *agentorcav1alpha1.TenantConfig, resolvedTenantID string, liveCount int, allowZeroFallback bool, err error) {
 	var list agentorcav1alpha1.TenantConfigList
 	if err := d.Client.List(ctx, &list); err != nil {
-		return "", nil, false, fmt.Errorf("listing TenantConfigs: %w", err)
+		return nil, "", 0, false, fmt.Errorf("listing TenantConfigs: %w", err)
 	}
 	live := make([]*agentorcav1alpha1.TenantConfig, 0, len(list.Items))
 	for i := range list.Items {
@@ -182,8 +302,8 @@ func (d *ApprovalDispatcher) resolveNoticeTarget(
 			live = append(live, &list.Items[i])
 		}
 	}
+	liveCount = len(live)
 
-	var owner *agentorcav1alpha1.TenantConfig
 	if tenantID != "" {
 		for _, tc := range live {
 			if tenancy.TenantIDOf(tc) == tenantID {
@@ -192,19 +312,21 @@ func (d *ApprovalDispatcher) resolveNoticeTarget(
 			}
 		}
 		if owner == nil {
-			if len(live) == 0 {
-				return "", nil, true, nil
+			if liveCount == 0 {
+				return nil, "", 0, true, nil
 			}
-			return "", nil, false, fmt.Errorf("tenant %q not found", tenantID)
+			return nil, "", liveCount, false, fmt.Errorf("tenant %q not found", tenantID)
 		}
 		if namespace != "" && !slices.Contains(owner.Spec.AllowedNamespaces, namespace) {
-			return "", nil, false, fmt.Errorf("namespace %q does not belong to tenant %q", namespace, tenantID)
+			return nil, "", liveCount, false, fmt.Errorf("namespace %q does not belong to tenant %q", namespace, tenantID)
 		}
-		resolvedTenantID = tenantID
-	} else if namespace != "" {
+		return owner, tenantID, liveCount, false, nil
+	}
+
+	if namespace != "" {
 		ids, claims := tenancy.NamespaceClaimants(list.Items, namespace)
 		if claims > 1 {
-			return "", nil, false, fmt.Errorf("namespace %q is shared by %d tenants and the notice has no tenant ID", namespace, claims)
+			return nil, "", liveCount, false, fmt.Errorf("namespace %q is shared by %d tenants and the notice has no tenant ID", namespace, claims)
 		}
 		if claims == 1 {
 			for _, tc := range live {
@@ -220,63 +342,129 @@ func (d *ApprovalDispatcher) resolveNoticeTarget(
 			}
 		}
 	}
+	return owner, resolvedTenantID, liveCount, false, nil
+}
 
-	if owner != nil && owner.Spec.Notifications != nil {
-		switch kind {
-		case noticeKindApprovals:
-			target = owner.Spec.Notifications.Approvals
-		case noticeKindWorkflows:
-			target = owner.Spec.Notifications.Workflows
+// resolveNoticeTarget finds the owning TenantConfig and resolves the winning
+// notification destination for kind using strict precedence:
+//  1. tenant_notification_targets DB override (fail-closed on DB error)
+//  2. TenantConfig spec.notifications.{approvals,workflows}
+//  3. legacy webhook fallback (single-tenant cluster only)
+//
+// On any ambiguity, cross-tenant mismatch, DB error, or list failure it returns
+// an error with allowFallback=false so nothing leaks to another tenant or the
+// legacy webhook.
+func (d *ApprovalDispatcher) resolveNoticeTarget(
+	ctx context.Context, tenantID, namespace string, kind noticeKind,
+) (resolvedNotice, error) {
+	if d.Client == nil {
+		return resolvedNotice{allowFallback: true}, nil
+	}
+	owner, resolvedTenantID, liveCount, allowZeroFallback, err := d.resolveNoticeOwner(ctx, tenantID, namespace)
+	if err != nil {
+		return resolvedNotice{}, err
+	}
+	if allowZeroFallback {
+		return resolvedNotice{allowFallback: true}, nil
+	}
+
+	// Precedence 1: per-tenant DB override (tenant_notification_targets).
+	if d.Targets != nil && resolvedTenantID != "" {
+		ov, found, err := d.Targets.GetTenantNotificationTarget(ctx, resolvedTenantID, string(kind))
+		if err != nil {
+			logf.FromContext(ctx).Error(err, "reading tenant notification target override",
+				"kind", string(kind), "tenantID", resolvedTenantID)
+			return resolvedNotice{}, fmt.Errorf("reading notification override for %s: %w", kind, err)
 		}
-		if target != nil {
-			return resolvedTenantID, target, false, nil
+		if found {
+			return resolvedNotice{
+				tenantID:   resolvedTenantID,
+				owner:      owner,
+				mode:       ov.Mode,
+				chatKind:   ov.ChatKind,
+				chatApp:    ov.ChatApp,
+				channelID:  ov.ChannelID,
+				userID:     ov.UserID,
+				channelRef: ov.ChannelRef,
+			}, nil
 		}
 	}
 
-	if len(live) > 1 {
+	// Precedence 2: TenantConfig spec.notifications.{approvals,workflows}.
+	if target := tenantNoticeTargetFor(owner, kind); target != nil {
+		res := resolvedNotice{
+			tenantID: resolvedTenantID,
+			owner:    owner,
+			mode:     postgresql.NoticeModeChat,
+			chatKind: chatKindSlack,
+		}
+		if target.Slack != nil {
+			res.chatApp = target.Slack.App
+			res.channelID = target.Slack.ChannelID
+			res.userID = target.Slack.UserID
+		}
+		return res, nil
+	}
+
+	// Precedence 3: legacy operator-wide webhook (single-tenant clusters only).
+	if liveCount > 1 {
 		if d.Fallback != nil || d.TextFallback != nil {
 			logf.FromContext(ctx).Info(
 				"skipping legacy webhook fallback in multi-tenant cluster: configure TenantConfig spec.notifications",
 				"kind", string(kind), "tenantID", resolvedTenantID, "namespace", namespace,
 			)
 		}
-		return resolvedTenantID, nil, false, nil
+		return resolvedNotice{tenantID: resolvedTenantID, owner: owner}, nil
 	}
-	return resolvedTenantID, nil, true, nil
+	return resolvedNotice{tenantID: resolvedTenantID, owner: owner, allowFallback: true}, nil
 }
 
-func (d *ApprovalDispatcher) sendToTarget(
-	ctx context.Context, tenantID string, target *agentorcav1alpha1.TenantNoticeTarget,
+func tenantNoticeTargetFor(owner *agentorcav1alpha1.TenantConfig, kind noticeKind) *agentorcav1alpha1.TenantNoticeTarget {
+	if owner == nil || owner.Spec.Notifications == nil {
+		return nil
+	}
+	switch kind {
+	case noticeKindApprovals:
+		return owner.Spec.Notifications.Approvals
+	case noticeKindWorkflows:
+		return owner.Spec.Notifications.Workflows
+	default:
+		return nil
+	}
+}
+
+func (d *ApprovalDispatcher) sendToChat(
+	ctx context.Context, res resolvedNotice,
 	render func(*redact.Registry) (header, body string),
 ) error {
 	c := d.chat()
 	if c == nil {
 		return errors.New("chat apps are not available on this installation: they need the database")
 	}
-	if tenantID == "" {
+	if res.tenantID == "" {
 		return errors.New("the tenant has no id yet, so its chat app cannot be used")
 	}
-	if target.Slack == nil {
-		return errors.New("notification target has no slack configuration")
+	kind := strings.TrimSpace(res.chatKind)
+	if kind == "" {
+		kind = chatKindSlack
 	}
-	s := target.Slack
-	if strings.TrimSpace(s.App) == "" {
-		return errors.New("notification target has no slack app name")
+	if strings.TrimSpace(res.chatApp) == "" {
+		return errors.New("notification target has no chat app name")
 	}
-	hasUser, hasChan := s.UserID != "", s.ChannelID != ""
+	hasUser, hasChan := res.userID != "", res.channelID != ""
 	if hasUser == hasChan {
-		return errors.New("notification target must set exactly one of slack.userID and slack.channelID")
+		return errors.New("notification target must set exactly one of userID and channelID")
 	}
 	if hasUser {
-		if !slackNoticeUserIDRe.MatchString(s.UserID) {
+		if kind == chatKindSlack && !slackNoticeUserIDRe.MatchString(res.userID) {
 			return errors.New("notification target slack.userID is not a valid Slack member id")
 		}
-		return c.PostDirectToApp(ctx, tenantID, chatKindSlack, s.App, s.UserID, render)
+		return c.PostDirectToApp(ctx, res.tenantID, kind, res.chatApp, res.userID, render)
 	}
-	if !slackNoticeChannelIDRe.MatchString(s.ChannelID) {
+	if kind == chatKindSlack && !slackNoticeChannelIDRe.MatchString(res.channelID) {
 		return errors.New("notification target slack.channelID is not a valid Slack channel id")
 	}
-	return c.PostToApp(ctx, tenantID, chatKindSlack, s.App, s.ChannelID, render)
+	return c.PostToApp(ctx, res.tenantID, kind, res.chatApp, res.channelID, render)
 }
 
 // WebhookApprovalNotifier posts each new pending approval or completion notice

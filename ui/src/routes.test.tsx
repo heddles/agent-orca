@@ -37,6 +37,7 @@ vi.mock('./components/RunView', () => ({ RunView: (p: { runId: string; namespace
 vi.mock('./components/RunHistoryDetailView', () => ({ RunHistoryDetailView: (p: { runId: string; namespace: string }) => <div>view:archived-run {p.namespace}/{p.runId}</div> }))
 vi.mock('./components/DeploymentView', () => ({ DeploymentView: (p: { name: string }) => <div>view:published {p.name}</div> }))
 vi.mock('./components/WorkflowView', () => ({ WorkflowView: (p: { name: string }) => <div>view:workflow {p.name}</div> }))
+vi.mock('./components/NotificationsSettings', () => ({ NotificationsSettings: () => <div>view:notifications</div> }))
 vi.mock('./components/EventSources', () => ({ EventSources: () => <div>view:event-sources</div> }))
 vi.mock('./components/ConfigDetailView', () => ({ ConfigDetailView: (p: { selection: { kind: string; name: string } }) => <div>view:config {p.selection.kind} {p.selection.name}</div> }))
 vi.mock('./components/ResourceList', () => ({
@@ -98,6 +99,7 @@ describe('deep links', () => {
     ['/operate/costs', 'view:costs'],
     ['/operate/routing', 'view:routing'],
     ['/operate/status', 'view:status'],
+    ['/settings/notifications', 'view:notifications'],
     ['/workflows/team-a/flow', 'view:workflow flow'],
     ['/settings/providers/team-a/anthropic', 'view:config modelprovider anthropic'],
     ['/settings/models/team-a/auto', 'view:config modelselector auto'],

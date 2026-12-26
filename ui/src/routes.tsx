@@ -42,6 +42,7 @@ import { CostDashboard } from './components/CostDashboard'
 import { SystemDashboard } from './components/SystemDashboard'
 import { HomeBoard } from './components/HomeBoard'
 import { ChatApps } from './components/ChatApps'
+import { NotificationsSettings } from './components/NotificationsSettings'
 import { EventSources } from './components/EventSources'
 import { AgentCatalog } from './components/AgentCatalog'
 import { AgentPage } from './components/AgentPage'
@@ -444,6 +445,7 @@ function SettingsLayout() {
           { to: ROUTES.connections, label: 'Connections' },
           { to: ROUTES.knowledge, label: 'Knowledge' },
           { to: ROUTES.chatApps, label: 'Chat apps' },
+          { to: ROUTES.notifications, label: 'Notifications' },
           { to: ROUTES.eventSources, label: 'Event sources' },
         ]}
       />
@@ -552,6 +554,7 @@ export function AppRoutes() {
             <Route path="tools/:ns/:name" element={<ConfigDetailRoute />} />
           </Route>
           <Route path="chat-apps" element={<ChatApps />} />
+          <Route path="notifications" element={<NotificationsSettings />} />
           <Route path="event-sources" element={<EventSources />} />
           <Route path="knowledge" element={<SettingsSection title="Knowledge" backTo={ROUTES.knowledge} tabs={[{ tab: 'knowledgebases' }]} />}>
             <Route index element={<SettingsIndex icon={ICON.knowledgebase}>Knowledge is the documents an agent can look things up in. Pick one to see how much is indexed.</SettingsIndex>} />
