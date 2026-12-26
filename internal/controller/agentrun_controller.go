@@ -205,6 +205,7 @@ func (r *AgentRunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			return ctrl.Result{}, err
 		}
 		result := r.ensureCleanup(ctx, &run)
+		r.ensureTerminalMemoryDigest(ctx, &run)
 		// The archive is the last step: a failure returns an error so the reconcile
 		// is retried with backoff, and nothing else here depends on it.
 		archiveResult, err := r.ensureArchived(ctx, &run)
@@ -419,6 +420,30 @@ func (r *AgentRunReconciler) startRun(ctx context.Context, run *agentorcav1alpha
 		}
 		routerPodName = routerPod.Name
 
+		// Recorded before the wait, so a run cancelled or failed during it still
+		// has its router pod deleted.
+		if run.Status.RouterPodName != routerPodName {
+			patch := client.MergeFrom(run.DeepCopy())
+			run.Status.RouterPodName = routerPodName
+			if err := r.Status().Patch(ctx, run, patch); err != nil {
+				return ctrl.Result{}, fmt.Errorf("recording router pod: %w", err)
+			}
+		}
+
+		// Nothing that runs the agent starts before the router is Ready: an agent
+		// that connects first is refused, and a harness does not retry its MCP
+		// connection. Every split-pod topology passes through this one gate.
+		ready, exited, err := r.routerPodState(ctx, run.Namespace, routerPodName)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if exited {
+			return r.failRun(ctx, run, fmt.Sprintf("router pod %s exited before the agent started", routerPodName))
+		}
+		if !ready {
+			return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
+		}
+
 		if sandboxed {
 			// Sandbox: the agent process runs on the OpenShell gateway instead of
 			// in an agent pod, reaching the router through its supervisor. A
@@ -428,25 +453,8 @@ func (r *AgentRunReconciler) startRun(ctx context.Context, run *agentorcav1alpha
 			var err error
 			switch {
 			case run.Spec.WorkflowSandbox != nil:
-				// The sandbox already exists, so unlike ensureSandbox there is no
-				// creation time for the router to come up in: starting now would
-				// resolve a Service with no address and fail every restart at once.
-				ready, readyErr := r.routerPodReady(ctx, run.Namespace, routerPodName)
-				if readyErr != nil {
-					return ctrl.Result{}, readyErr
-				}
-				if !ready {
-					return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
-				}
 				sb, err = r.ensureWorkflowAgentJob(ctx, run, agent, tokenSecretName, routerBaseURL)
 			case isPersistentBoardSandbox(run):
-				ready, readyErr := r.routerPodReady(ctx, run.Namespace, routerPodName)
-				if readyErr != nil {
-					return ctrl.Result{}, readyErr
-				}
-				if !ready {
-					return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
-				}
 				var sbReady bool
 				sb, sbReady, err = r.ensureBoardSandboxJob(ctx, run, agent, tokenSecretName, routerBaseURL)
 				if err == nil && !sbReady {
@@ -530,6 +538,9 @@ func (r *AgentRunReconciler) startRun(ctx context.Context, run *agentorcav1alpha
 	run.Status.StartTime = &now
 	run.Status.CheckpointRef = fmt.Sprintf("agentorca/runs/%s/state", run.Name)
 	run.Status.InputMode = agent.Spec.Runtime.InputMode
+	// Read now, when the router reads it: the prior checkpoint can expire
+	// while this run is working.
+	r.stampPriorSpend(ctx, run)
 
 	// Record the initial routing configuration on first start only (not restarts).
 	// Only include providers with weight > 0 — weight=0 providers are reserved for
@@ -819,19 +830,26 @@ func looksLikeClarifyQuestion(text string) bool {
 	return false
 }
 
-// routerPodReady reports whether the run's router pod is Ready, so its Service
-// has an address behind it.
-func (r *AgentRunReconciler) routerPodReady(ctx context.Context, namespace, name string) (bool, error) {
+// routerPodState reports whether the run's router pod is Ready, so its Service
+// has an address behind it, or has exited and never will be. A pod that is not
+// in the cache yet, or is being deleted, is neither.
+func (r *AgentRunReconciler) routerPodState(ctx context.Context, namespace, name string) (ready, exited bool, err error) {
 	var pod corev1.Pod
 	if err := r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &pod); err != nil {
-		return false, client.IgnoreNotFound(err)
+		return false, false, client.IgnoreNotFound(err)
+	}
+	if !pod.DeletionTimestamp.IsZero() {
+		return false, false, nil
+	}
+	if pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded {
+		return false, true, nil
 	}
 	for _, c := range pod.Status.Conditions {
 		if c.Type == corev1.PodReady {
-			return c.Status == corev1.ConditionTrue, nil
+			return c.Status == corev1.ConditionTrue, false, nil
 		}
 	}
-	return false, nil
+	return false, false, nil
 }
 
 func (r *AgentRunReconciler) handlePodFailure(ctx context.Context, run *agentorcav1alpha1.AgentRun, agent *agentorcav1alpha1.Agent, reason string) (ctrl.Result, error) { //nolint:unparam
@@ -1368,6 +1386,8 @@ func (r *AgentRunReconciler) buildRouterConfig( //nolint:gocyclo
 		ChatMode:                   agent.Spec.Runtime.InputMode == "http" || agent.Spec.Runtime.InputMode == "chat",
 		WorkflowName:               run.Labels["agentorca.io/workflow"],
 		DeploymentName:             run.Labels["agentorca.io/deployment"],
+		Repo:                       runRepo(run, agent),
+		TrustTier:                  runTrustTier(run),
 		KnowledgeBases:             kbConfigs,
 		Safeguards:                 safeguards,
 		EpisodicMemory:             episodicMemory,
@@ -1376,6 +1396,9 @@ func (r *AgentRunReconciler) buildRouterConfig( //nolint:gocyclo
 		Filesystem:                 fsCfg,
 		Shell:                      shellCfg,
 		Terminal:                   terminalCfg,
+	}
+	if run.Annotations[AnnotationSkipMemory] == annotationTrue {
+		cfg.Hindsight = router.HindsightConfig{}
 	}
 	applyRunRoutingIdentity(cfg, run, selector.Name, time.Now())
 	if agent.Spec.Runtime.InputMode == "http" {
@@ -2444,6 +2467,8 @@ func warmRunInput(run *agentorcav1alpha1.AgentRun) router.WarmRunInput {
 		SessionID:           runSessionID(run),
 		ParentRunName:       run.Spec.ParentRunRef,
 		WorkflowStep:        run.Labels[labelWorkflowStep],
+		Repo:                runRepo(run, nil),
+		TrustTier:           runTrustTier(run),
 	}
 }
 

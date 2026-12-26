@@ -57,6 +57,13 @@ type Config struct {
 	// SessionID groups the runs of one conversation. It falls back to RunName
 	// when the run has no session label.
 	SessionID string
+	// Repo identifies the primary git repository associated with this run (e.g.
+	// "owner/repo"), used by Hindsight bank templates with {repo}.
+	Repo string
+	// TrustTier classifies the provenance trust tier of this run ("trusted",
+	// "standard", "untrusted"). Untrusted runs retain into a partitioned
+	// "<bank>--untrusted" bank so they cannot poison shared agent memory.
+	TrustTier string `json:"trustTier,omitempty"`
 	// ParentRunName is set for a run spawned by another run (a subagent).
 	ParentRunName string
 	// WorkflowStep is the AgentWorkflow step this run executes, if any.
@@ -482,8 +489,9 @@ type HindsightConfig struct {
 	// URL is the hindsight API endpoint (e.g. http://hindsight.hindsight.svc.cluster.local:8888).
 	URL string `json:"url,omitempty"`
 	// BankIDTemplate is the template for the hindsight bank ID. Placeholders:
-	// {namespace}, {agent-name}, {run-name} and {deployment} (camelCase spellings
-	// are accepted too). Default "{namespace}--{agent-name}".
+	// {namespace}, {agent-name}, {run-name}, {deployment}, {sessionId}, and
+	// {repo} (camelCase/kebab-case spellings are accepted too).
+	// Default "{namespace}--{agent-name}".
 	BankIDTemplate string `json:"bankIdTemplate,omitempty"`
 	// RecallBudget is the maximum number of memories recalled per turn.
 	RecallBudget int `json:"recallBudget,omitempty"`
@@ -493,6 +501,12 @@ type HindsightConfig struct {
 	RecallMaxTokens int `json:"recallMaxTokens,omitempty"`
 	// RetainOnEveryTurn is true to retain conversation after every LLM turn.
 	RetainOnEveryTurn bool `json:"retainOnEveryTurn,omitempty"`
+	// RecallTimeout caps hindsight recall (and bank-ensure) calls on the LLM
+	// request hot path. Defaults to 2s when <= 0.
+	RecallTimeout time.Duration `json:"recallTimeout,omitempty"`
+	// RetainTimeout caps background hindsight retain calls. Defaults to 10s
+	// when <= 0.
+	RetainTimeout time.Duration `json:"retainTimeout,omitempty"`
 	// APIKey authenticates the router to a hindsight API running with the
 	// ApiKeyTenantExtension (sent as "Authorization: Bearer <key>"). It is read
 	// from the HINDSIGHT_API_KEY env var, never from the config file, so the
@@ -541,6 +555,10 @@ type WarmRunInput struct {
 	ParentRunName string `json:"parentRunName,omitempty"`
 	// WorkflowStep is the AgentWorkflow step the run executes, if any.
 	WorkflowStep string `json:"workflowStep,omitempty"`
+	// Repo identifies the primary git repository for this run (optional).
+	Repo string `json:"repo,omitempty"`
+	// TrustTier classifies the run's Hindsight provenance trust tier (optional).
+	TrustTier string `json:"trustTier,omitempty"`
 }
 
 // checkpointKeyForRun is the state-store key of a run's conversation checkpoint.
@@ -692,9 +710,9 @@ func ConfigFromEnv() (*Config, error) {
 	if cfg.Hindsight.RecallMaxTokens <= 0 {
 		cfg.Hindsight.RecallMaxTokens = 1024
 	}
-	if !cfg.Hindsight.RetainOnEveryTurn {
-		cfg.Hindsight.RetainOnEveryTurn = true
-	}
+	// RetainOnEveryTurn is honored as configured (the Agent CRD applies
+	// +kubebuilder:default=true when omitted, while explicit false must be
+	// preserved rather than overwritten here).
 
 	return &cfg, nil
 }

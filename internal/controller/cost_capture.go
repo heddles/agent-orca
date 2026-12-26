@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -98,6 +99,7 @@ func (r *AgentRunReconciler) stampSpend(ctx context.Context, run *agentorcav1alp
 	if spend != "" || run.Status.SpendUSD == "" {
 		run.Status.SpendUSD = spend
 	}
+	r.stampPriorSpend(ctx, run)
 	meta.SetStatusCondition(&run.Status.Conditions, metav1.Condition{
 		Type:               conditionCostCapture,
 		Status:             metav1.ConditionTrue,
@@ -105,6 +107,21 @@ func (r *AgentRunReconciler) stampSpend(ctx context.Context, run *agentorcav1alp
 		Message:            "run spend read from the state store",
 		ObservedGeneration: run.Generation,
 	})
+}
+
+// stampPriorSpend records what the run inherited from the run it continues. It
+// reads the same store the model-router restored its baseline from, so an
+// expired prior checkpoint, which the router did not inherit, records as "0".
+// A failed read leaves the field empty and the cost views look the prior run up.
+func (r *AgentRunReconciler) stampPriorSpend(ctx context.Context, run *agentorcav1alpha1.AgentRun) {
+	if run.Spec.PriorRunRef == "" || run.Status.PriorSpendUSD != "" {
+		return
+	}
+	prior, err := r.loadSpend(ctx, run.Spec.PriorRunRef, run.Labels[tenancy.LabelTenantID])
+	if err != nil {
+		return
+	}
+	run.Status.PriorSpendUSD = cmp.Or(prior, "0")
 }
 
 // costCaptureIncomplete reports whether run's spend is flagged as not captured.

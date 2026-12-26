@@ -6,6 +6,7 @@ import { useState, type CSSProperties } from 'react'
 import { useNavigate } from 'react-router'
 import { runWorkflowTemplate, type WorkflowParameter } from '../api/sse'
 import { workflowPath } from '../lib/routes'
+import { useViewport } from '../lib/viewport'
 
 interface Props {
   namespace: string
@@ -17,6 +18,7 @@ interface Props {
 const isLong = (p: WorkflowParameter) => (p.maxLength ?? 8192) > 256 && !p.enum?.length && (p.type ?? 'string') === 'string'
 
 export function WorkflowRunForm({ namespace, name, parameters }: Props) {
+  const { isPhone } = useViewport()
   const navigate = useNavigate()
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(parameters.map((p) => [p.name, p.default ?? ''])),
@@ -38,7 +40,7 @@ export function WorkflowRunForm({ namespace, name, parameters }: Props) {
   }
 
   return (
-    <form onSubmit={submit} style={s.form} aria-label="Run workflow">
+    <form onSubmit={submit} style={isPhone ? { ...s.form, padding: '14px 12px', maxWidth: '100%' } : s.form} aria-label="Run workflow">
       <div style={s.title}>Run this workflow</div>
       {parameters.length === 0 && <div style={s.hint}>This template takes no parameters.</div>}
       {parameters.map((p) => {
@@ -75,8 +77,12 @@ export function WorkflowRunForm({ namespace, name, parameters }: Props) {
           </label>
         )
       })}
-      <div style={s.row}>
-        <button type="submit" disabled={busy || missing} style={{ ...s.btn, opacity: busy || missing ? 0.5 : 1 }}>
+      <div style={{ ...s.row, flexWrap: 'wrap' }}>
+        <button
+          type="submit"
+          disabled={busy || missing}
+          style={{ ...s.btn, ...(isPhone ? { minHeight: 44, padding: '10px 18px' } : {}), opacity: busy || missing ? 0.5 : 1 }}
+        >
           {busy ? 'Starting…' : 'Run workflow'}
         </button>
         {error && <span role="alert" style={s.error}>{error}</span>}

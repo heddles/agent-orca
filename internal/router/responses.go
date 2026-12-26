@@ -262,11 +262,7 @@ type responsesEvent struct {
 		IncompleteDetails *struct {
 			Reason string `json:"reason"`
 		} `json:"incomplete_details"`
-		Usage *struct {
-			InputTokens  int `json:"input_tokens"`
-			OutputTokens int `json:"output_tokens"`
-			TotalTokens  int `json:"total_tokens"`
-		} `json:"usage"`
+		Usage json.RawMessage `json:"usage"`
 		Error *struct {
 			Message string `json:"message"`
 		} `json:"error"`
@@ -342,8 +338,8 @@ func translateResponsesSSE(rd io.Reader, w io.Writer) {
 			}
 			chunk := chunkOf(streamDelta{})
 			chunk.Choices[0].FinishReason = &finish
-			if u := ev.Response.Usage; u != nil {
-				chunk.Usage = &TokenUsage{PromptTokens: u.InputTokens, CompletionTokens: u.OutputTokens, TotalTokens: u.TotalTokens}
+			if u, ok := responsesUsage(ev.Response.Usage); ok {
+				chunk.Usage = &u
 			}
 			writeSSEChunk(w, chunk)
 			_, _ = fmt.Fprintf(w, "data: [DONE]\n\n")
@@ -361,4 +357,20 @@ func translateResponsesSSE(rd io.Reader, w io.Writer) {
 	if err := scanner.Err(); err != nil {
 		slog.Warn("error reading responses SSE stream", "err", err)
 	}
+}
+
+// responsesUsage maps a Responses API usage object, cost included, to
+// TokenUsage.
+func responsesUsage(raw json.RawMessage) (TokenUsage, bool) {
+	var counts *struct {
+		InputTokens  int `json:"input_tokens"`
+		OutputTokens int `json:"output_tokens"`
+		TotalTokens  int `json:"total_tokens"`
+	}
+	var u TokenUsage
+	if json.Unmarshal(raw, &counts) != nil || counts == nil || json.Unmarshal(raw, &u) != nil {
+		return TokenUsage{}, false
+	}
+	u.PromptTokens, u.CompletionTokens, u.TotalTokens = counts.InputTokens, counts.OutputTokens, counts.TotalTokens
+	return u, true
 }

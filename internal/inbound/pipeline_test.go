@@ -170,6 +170,9 @@ func (f *fakeStore) RecordInboundStatus(_ context.Context, id string, st postgre
 	cur.Received += st.Received
 	cur.Replied += st.Replied
 	cur.Rejected += st.Rejected
+	if st.SetError {
+		cur.LastError = st.LastError
+	}
 	f.stat[id] = cur
 	return nil
 }

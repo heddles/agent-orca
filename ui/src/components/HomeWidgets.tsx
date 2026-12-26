@@ -16,6 +16,7 @@ import { agentDetailsPath, archivedRunPath, liveRunPath, ROUTES } from '../lib/r
 import { useNamespace } from '../lib/namespace'
 import { plainPreview, runTitle } from '../lib/runText'
 import { timeAgo } from '../lib/time'
+import { useViewport } from '../lib/viewport'
 import { RunForm } from './AgentPage'
 import { AutoAsk } from './AutoAsk'
 import { RequiredConnections, useInvokerIdentities, useOwnerNeedsReconnect, useRequiredConnections } from './RequiredConnections'
@@ -63,6 +64,7 @@ const AUTO = 'auto'
 
 export function AskWidget() {
   const { namespace } = useNamespace()
+  const { isPhone } = useViewport()
   const { data, error } = usePolled<CatalogEntry[]>(useCallback(() => getCatalog(namespace), [namespace]), 120000)
   // Without an answer, or where routing is off, a person picks the agent.
   const routing = usePolled<Routing>(
@@ -84,9 +86,9 @@ export function AskWidget() {
   const id = auto ? AUTO : `${agent.namespace}/${agent.name}`
   return (
     <div style={w.stack}>
-      <label style={w.pick}>
+      <label style={isPhone ? { ...w.pick, ...w.pickPhone } : w.pick}>
         Agent
-        <select value={id} onChange={(e) => setChosen(e.target.value)} style={w.select}>
+        <select value={id} onChange={(e) => setChosen(e.target.value)} style={isPhone ? { ...w.select, ...w.selectPhone } : w.select}>
           {routing.auto && <option value={AUTO}>Let Agent Orca choose</option>}
           {agents.map((a) => (
             <option key={`${a.namespace}/${a.name}`} value={`${a.namespace}/${a.name}`}>
@@ -182,6 +184,7 @@ export function ReportsWidget() {
 }
 
 function ReportRow({ schedule: s }: { schedule: ScheduleSummary }) {
+  const { isPhone } = useViewport()
   const run = s.lastResult.run as string
   const [report, setReport] = useState<Report | null>(null)
   const [missing, setMissing] = useState(false)
@@ -211,11 +214,16 @@ function ReportRow({ schedule: s }: { schedule: ScheduleSummary }) {
       {report && (
         <div style={w.row}>
           {report.output && (
-            <button type="button" style={w.textBtn} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+            <button
+              type="button"
+              style={isPhone ? { ...w.textBtn, ...w.touchAction } : w.textBtn}
+              aria-expanded={open}
+              onClick={() => setOpen((o) => !o)}
+            >
               {open ? 'Hide report' : 'Read report'}
             </button>
           )}
-          <Link to={report.path} style={w.link}>Open run</Link>
+          <Link to={report.path} style={isPhone ? { ...w.link, ...w.touchAction } : w.link}>Open run</Link>
         </div>
       )}
       {open && report?.output && <OutputCard output={report.output} markdown />}
@@ -352,8 +360,16 @@ const w: Record<string, CSSProperties> = {
   preview: { margin: 0, fontSize: 12, color: ds.textSecondary, lineHeight: 1.45, overflowWrap: 'anywhere', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' },
   link: { color: ds.accent, fontSize: 12, textDecoration: 'none' },
   textBtn: { background: 'transparent', border: 'none', color: ds.accent, fontSize: 12, cursor: 'pointer', padding: 0 },
+  touchAction: { minHeight: 44, display: 'inline-flex', alignItems: 'center', fontSize: 13 },
   quiet: { margin: 0, fontSize: 13, color: ds.textMuted },
   error: { margin: 0, fontSize: 13, color: ds.error },
   pick: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 600, color: ds.textPrimary },
-  select: { height: 32, minWidth: 200, borderRadius: DESIGN.radii.md, border: '1px solid var(--ds-border)', background: ds.bg, color: ds.textPrimary, fontSize: 13, padding: '0 8px' },
+  pickPhone: { flexDirection: 'column', alignItems: 'stretch', gap: 6 },
+  select: {
+    height: 32, minWidth: 200, maxWidth: '100%', borderRadius: DESIGN.radii.md,
+    border: '1px solid var(--ds-border)', background: ds.bg, color: ds.textPrimary, fontSize: 13, padding: '0 8px',
+  },
+  selectPhone: {
+    width: '100%', flex: 'none', minWidth: 0, height: 44, minHeight: 44, fontSize: 16, padding: '0 10px',
+  },
 }

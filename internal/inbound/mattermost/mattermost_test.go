@@ -111,7 +111,7 @@ func newFake(t *testing.T) *fakeMM {
 			_, _ = w.Write([]byte(`{"display_name":"Acme Team"}`))
 		case strings.HasPrefix(path, "/api/v4/posts/"):
 			_, _ = w.Write([]byte(f.post))
-		case path == "/api/v4/posts":
+		case path == pathPosts:
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"id":"new"}`))
 		default:

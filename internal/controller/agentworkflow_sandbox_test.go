@@ -588,15 +588,20 @@ func TestWorkflowSandboxValidation(t *testing.T) {
 	}
 }
 
-type recordingTextNotifier struct{ texts []string }
+type recordedTextNotice struct {
+	tenantID, namespace, text string
+}
 
-func (n *recordingTextNotifier) NotifyText(_ context.Context, text string) error {
-	n.texts = append(n.texts, text)
+type recordingTextNotifier struct{ notices []recordedTextNotice }
+
+func (n *recordingTextNotifier) NotifyText(_ context.Context, tenantID, namespace, text string) error {
+	n.notices = append(n.notices, recordedTextNotice{tenantID: tenantID, namespace: namespace, text: text})
 	return nil
 }
 
 func TestWorkflowCompletionNotifiesOnceWhenOptedIn(t *testing.T) {
 	optedIn := workflowWithSandbox(sandboxContainerStep("test", "ghcr.io/heddles/dev-sandbox:1"))
+	optedIn.Labels = map[string]string{"agentorca.io/tenant-id": "tnt_01960000-0000-7000-8000-000000000011"}
 	optedIn.Annotations = map[string]string{notifyOnCompletionAnnotation: "true"}
 	optedIn.Status.Phase = agentorcav1alpha1.AgentWorkflowPhaseFailed
 	optedIn.Status.Steps = []agentorcav1alpha1.WorkflowStepStatus{
@@ -607,8 +612,11 @@ func TestWorkflowCompletionNotifiesOnceWhenOptedIn(t *testing.T) {
 	r.CompletionNotifier = notifier
 	reconcileWorkflow(t, r, "wf")
 	reconcileWorkflow(t, r, "wf")
-	if len(notifier.texts) != 1 || !strings.Contains(notifier.texts[0], "Step test failed: exit 2") {
-		t.Errorf("notifications = %q, want one naming the failed step", notifier.texts)
+	if len(notifier.notices) != 1 || !strings.Contains(notifier.notices[0].text, "Step test failed: exit 2") {
+		t.Errorf("notifications = %+v, want one naming the failed step", notifier.notices)
+	}
+	if notifier.notices[0].tenantID != "tnt_01960000-0000-7000-8000-000000000011" || notifier.notices[0].namespace != optedIn.Namespace {
+		t.Errorf("notice scope = %+v, want tenant+namespace", notifier.notices[0])
 	}
 
 	quiet := workflowWithSandbox(sandboxContainerStep("test", "ghcr.io/heddles/dev-sandbox:1"))
@@ -617,7 +625,7 @@ func TestWorkflowCompletionNotifiesOnceWhenOptedIn(t *testing.T) {
 	notifier = &recordingTextNotifier{}
 	r.CompletionNotifier = notifier
 	reconcileWorkflow(t, r, "wf")
-	if len(notifier.texts) != 0 {
-		t.Errorf("a workflow without the annotation was announced: %q", notifier.texts)
+	if len(notifier.notices) != 0 {
+		t.Errorf("a workflow without the annotation was announced: %+v", notifier.notices)
 	}
 }

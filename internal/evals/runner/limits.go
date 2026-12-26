@@ -24,6 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
+	"github.com/heddles/agent-orca/internal/quota"
 	"github.com/heddles/agent-orca/internal/tenancy"
 )
 
@@ -122,13 +123,14 @@ func (r *Runner) todaySpend(ctx context.Context, tenantID string) (float64, erro
 		return 0, err
 	}
 	total += judged
+	totals := quota.SpendTotals(list.Items)
 	for i := range list.Items {
 		run := &list.Items[i]
 		if !run.CreationTimestamp.IsZero() && run.CreationTimestamp.UTC().Before(today) {
 			continue
 		}
 		if v, err := strconv.ParseFloat(run.Status.SpendUSD, 64); err == nil {
-			total += v
+			total += quota.RunOwnSpend(run, v, totals)
 		}
 	}
 	return total, nil

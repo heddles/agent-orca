@@ -239,6 +239,10 @@ func (r *Router) forwardToAnthropicStream(ctx context.Context, provider *Provide
 		return nil, fmt.Errorf("anthropic: no user messages in request")
 	}
 
+	// Pin the trust-boundary instruction as the final system part so it always
+	// follows any RAG or Hindsight context regardless of agent configuration.
+	systemParts = appendAnthropicTrustBoundary(systemParts)
+
 	modelName := strings.TrimPrefix(provider.LiteLLMModel, "anthropic/")
 	reqBody := map[string]any{
 		"model":      modelName,
@@ -563,22 +567,10 @@ func (r *Router) handleStreamingResponse(w http.ResponseWriter, req *http.Reques
 		r.shadow.consider(servedCall{ev: ct.ev, served: ct.provider, req: chatReq, answer: assistantMsg, usage: usage})
 	}
 
-	if r.cfg.Hindsight.Enabled {
-
-		bankID, errEnsureHindsightBank := r.ensureHindsightBank(req.Context())
-
-		if errEnsureHindsightBank != nil {
-			slog.Warn("hindsight bank does not exist, memory system usage will fail.")
-		} else if bankID != "" {
-			r.announceHindsightBank()
-		}
-		content := fmt.Sprintf("ai assistant: %s", messageText(assistantMsg))
-		if err := r.hindsightRetain(r.cfg.RunName, content); err != nil {
-			slog.Warn("hindsight retain failed", "run", r.cfg.RunName, "err", err)
-			r.emitHindsightTraceEvent("retain", true, err.Error())
-		} else {
-			slog.Info("hindsight retain success", "run", r.cfg.RunName, "bankID", r.hindsightBankID())
-			r.emitHindsightTraceEvent("retain", false, "")
+	if r.cfg.Hindsight.Enabled && r.cfg.Hindsight.URL != "" && r.cfg.Hindsight.RetainOnEveryTurn {
+		if text := strings.TrimSpace(messageText(assistantMsg)); text != "" {
+			seq := r.hindsightTurnSeq.Add(1)
+			r.retainAsync(r.cfg.RunName, hindsightBoundaryTurn, seq, "ai assistant: "+text)
 		}
 	}
 

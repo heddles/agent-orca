@@ -8,6 +8,7 @@ import { ds, DESIGN } from '../lib/designSystem'
 import {
   fieldKind, type FieldValue, type FormErrors, type FormValues, type JSONSchema,
 } from '../lib/schemaForm'
+import { useViewport } from '../lib/viewport'
 
 interface Props {
   schema: JSONSchema
@@ -39,7 +40,9 @@ interface ObjectProps extends Props {
 }
 
 function ObjectFields({ schema, values, onChange, errors, path, depth, idPrefix }: ObjectProps) {
+  const { isPhone } = useViewport()
   const required = new Set(schema.required ?? [])
+  const inputStyle = isPhone ? { ...s.input, fontSize: 16, minHeight: 44 } : s.input
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       {Object.entries(schema.properties ?? {}).map(([key, prop]) => {
@@ -78,7 +81,7 @@ function ObjectFields({ schema, values, onChange, errors, path, depth, idPrefix 
         if (kind === 'boolean') {
           return (
             <div key={key} style={s.field}>
-              <label htmlFor={id} style={{ ...s.label, flexDirection: 'row', alignItems: 'center', gap: 8, textTransform: 'none', fontSize: 13 }}>
+              <label htmlFor={id} style={{ ...s.label, flexDirection: 'row', alignItems: 'center', gap: 8, textTransform: 'none', fontSize: 13, minHeight: isPhone ? 44 : undefined }}>
                 <input
                   {...common}
                   type="checkbox"
@@ -99,7 +102,7 @@ function ObjectFields({ schema, values, onChange, errors, path, depth, idPrefix 
             </label>
             {prop.description && <p id={helpId} style={s.help}>{prop.description}</p>}
             {kind === 'enum' && (
-              <select {...common} style={s.input} value={(values[key] as string) ?? ''} onChange={(e) => set(e.target.value)}>
+              <select {...common} style={inputStyle} value={(values[key] as string) ?? ''} onChange={(e) => set(e.target.value)}>
                 <option value="">{isRequired ? 'Choose one' : 'Not set'}</option>
                 {(prop.enum ?? []).map((v) => <option key={String(v)} value={String(v)}>{String(v)}</option>)}
               </select>
@@ -107,7 +110,7 @@ function ObjectFields({ schema, values, onChange, errors, path, depth, idPrefix 
             {(kind === 'number' || kind === 'integer') && (
               <input
                 {...common}
-                style={s.input}
+                style={inputStyle}
                 type="number"
                 inputMode="decimal"
                 step={kind === 'integer' ? 1 : 'any'}
@@ -121,19 +124,19 @@ function ObjectFields({ schema, values, onChange, errors, path, depth, idPrefix 
               prop.maxLength === undefined || prop.maxLength > 120 ? (
                 <textarea
                   {...common}
-                  style={{ ...s.input, minHeight: depth === 0 && key === 'input' ? 120 : 72, resize: 'vertical' }}
+                  style={{ ...inputStyle, minHeight: depth === 0 && key === 'input' ? 120 : 72, resize: 'vertical' }}
                   value={(values[key] as string) ?? ''}
                   onChange={(e) => set(e.target.value)}
                 />
               ) : (
-                <input {...common} style={s.input} type="text" value={(values[key] as string) ?? ''} onChange={(e) => set(e.target.value)} />
+                <input {...common} style={inputStyle} type="text" value={(values[key] as string) ?? ''} onChange={(e) => set(e.target.value)} />
               )
             )}
             {kind === 'stringArray' && (
               <>
                 <textarea
                   {...common}
-                  style={{ ...s.input, minHeight: 72, resize: 'vertical' }}
+                  style={{ ...inputStyle, minHeight: 72, resize: 'vertical' }}
                   value={(values[key] as string) ?? ''}
                   onChange={(e) => set(e.target.value)}
                 />
@@ -144,7 +147,7 @@ function ObjectFields({ schema, values, onChange, errors, path, depth, idPrefix 
               <>
                 <textarea
                   {...common}
-                  style={{ ...s.input, minHeight: 88, resize: 'vertical', fontFamily: DESIGN.font.mono }}
+                  style={{ ...inputStyle, minHeight: 88, resize: 'vertical', fontFamily: DESIGN.font.mono }}
                   spellCheck={false}
                   value={(values[key] as string) ?? ''}
                   onChange={(e) => set(e.target.value)}

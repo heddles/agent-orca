@@ -20,7 +20,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
+	"strings"
 
 	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -84,7 +86,49 @@ func (v *TenantConfigValidator) validate(ctx context.Context, tc, old *agentorca
 	if err := validateTenantBoards(tc.Spec.Boards); err != nil {
 		return err
 	}
+	if err := validateTenantNotifications(tc.Spec.Notifications); err != nil {
+		return err
+	}
 	return v.validateNamespaces(ctx, tc, old)
+}
+
+var (
+	slackNoticeUserRe    = regexp.MustCompile(`^[UW][A-Z0-9]{2,30}$`)
+	slackNoticeChannelRe = regexp.MustCompile(`^[CG][A-Z0-9]{2,30}$`)
+)
+
+func validateTenantNotifications(n *agentorcav1alpha1.TenantNotifications) error {
+	if n == nil {
+		return nil
+	}
+	if err := validateNoticeTarget("spec.notifications.approvals", n.Approvals); err != nil {
+		return err
+	}
+	return validateNoticeTarget("spec.notifications.workflows", n.Workflows)
+}
+
+func validateNoticeTarget(field string, t *agentorcav1alpha1.TenantNoticeTarget) error {
+	if t == nil {
+		return nil
+	}
+	if t.Slack == nil {
+		return fmt.Errorf("%s.slack is required", field)
+	}
+	s := t.Slack
+	if app := strings.TrimSpace(s.App); app == "" || len(s.App) > 80 {
+		return fmt.Errorf("%s.slack.app must be 1..80 characters", field)
+	}
+	hasUser, hasChan := s.UserID != "", s.ChannelID != ""
+	if hasUser == hasChan {
+		return fmt.Errorf("%s.slack: set exactly one of userID and channelID", field)
+	}
+	if hasUser && !slackNoticeUserRe.MatchString(s.UserID) {
+		return fmt.Errorf("%s.slack.userID %q must be a Slack member id (U... or W...)", field, s.UserID)
+	}
+	if hasChan && !slackNoticeChannelRe.MatchString(s.ChannelID) {
+		return fmt.Errorf("%s.slack.channelID %q must be a Slack channel id (C... or G...)", field, s.ChannelID)
+	}
+	return nil
 }
 
 func (v *TenantConfigValidator) validateTenantID(ctx context.Context, tc, old *agentorcav1alpha1.TenantConfig, groups []string) error {

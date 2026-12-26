@@ -207,6 +207,14 @@ type UIServer struct {
 	// destinations replaces pgStore as the store of chosen report destinations
 	// (tests).
 	destinations destinationStore
+	// notificationTargets replaces pgStore as the store of per-tenant
+	// operational notification target overrides (tests).
+	notificationTargets notificationTargetStore
+	// noticeDelivery provides legacy webhook fallback inspection and channel
+	// test delivery for Settings -> Notifications.
+	noticeDelivery NoticeDelivery
+	// noticeUIURL is the public UI base URL linked from approval test notices.
+	noticeUIURL string
 }
 
 // nsListOpts returns a ListOption slice scoped to ns, or empty (all namespaces) when ns is "".
@@ -297,6 +305,7 @@ func (s *UIServer) Handler() http.Handler {
 	s.registerTriggerRoutes(mux)
 	s.registerInboundRoutes(mux)
 	s.registerScheduleRoutes(mux)
+	s.registerNotificationTargetRoutes(mux)
 	s.registerConnectionRoutes(mux)
 	s.registerWidgetKeyRoutes(mux)
 	s.registerBoardRoutes(mux)

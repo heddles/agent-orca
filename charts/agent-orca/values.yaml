@@ -455,10 +455,13 @@ github:
     # https://<host>/api/v3
     apiURL: ""
 
-# Egress approvals (SandboxClass spec.approval; needs PostgreSQL).
+# Approvals (egress, tool, budget, workflow, routing; needs PostgreSQL).
+# Per-tenant Slack DM or channel delivery is configured on TenantConfig
+# (spec.notifications.approvals and spec.notifications.workflows).
 approvals:
-  # Secret holding an incoming-webhook URL (e.g. Slack) that gets a message for
-  # each request waiting for a person. Empty: no notifications.
+  # Legacy single-tenant fallback: Secret holding an HTTPS incoming-webhook URL
+  # (e.g. Slack) used only when the cluster has at most one live TenantConfig
+  # and it does not configure spec.notifications.{approvals,workflows}.
   notifyWebhookSecret:
     name: ""
     key: url
@@ -664,7 +667,11 @@ hindsight:
   # cluster has a default-deny egress policy.
   # Example: "http://hindsight.local"
   url: "http://hindsight-api.hindsight.svc.cluster.local:8888"
-  namespace: agent-orca-system
+  # namespace of the Hindsight service for operator NetworkPolicy egress.
+  # Leave empty to derive automatically from an in-cluster hindsight.url
+  # (e.g. "hindsight" from http://hindsight-api.hindsight.svc.cluster.local:8888),
+  # falling back to the release namespace.
+  namespace: ""
   port: 8888
   # apiKeySecret references an existing Secret holding the hindsight tenant API
   # key (the value hindsight runs with as HINDSIGHT_API_TENANT_API_KEY when
@@ -688,5 +695,6 @@ hindsight:
   bankIdTemplate: "{namespace}--{agent-name}"
   # Recall budget per LLM turn
   recallBudget: 5
-  # Retain conversation after every turn
-  retainOnEveryTurn: true
+  # Retain conversation after every turn (defaults to false; boundary retentions
+  # handle terminal digests, compaction, clarify Q&A, confirmed fixes, and handoffs)
+  retainOnEveryTurn: false

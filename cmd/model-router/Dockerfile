@@ -20,6 +20,7 @@ COPY internal/compute/ internal/compute/
 COPY internal/executor/ internal/executor/
 COPY internal/framework/ internal/framework/
 COPY internal/mcp/ internal/mcp/
+COPY internal/memory/ internal/memory/
 COPY internal/oauth/ internal/oauth/
 COPY internal/podbuilder/ internal/podbuilder/
 COPY internal/ratelimit/ internal/ratelimit/

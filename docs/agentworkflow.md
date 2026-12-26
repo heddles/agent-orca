@@ -412,9 +412,13 @@ dependencies are met start, while a gate waits.
 ### Completion notice
 
 Annotate a workflow with `agentorca.io/notify-on-completion: "true"` to get one message when it
-ends: the outcome, the spend, the first failed step's reason, or the last step's output on success.
-It goes to the same incoming webhook as approval requests (the chart's `approvals.notifyWebhookSecret`)
-and is sent once; the operator records `agentorca.io/completion-notified` when it has gone out.
+ends: the outcome, the spend, the first failed step's reason, or the last step's output on success
+(with known secrets redacted and mentions neutralised). Configure `spec.notifications.workflows` on
+the tenant's `TenantConfig` (in Git / Kubernetes) to deliver it as a Slack DM (`userID`, opened via
+`conversations.open` with the `im:write` scope) or channel (`channelID`) through the tenant's
+shared Slack app. In legacy single-tenant clusters without `spec.notifications.workflows`, the
+chart's `approvals.notifyWebhookSecret` acts as a fallback. The notice is sent once; the operator
+records `agentorca.io/completion-notified` when it has gone out.
 
 ## Templates and instances
 

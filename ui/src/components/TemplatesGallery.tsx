@@ -10,9 +10,10 @@ import { getCatalog, type CatalogEntry } from '../api/catalog'
 import { DSButton, DSChip } from '../lib/primitives'
 import { ds, DESIGN } from '../lib/designSystem'
 import { ICON } from '../lib/icons'
-import { EmptyState, Page, PageHeader, Section } from '../lib/layout'
+import { EmptyState, DefinitionList, Page, PageHeader, Section, type DefinitionItem } from '../lib/layout'
 import { ROUTES, templatePath } from '../lib/routes'
 import { useNamespace } from '../lib/namespace'
+import { useViewport } from '../lib/viewport'
 import { AgentCard } from './AgentCatalog'
 import { UseTemplateDialog } from './BuilderParts'
 
@@ -31,6 +32,7 @@ function useTemplates(): { templates: CatalogEntry[] | null; error: string | nul
 }
 
 export function TemplatesGallery() {
+  const { isPhone } = useViewport()
   const { templates, error } = useTemplates()
   if (error) return <div role="alert" style={s.error}>Could not load the templates: {error}</div>
   if (!templates) return <div role="status" style={s.loading}>Loading templates…</div>
@@ -43,7 +45,7 @@ export function TemplatesGallery() {
     )
   }
   return (
-    <div style={s.wrap}>
+    <div style={isPhone ? { ...s.wrap, padding: '8px 16px 24px' } : s.wrap}>
       <p style={s.intro}>
         Templates are ready-made agents maintained by your platform team. Open one to see what it does and
         which tools it uses.
@@ -56,6 +58,7 @@ export function TemplatesGallery() {
 }
 
 export function TemplateDetail({ namespace, name }: { namespace: string; name: string }) {
+  const { isPhone } = useViewport()
   const { templates, error } = useTemplates()
   if (error) return <div role="alert" style={s.error}>Could not load the template: {error}</div>
   if (!templates) return <div role="status" style={s.loading}>Loading template…</div>
@@ -71,12 +74,27 @@ export function TemplateDetail({ namespace, name }: { namespace: string; name: s
   }
   const deployments = (t.members ?? []).filter((m) => m.kind === 'AgentDeployment')
   const tools = (t.members ?? []).filter((m) => m.kind === 'Tool')
+  const items: DefinitionItem[] = [
+    { term: 'Maintained by', detail: t.maintainer || 'Not set' },
+    { term: 'Model', detail: t.modelSelector || 'Not set' },
+    { term: 'Tools', detail: t.tools.length > 0 ? t.tools.join(', ') : 'None' },
+  ]
+  if (deployments.length > 0) items.push({ term: 'Published as', detail: deployments.map((d) => d.name).join(', ') })
+  if (tools.length > 0) items.push({ term: 'Bundled tools', detail: tools.map((d) => d.name).join(', ') })
   return (
     <Page>
-      <nav aria-label="Breadcrumb" style={{ padding: '10px 24px 0', fontSize: 12 }}>
-        <Link to={ROUTES.templates} style={{ color: ds.accent, textDecoration: 'none' }}>Templates</Link>
+      <nav
+        aria-label="Breadcrumb"
+        style={isPhone ? { padding: '2px 16px 0', fontSize: 13, display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' } : { padding: '10px 24px 0', fontSize: 12 }}
+      >
+        <Link
+          to={ROUTES.templates}
+          style={isPhone ? { color: ds.accent, textDecoration: 'none', minHeight: 44, display: 'inline-flex', alignItems: 'center', padding: '0 4px', fontWeight: 500 } : { color: ds.accent, textDecoration: 'none' }}
+        >
+          Templates
+        </Link>
         <span style={{ color: ds.textMuted }}> / </span>
-        <span style={{ color: ds.textSecondary }}>{t.name}</span>
+        <span style={{ color: ds.textSecondary, overflowWrap: 'anywhere' }}>{t.name}</span>
       </nav>
       <PageHeader
         title={t.name}
@@ -84,13 +102,7 @@ export function TemplateDetail({ namespace, name }: { namespace: string; name: s
         actions={<UseTemplateButton namespace={t.namespace} name={t.name} />}
       />
       <Section title="What is included">
-        <dl style={s.dl}>
-          <dt>Maintained by</dt><dd>{t.maintainer || 'Not set'}</dd>
-          <dt>Model</dt><dd>{t.modelSelector || 'Not set'}</dd>
-          <dt>Tools</dt><dd>{t.tools.length > 0 ? t.tools.join(', ') : 'None'}</dd>
-          {deployments.length > 0 && (<><dt>Published as</dt><dd>{deployments.map((d) => d.name).join(', ')}</dd></>)}
-          {tools.length > 0 && (<><dt>Bundled tools</dt><dd>{tools.map((d) => d.name).join(', ')}</dd></>)}
-        </dl>
+        <DefinitionList items={items} />
       </Section>
       {t.exampleInputs.length > 0 && (
         <Section title="Example inputs">
@@ -124,8 +136,7 @@ export function UseTemplateButton({ namespace, name }: { namespace: string; name
 const s: Record<string, CSSProperties> = {
   wrap: { padding: '8px 24px 24px', display: 'flex', flexDirection: 'column', gap: 12 },
   intro: { margin: 0, fontSize: 13, color: ds.textSecondary, maxWidth: 640 },
-  grid: { listStyle: 'none', margin: 0, padding: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 14 },
+  grid: { listStyle: 'none', margin: 0, padding: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: 14 },
   loading: { padding: 24, color: ds.textMuted, fontSize: 13 },
   error: { margin: 24, padding: 12, color: ds.error, border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.md, fontSize: 13 },
-  dl: { display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '6px 16px', margin: 0, fontSize: 13, color: ds.textSecondary },
 }

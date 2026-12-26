@@ -159,6 +159,10 @@ func TestChoosingAChannelIsRefusedWhenItMakesNoSense(t *testing.T) {
 		"a channel name instead of the id": {tenancy.OwnerGit, git, `{"app":"orca-bot","channelID":"#money"}`, http.StatusBadRequest, "channelID"},
 		"more than a destination":          {tenancy.OwnerGit, git, `{"app":"orca-bot","channelID":"C0CHOSEN","includeOutput":true}`, http.StatusBadRequest, "body"},
 		"a label on two lines":             {tenancy.OwnerGit, git, `{"app":"orca-bot","channelID":"C0CHOSEN","channelName":"a\nb"}`, http.StatusBadRequest, "one line"},
+		"both channelID and userID":        {tenancy.OwnerGit, git, `{"kind":"slack","app":"orca-bot","channelID":"C0CHOSEN","userID":"U0123ABCD"}`, http.StatusBadRequest, "exactly one"},
+		"neither channelID nor userID":     {tenancy.OwnerGit, git, `{"kind":"slack","app":"orca-bot"}`, http.StatusBadRequest, "exactly one"},
+		"invalid slack userID":             {tenancy.OwnerGit, git, `{"kind":"slack","app":"orca-bot","userID":"C0CHOSEN"}`, http.StatusBadRequest, "userID"},
+		"userName on two lines":            {tenancy.OwnerGit, git, `{"kind":"slack","app":"orca-bot","userID":"U0123ABCD","userName":"a\nb"}`, http.StatusBadRequest, "one line"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, store := destinationFixture(t, tc.owner, tc.notify.DeepCopy())
@@ -167,5 +171,52 @@ func TestChoosingAChannelIsRefusedWhenItMakesNoSense(t *testing.T) {
 				t.Errorf("%d %s (saved %v), want %d containing %q", rec.Code, rec.Body, store.rows, tc.code, tc.says)
 			}
 		})
+	}
+}
+
+func TestChoosingADirectMessageDestinationWorksAndChecksDirectCapability(t *testing.T) {
+	f, store := destinationFixture(t, tenancy.OwnerGit, &agentorcav1alpha1.ScheduleNotify{Channel: gitTeamChannel, IncludeOutput: true})
+	// Add a poster-only adapter (no DirectOpener) to verify CheckDirectApp refusal.
+	reg := inbound.NewRegistry()
+	reg.Register(&inboundslack.Adapter{})
+	reg.Register(&posterOnlyAdapter{})
+	f.s.inboundPipe = &inbound.Pipeline{Registry: reg, Store: appsStore{apps: []postgresql.InboundConnection{
+		{ID: "a", TenantID: isoA, Kind: "slack", Name: "orca-bot", Enabled: true, Config: []byte(`{}`)},
+		{ID: "p", TenantID: isoA, Kind: "posteronly", Name: "ch-only", Enabled: true, Config: []byte(`{}`)},
+	}}}
+
+	// Poster-only app accepts channel, rejects DM.
+	if rec := routed(f, f.as(tenancy.RoleAdmin), http.MethodPut, `{"kind":"posteronly","app":"ch-only","userID":"u-1"}`); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "cannot open direct messages") {
+		t.Fatalf("poster-only DM = %d %s", rec.Code, rec.Body)
+	}
+	if rec := routed(f, f.as(tenancy.RoleAdmin), http.MethodPut, `{"kind":"posteronly","app":"ch-only","channelID":"ch-1","channelName":"ops"}`); rec.Code != http.StatusOK {
+		t.Fatalf("poster-only channel = %d %s", rec.Code, rec.Body)
+	}
+	// Non-slack target exposes notify.chat and leaves notify.slack nil.
+	rec := f.act(f.as(tenancy.RoleViewer), http.MethodGet, "/api/schedules")
+	var list []scheduleSummary
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || len(list) != 1 || list[0].Notify == nil {
+		t.Fatalf("list = %s", rec.Body)
+	}
+	if list[0].Notify.Chat == nil || list[0].Notify.Chat.Kind != "posteronly" || list[0].Notify.Chat.ChannelID != "ch-1" || list[0].Notify.Slack != nil {
+		t.Fatalf("non-slack notify view = %+v", list[0].Notify)
+	}
+
+	// Slack DM succeeds, saves UserID/UserName, and exposes both notify.chat and backward-compatible notify.slack.
+	const testSlackUserID = "U0123ABCD"
+	if rec := routed(f, f.as(tenancy.RoleAdmin), http.MethodPut, `{"kind":"slack","app":"orca-bot","userID":"`+testSlackUserID+`","userName":"Ada"}`); rec.Code != http.StatusOK {
+		t.Fatalf("slack DM = %d %s", rec.Code, rec.Body)
+	}
+	d := store.rows[destinationKey(isoA, sharedNS, "digest")]
+	if d.Kind != noticeChatKindSlack || d.UserID != testSlackUserID || d.UserName != "Ada" || d.ChannelID != "" {
+		t.Fatalf("stored DM = %+v", d)
+	}
+	rec = f.act(f.as(tenancy.RoleViewer), http.MethodGet, "/api/schedules")
+	list = nil
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || len(list) != 1 || list[0].Notify == nil {
+		t.Fatalf("list after DM = %s", rec.Body)
+	}
+	if list[0].Notify.Chat == nil || list[0].Notify.Chat.UserID != testSlackUserID || list[0].Notify.Slack == nil || list[0].Notify.Slack.UserID != testSlackUserID {
+		t.Fatalf("DM notify view = %+v", list[0].Notify)
 	}
 }

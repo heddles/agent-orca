@@ -20,6 +20,7 @@ import { timeAgo } from '../lib/time'
 import { OutputCard } from './OutputCard'
 import { StatusBadge } from './StatusBadge'
 import { channelLabel, parseRunInput, plainPreview, runTitle } from '../lib/runText'
+import { useViewport } from '../lib/viewport'
 
 const ACTIVE = new Set(['Pending', 'Running', 'WaitingForInput'])
 const POLL_MS = 5000
@@ -119,6 +120,7 @@ export function RecentRuns() {
 }
 
 function QuestionCard({ run, onAnswered }: { run: MyRun; onAnswered: () => void }) {
+  const { isPhone } = useViewport()
   const [answer, setAnswer] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -144,25 +146,36 @@ function QuestionCard({ run, onAnswered }: { run: MyRun; onAnswered: () => void 
     <form onSubmit={send} style={s.card} aria-label={`Question from ${run.agentRef}`}>
       <div style={s.cardHead}>
         <strong>{run.agentRef} has a question</strong>
-        <Link to={liveRunPath(run.namespace, run.name)} style={s.link}>Open run</Link>
+        <Link to={liveRunPath(run.namespace, run.name)} style={isPhone ? { ...s.link, ...s.touchLink } : s.link}>Open run</Link>
       </div>
       <p style={s.question}>{run.clarifyQuestion}</p>
       {needsConnection(run.clarifyQuestion) && <p style={s.question}><Link to={ROUTES.myConnections} style={s.link}>Connect</Link>, then answer here to continue.</p>}
       <label htmlFor={id} style={s.srOnly}>Your answer to {run.agentRef}</label>
       <textarea
         id={id}
-        style={s.textarea}
+        style={isPhone ? { ...s.textarea, ...s.textareaPhone } : s.textarea}
         value={answer}
         aria-invalid={error ? true : undefined}
         onChange={(e) => setAnswer(e.target.value)}
       />
       {error && <p role="alert" style={s.errorText}>{error}</p>}
-      <div><DSButton type="submit" variant="primary" size="sm" disabled={busy}>{busy ? 'Sending…' : 'Send answer'}</DSButton></div>
+      <div>
+        <DSButton
+          type="submit"
+          variant="primary"
+          size="sm"
+          disabled={busy}
+          style={isPhone ? { width: '100%', minHeight: 44, fontSize: 14 } : undefined}
+        >
+          {busy ? 'Sending…' : 'Send answer'}
+        </DSButton>
+      </div>
     </form>
   )
 }
 
 function RunCard({ run }: { run: MyRun }) {
+  const { isPhone } = useViewport()
   const [open, setOpen] = useState(false)
   const finished = !ACTIVE.has(run.phase)
   const panelId = `run-${run.namespace}-${run.name}-output`
@@ -187,11 +200,17 @@ function RunCard({ run }: { run: MyRun }) {
       {preview && !open && <p style={s.preview}>{preview}</p>}
       <div style={s.cardFoot}>
         {run.output && (
-          <button type="button" style={s.toggle} aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((o) => !o)}>
+          <button
+            type="button"
+            style={isPhone ? { ...s.toggle, ...s.touchLink } : s.toggle}
+            aria-expanded={open}
+            aria-controls={panelId}
+            onClick={() => setOpen((o) => !o)}
+          >
             {open ? 'Hide result' : 'Show result'}
           </button>
         )}
-        <Link to={liveRunPath(run.namespace, run.name)} style={s.link}>Open run</Link>
+        <Link to={liveRunPath(run.namespace, run.name)} style={isPhone ? { ...s.link, ...s.touchLink } : s.link}>Open run</Link>
       </div>
       {open && run.output && (
         <div id={panelId}>
@@ -214,16 +233,17 @@ const s: Record<string, CSSProperties> = {
     border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.lg, minWidth: 0,
   },
   cardHead: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 13, color: ds.textPrimary },
-  cardFoot: { display: 'flex', gap: 14, alignItems: 'center' },
+  cardFoot: { display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' },
   title: { fontWeight: 600, color: ds.textPrimary, textDecoration: 'none', fontSize: 14, flex: '1 1 0', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   tags: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   agent: { color: ds.textSecondary, textDecoration: 'underline', fontSize: 12 },
   statusText: { fontSize: 12, color: ds.textSecondary },
   meta: { fontSize: 11, color: ds.textMuted, fontVariantNumeric: 'tabular-nums' },
   preview: { margin: 0, fontSize: 13, color: ds.textSecondary, lineHeight: 1.45, overflowWrap: 'anywhere', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' },
-  question: { margin: 0, fontSize: 14, color: ds.textPrimary },
+  question: { margin: 0, fontSize: 14, color: ds.textPrimary, overflowWrap: 'anywhere' },
   link: { color: ds.accent, fontSize: 12, textDecoration: 'none' },
   toggle: { background: 'transparent', border: 'none', color: ds.accent, fontSize: 12, cursor: 'pointer', padding: 0 },
+  touchLink: { minHeight: 44, display: 'inline-flex', alignItems: 'center', fontSize: 13 },
   quiet: { margin: 0, fontSize: 13, color: ds.textMuted },
   scope: { margin: '0 0 10px', fontSize: 12, color: ds.textMuted },
   error: { padding: 12, color: ds.error, fontSize: 13 },
@@ -232,5 +252,6 @@ const s: Record<string, CSSProperties> = {
     background: ds.surface, border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.md, padding: '8px 10px',
     color: ds.textPrimary, fontSize: 13, minHeight: 64, width: '100%', boxSizing: 'border-box', resize: 'vertical',
   },
+  textareaPhone: { fontSize: 16, minHeight: 80, padding: '10px 12px' },
   srOnly: { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' },
 }

@@ -47,6 +47,8 @@ COPY internal/framework/ internal/framework/
 COPY internal/githubapp/ internal/githubapp/
 COPY internal/inbound/ internal/inbound/
 COPY internal/mcp/ internal/mcp/
+COPY internal/memory/ internal/memory/
+COPY internal/netguard/ internal/netguard/
 COPY internal/notify/ internal/notify/
 COPY internal/oauth/ internal/oauth/
 COPY internal/openshell/ internal/openshell/

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getDeployment, type AgentDeploymentDetail } from '../api/sse'
+import { useViewport } from '../lib/viewport'
 
 interface Props {
   namespace: string
@@ -14,6 +15,7 @@ const PHASE_COLORS: Record<string, string> = {
 }
 
 export function DeploymentDetail({ namespace, name }: Props) {
+  const { isPhone } = useViewport()
   const [detail, setDetail] = useState<AgentDeploymentDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -31,7 +33,7 @@ export function DeploymentDetail({ namespace, name }: Props) {
   if (!detail) return <div style={styles.loading}>Loading...</div>
 
   return (
-    <div style={styles.container}>
+    <div style={isPhone ? { ...styles.container, padding: 16 } : styles.container}>
       <div style={styles.header}>
         <span style={styles.title}>{detail.name}</span>
         <span style={{
@@ -106,6 +108,7 @@ const styles: Record<string, React.CSSProperties> = {
   header: {
     display: 'flex',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 12,
     marginBottom: 24,
   },
@@ -113,6 +116,7 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: 20,
     fontWeight: 700,
     color: 'var(--ds-text-primary)',
+    overflowWrap: 'anywhere',
   },
   phase: {
     fontSize: 11,
@@ -124,7 +128,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   grid: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))',
+    gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 200px), 1fr))',
     gap: 12,
     marginBottom: 20,
   },
@@ -132,6 +136,7 @@ const styles: Record<string, React.CSSProperties> = {
     background: 'var(--ds-surface)',
     borderRadius: 8,
     padding: '14px 16px',
+    minWidth: 0,
   },
   cardLabel: {
     fontSize: 11,
@@ -145,6 +150,7 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: 15,
     fontWeight: 600,
     color: 'var(--ds-text-primary)',
+    overflowWrap: 'anywhere',
   },
   messageBox: {
     background: 'var(--ds-surface)',

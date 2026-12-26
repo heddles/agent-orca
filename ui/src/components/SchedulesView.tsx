@@ -20,8 +20,9 @@ import { canRouteReports, canWriteEvals, useRoles } from '../lib/access'
 import { ds, DESIGN } from '../lib/designSystem'
 import { Dialog } from '../lib/dialog'
 import { ICON } from '../lib/icons'
-import { EmptyState } from '../lib/layout'
+import { EmptyState, DefinitionList, ScrollTable } from '../lib/layout'
 import { DSButton } from '../lib/primitives'
+import { useViewport } from '../lib/viewport'
 import {
   browserTimeZone, cronOf, describeCron, formatIn, PRESET_LABEL, timeZones, WEEKDAYS, whenOf, DEFAULT_WHEN, SKIP_REASON,
   type Preset, type WhenForm,
@@ -30,9 +31,14 @@ import { stringifyYAML } from '../lib/yaml'
 import { Field, field } from './BuilderParts'
 import { CopyButton } from './AgentTriggers'
 import { lastResultText, ScheduleStateChip } from './ScheduleParts'
-import { ChangeChannelDialog, DestinationFields, DestinationLine, VIA_SLACK, destinationText, runNowHint, runNowMessage, slackProblem, type DestinationForm } from './ScheduleDestination'
+import {
+  ChangeChannelDialog, DestinationFields, DestinationLine, VIA_CHAT,
+  chatDestinationProblem, chatSpecOf, chatTargetOf, destinationText, runNowHint, runNowMessage,
+  type DestinationForm,
+} from './ScheduleDestination'
 
 export function SchedulesView() {
+  const { isPhone } = useViewport()
   const { namespace } = useNamespace()
   const roles = useRoles()
   const builder = canWriteEvals(roles)
@@ -62,8 +68,8 @@ export function SchedulesView() {
   if (rows === null) return <div role="status" style={{ padding: 24, color: ds.textMuted, fontSize: 13 }}>Loading schedules…</div>
 
   return (
-    <section aria-label="Schedules" style={s.wrap}>
-      <div style={s.row}>
+    <section aria-label="Schedules" style={isPhone ? { ...s.wrap, ...s.wrapPhone } : s.wrap}>
+      <div style={isPhone ? { ...s.row, flexDirection: 'column', alignItems: 'stretch' } : s.row}>
         <p style={{ ...s.lead, flex: 1 }}>
           A schedule starts an agent on a clock, for example every weekday at 8:00. Each time it runs it makes an ordinary run
           that you can open like any other. Nobody is signed in when it runs, so it is attributed to the schedule.
@@ -81,10 +87,28 @@ export function SchedulesView() {
         {rows.map((r) => {
           const key = `${r.namespace}/${r.name}`
           const git = r.ownership.owner !== 'ui'
+          const factItems = [
+            {
+              term: 'Next run',
+              detail: r.nextRun ? (
+                <>
+                  <strong>{formatIn(r.nextRun, r.timeZone)}</strong> ({r.timeZone})
+                  {r.nextRunLocal && r.timeZone !== browserTimeZone() ? (
+                    <>, <span title={r.nextRun}>{formatIn(r.nextRun, browserTimeZone())} for you</span></>
+                  ) : null}
+                </>
+              ) : 'No run planned',
+            },
+            { term: 'Last result', detail: lastResultText(r) },
+            { term: 'Spend', detail: `Spent $${r.spentTodayUSD || '0'} today, $${r.spentMonthUSD || '0'} this month` },
+            ...(r.targetKind === 'agent'
+              ? [{ term: 'Reports', detail: <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}><DestinationLine notify={r.notify} git={git} /></span> }]
+              : []),
+          ]
           return (
             <li key={key} style={s.card} aria-label={`Schedule ${r.name}`}>
               <div style={s.row}>
-                <strong style={{ fontSize: 14 }}>{r.name}</strong>
+                <strong style={{ fontSize: 14, overflowWrap: 'anywhere' }}>{r.name}</strong>
                 <ScheduleStateChip state={r.state} />
                 {git && <span style={s.muted}>Managed in Git</span>}
                 <span style={s.muted}>{r.namespace}</span>
@@ -93,12 +117,7 @@ export function SchedulesView() {
                 {describeCron(r.schedule)} ({r.timeZone}) runs {r.targetKind === 'agent' ? 'the agent' : 'the workflow template'} <strong>{r.target}</strong>
               </p>
               {r.stateReason && r.state !== 'active' && <p style={r.state === 'suspended' ? s.muted : s.warn}>{r.stateReason}</p>}
-              <div style={s.facts}>
-                <span>{r.nextRun ? <>Next run <strong>{formatIn(r.nextRun, r.timeZone)}</strong> ({r.timeZone}){r.nextRunLocal && r.timeZone !== browserTimeZone() ? <>, <span title={r.nextRun}>{formatIn(r.nextRun, browserTimeZone())} for you</span></> : null}</> : 'No run planned'}</span>
-                <span>{lastResultText(r)}</span>
-                <span>Spent ${r.spentTodayUSD || '0'} today, ${r.spentMonthUSD || '0'} this month</span>
-                {r.targetKind === 'agent' && <DestinationLine notify={r.notify} git={git} />}
-              </div>
+              <DefinitionList items={factItems} style={{ fontSize: 12 }} />
               <div style={s.row}>
                 {!r.suspended ? (
                   <DSButton size="sm" variant="secondary" disabled={git} title={git ? 'This schedule is managed in Git: pause it there.' : undefined}
@@ -113,7 +132,7 @@ export function SchedulesView() {
                 <DSButton size="sm" variant="secondary" title={runNowHint(r.targetKind, r.notify)}
                   onClick={() => act(() => runScheduleNow(r.namespace, r.name), (run) => runNowMessage(r.name, r.notify, run.reportOn))}>Run now</DSButton>
                 {admin && git && r.targetKind === 'agent' && r.notify && (
-                  <DSButton size="sm" variant="secondary" onClick={() => setRouting(r)}>Change channel</DSButton>
+                  <DSButton size="sm" variant="secondary" onClick={() => setRouting(r)}>Change destination</DSButton>
                 )}
                 <DSButton size="sm" variant="ghost" onClick={() => setOpen(open === key ? '' : key)} aria-expanded={open === key}>
                   {open === key ? 'Hide history' : 'History'}
@@ -188,18 +207,36 @@ function History({ schedule }: { schedule: ScheduleSummary }) {
           ))}
         </ul>
       )}
-      {runs.length === 0 && <p style={s.muted}>No runs yet.</p>}
-      <ul style={{ ...s.list, gap: 2 }}>
-        {runs.map((r) => (
-          <li key={r.name} style={s.histRow}>
-            <span>{formatIn(r.createdAt, schedule.timeZone)}</span>
-            <Link to={r.kind === 'AgentRun' ? liveRunPath(r.namespace, r.name) : workflowPath(r.namespace, r.name)}>{r.name}</Link>
-            <span>{r.phase || 'Pending'}</span>
-            <span style={s.muted}>{r.trigger === 'manual' ? 'Run now' : 'Scheduled'}</span>
-            {r.spendUSD && <span style={s.muted}>${r.spendUSD}</span>}
-          </li>
-        ))}
-      </ul>
+      {runs.length === 0 ? (
+        <p style={s.muted}>No runs yet.</p>
+      ) : (
+        <ScrollTable ariaLabel={`Run history for ${schedule.name}`}>
+          <table style={s.histTable}>
+            <thead>
+              <tr>
+                <th style={s.histTh}>Time</th>
+                <th style={s.histTh}>Run</th>
+                <th style={s.histTh}>Status</th>
+                <th style={s.histTh}>Trigger</th>
+                <th style={{ ...s.histTh, textAlign: 'right' }}>Spend</th>
+              </tr>
+            </thead>
+            <tbody>
+              {runs.map((r) => (
+                <tr key={r.name}>
+                  <td style={s.histTd}>{formatIn(r.createdAt, schedule.timeZone)}</td>
+                  <td style={s.histTd}>
+                    <Link to={r.kind === 'AgentRun' ? liveRunPath(r.namespace, r.name) : workflowPath(r.namespace, r.name)} style={{ color: ds.accent, textDecoration: 'none' }}>{r.name}</Link>
+                  </td>
+                  <td style={s.histTd}>{r.phase || 'Pending'}</td>
+                  <td style={{ ...s.histTd, color: ds.textMuted }}>{r.trigger === 'manual' ? 'Run now' : 'Scheduled'}</td>
+                  <td style={{ ...s.histTd, color: ds.textMuted, textAlign: 'right' }}>{r.spendUSD ? `$${r.spendUSD}` : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </ScrollTable>
+      )}
       {next && <div><DSButton size="sm" variant="ghost" onClick={more}>Older runs</DSButton></div>}
     </div>
   )
@@ -235,20 +272,29 @@ function emptyForm(namespace: string): FormState {
   return {
     name: '', namespace, agent: '', when: DEFAULT_WHEN, timeZone: browserTimeZone(), input: '',
     concurrency: 'Forbid', maxPerRun: '1.00', maxPerDay: '', maxPerMonth: '',
-    notifyChannel: '', slackApp: '', slackChannelID: '', slackChannelName: '', notifyOn: ['Failed'], notifyOutput: false,
+    notifyChannel: '', chatKind: 'slack', chatApp: '', chatTargetType: 'channel',
+    chatChannelID: '', chatChannelName: '', chatUserID: '', chatUserName: '',
+    notifyOn: ['Failed'], notifyOutput: false,
   }
 }
 
 function formOf(obj: KubeObject): FormState {
   const spec = (obj.spec ?? {}) as Record<string, any>
+  const chat = chatTargetOf(spec.result?.notify)
   return {
     name: obj.metadata.name ?? '', namespace: obj.metadata.namespace ?? '',
     agent: spec.agentRef ?? '', when: whenOf(spec.schedule ?? ''), timeZone: spec.timeZone ?? 'UTC', input: spec.input ?? '',
     concurrency: spec.concurrencyPolicy ?? 'Forbid',
     maxPerRun: spec.budget?.maxUSD ?? '', maxPerDay: spec.spend?.maxUSDPerDay ?? '', maxPerMonth: spec.spend?.maxUSDPerMonth ?? '',
-    notifyChannel: spec.result?.notify?.slack ? VIA_SLACK : spec.result?.notify?.channel ?? '',
-    slackApp: spec.result?.notify?.slack?.app ?? '', slackChannelID: spec.result?.notify?.slack?.channelID ?? '',
-    slackChannelName: spec.result?.notify?.slack?.channelName ?? '', notifyOn: spec.result?.notify?.on ?? ['Failed'], notifyOutput: spec.result?.notify?.includeOutput ?? false,
+    notifyChannel: chat ? VIA_CHAT : spec.result?.notify?.channel ?? '',
+    chatKind: chat?.kind || 'slack',
+    chatApp: chat?.app ?? '',
+    chatTargetType: chat?.userID ? 'direct' : 'channel',
+    chatChannelID: chat?.channelID ?? '',
+    chatChannelName: chat?.channelName ?? '',
+    chatUserID: chat?.userID ?? '',
+    chatUserName: chat?.userName ?? '',
+    notifyOn: spec.result?.notify?.on ?? ['Failed'], notifyOutput: spec.result?.notify?.includeOutput ?? false,
   }
 }
 
@@ -265,7 +311,7 @@ export function formProblems(f: FormState, existing: boolean): Record<string, st
   for (const [k, v] of [['maxPerRun', f.maxPerRun], ['maxPerDay', f.maxPerDay], ['maxPerMonth', f.maxPerMonth]] as const) {
     if (v && (!MONEY.test(v) || Number(v) <= 0)) p[k] = 'Enter an amount in dollars, such as 1.50.'
   }
-  if (f.notifyChannel === VIA_SLACK && slackProblem(f)) p.slack = slackProblem(f)
+  if (f.notifyChannel === VIA_CHAT && chatDestinationProblem(f)) p.chat = chatDestinationProblem(f)
   if (f.notifyChannel && f.notifyOn.length === 0) p.notifyOn = 'Choose at least one thing to be told about.'
   else if (f.notifyChannel && f.notifyOutput && !f.notifyOn.some((e) => e === 'Succeeded' || e === 'Failed')) p.notifyOutput = 'Only a finished run has output: also choose "A run fails" or "A run succeeds".'
   if (!f.maxPerRun && !f.maxPerDay && !f.maxPerMonth) p.maxPerRun = 'Set a spend limit: a schedule that runs by itself needs one.'
@@ -330,7 +376,7 @@ function ScheduleDialog({ target, builder, admin, summary, onClose, onSaved }: {
     e.preventDefault()
     const p = formProblems(form, !isNew)
     // What the caller cannot change is not theirs to fix.
-    if (!admin) { delete p.slack; delete p.notifyOn; delete p.notifyOutput }
+    if (!admin) { delete p.chat; delete p.notifyOn; delete p.notifyOutput }
     setErrors(p)
     setFailure('')
     if (Object.keys(p).length > 0) return
@@ -350,8 +396,8 @@ function ScheduleDialog({ target, builder, admin, summary, onClose, onSaved }: {
       // may change notify, so for anyone else it goes back as it was read.
       const result = { ...((spec.result as Record<string, unknown> | undefined) ?? {}) }
       if (admin) {
-        const to = form.notifyChannel === VIA_SLACK
-          ? { slack: { app: form.slackApp, channelID: form.slackChannelID, ...(form.slackChannelName ? { channelName: form.slackChannelName } : {}) } }
+        const to = form.notifyChannel === VIA_CHAT
+          ? { chat: chatSpecOf(form) }
           : { channel: form.notifyChannel }
         if (form.notifyChannel) result.notify = { ...to, on: form.notifyOn, includeOutput: form.notifyOutput }
         else delete result.notify
@@ -467,11 +513,11 @@ function ScheduleDialog({ target, builder, admin, summary, onClose, onSaved }: {
 
           <h3 style={s.h3}>Send the result to</h3>
           <p style={s.muted}>The result is always kept on the run, which you can open from the history. A channel gets a short message as well.</p>
-          {git && <p role="status" style={s.warn}>This schedule is managed in Git. What is shown here is what Git says (<code>spec.result.notify</code>). To send its messages to another Slack channel without changing Git, an admin can use Change channel on the schedule list.</p>}
-          {git && summary?.notify?.override && <p style={s.warn}>A channel chosen here is in force: messages go to {destinationText(summary.notify)}.</p>}
+          {git && <p role="status" style={s.warn}>This schedule is managed in Git. What is shown here is what Git says (<code>spec.result.notify</code>). To send its messages to another chat channel or direct message without changing Git, an admin can use Change destination on the schedule list.</p>}
+          {git && summary?.notify?.override && <p style={s.warn}>A destination chosen here is in force: messages go to {destinationText(summary.notify)}.</p>}
           {!git && !admin && <p style={s.muted}>Only an admin can change where reports go and what they include.</p>}
           <fieldset disabled={!canRoute} aria-label="Report destination" style={s.fieldset}>
-            <DestinationFields form={form} channels={channels} editable={canRoute} error={errors.slack} onChange={setDestination} />
+            <DestinationFields form={form} channels={channels} editable={canRoute} error={errors.chat} onChange={setDestination} />
             {form.notifyChannel && (
               <>
                 <fieldset aria-label="Send a message when" style={{ ...s.fieldset, gap: 4 }}>
@@ -487,9 +533,14 @@ function ScheduleDialog({ target, builder, admin, summary, onClose, onSaved }: {
                 <label style={s.radio}>
                   <input type="checkbox" checked={form.notifyOutput} onChange={(e) => set('notifyOutput', e.target.checked)} /> Include the run's output in the message
                 </label>
-                <p style={s.muted}>{form.notifyChannel === VIA_SLACK
-                  ? 'The whole output is sent; a long one takes several messages.'
-                  : 'The output is cut to 2000 characters.'} Anyone who can read the channel can read it, so leave this off for private results.</p>
+                <p style={s.muted}>
+                  {form.notifyChannel === VIA_CHAT
+                    ? 'The whole output is sent; a long one takes several messages.'
+                    : 'The output is cut to 2000 characters.'}{' '}
+                  {form.notifyChannel === VIA_CHAT && form.chatTargetType === 'direct'
+                    ? 'Only the recipient can read a direct message.'
+                    : 'Anyone who can read the channel can read it, so leave this off for private results.'}
+                </p>
                 {errors.notifyOutput && <span role="alert" style={field.error}>{errors.notifyOutput}</span>}
               </>
             )}
@@ -551,16 +602,18 @@ function GitOwned({ obj, onDone }: { obj: KubeObject; onDone: (message: string) 
 
 const s: Record<string, CSSProperties> = {
   wrap: { padding: '12px 24px', display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 900 },
+  wrapPhone: { padding: '12px 12px 24px', maxWidth: '100%' },
   lead: { margin: 0, fontSize: 13, color: ds.textSecondary },
   muted: { margin: 0, fontSize: 12, color: ds.textMuted },
   warn: { margin: 0, fontSize: 12, color: ds.warning },
   ok: { margin: 0, fontSize: 12, color: ds.success },
   h3: { margin: '6px 0 0', fontSize: 13, fontWeight: 600, color: ds.textPrimary },
   list: { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 },
-  card: { border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.md, padding: 12, display: 'flex', flexDirection: 'column', gap: 8 },
+  card: { border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.md, padding: 12, display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 },
   row: { display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' },
-  facts: { display: 'flex', flexDirection: 'column', gap: 2, fontSize: 12, color: ds.textSecondary },
-  histRow: { display: 'flex', gap: 12, fontSize: 12, flexWrap: 'wrap', alignItems: 'center' },
+  histTable: { borderCollapse: 'collapse', fontSize: 12, width: 'max-content', minWidth: '100%' },
+  histTh: { textAlign: 'left', padding: '4px 12px 4px 0', color: ds.textMuted, fontWeight: 600, fontSize: 11, borderBottom: '1px solid var(--ds-border)', whiteSpace: 'nowrap' },
+  histTd: { padding: '6px 12px 6px 0', color: ds.textPrimary, borderBottom: '1px solid var(--ds-border-light)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
   fieldset: { border: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 },
   preview: { display: 'flex', flexDirection: 'column', gap: 4, minHeight: 20 },
   radio: { fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' },

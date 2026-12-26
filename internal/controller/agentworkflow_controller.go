@@ -42,6 +42,7 @@ import (
 	"github.com/heddles/agent-orca/internal/dispatch/providerdecider"
 	"github.com/heddles/agent-orca/internal/openshell"
 	"github.com/heddles/agent-orca/internal/postgresql"
+	"github.com/heddles/agent-orca/internal/redact"
 	"github.com/heddles/agent-orca/internal/tenancy"
 )
 
@@ -722,7 +723,8 @@ func (r *AgentWorkflowReconciler) notifyWorkflowCompletion(ctx context.Context, 
 		return
 	}
 	logger := log.FromContext(ctx)
-	if err := r.CompletionNotifier.NotifyText(ctx, workflowCompletionMessage(wf)); err != nil {
+	tenantID, _ := tenancy.TenantOf(wf)
+	if err := r.CompletionNotifier.NotifyText(ctx, tenantID, wf.Namespace, workflowCompletionMessage(wf)); err != nil {
 		logger.Error(err, "notifying workflow completion")
 		return
 	}
@@ -737,7 +739,9 @@ func (r *AgentWorkflowReconciler) notifyWorkflowCompletion(ctx context.Context, 
 }
 
 // workflowCompletionMessage names the outcome and, for a success, the last
-// step's output (the factory's last step reports the pull request).
+// step's output (the factory's last step reports the pull request). Known
+// process-wide secrets are masked before truncation so a cut secret cannot slip
+// through.
 func workflowCompletionMessage(wf *agentorcav1alpha1.AgentWorkflow) string {
 	var b strings.Builder
 	if wf.Status.Phase == agentorcav1alpha1.AgentWorkflowPhaseSucceeded {
@@ -751,14 +755,14 @@ func workflowCompletionMessage(wf *agentorcav1alpha1.AgentWorkflow) string {
 	b.WriteString(".")
 	for _, ss := range wf.Status.Steps {
 		if ss.Phase == agentorcav1alpha1.WorkflowStepPhaseFailed {
-			fmt.Fprintf(&b, " Step %s failed: %s", ss.Name, truncateRunes(ss.FailureReason, 300))
+			fmt.Fprintf(&b, " Step %s failed: %s", ss.Name, truncateRunes(redact.String(ss.FailureReason), 300))
 			return b.String()
 		}
 	}
 	if n := len(wf.Spec.Steps); n > 0 {
 		for _, ss := range wf.Status.Steps {
 			if ss.Name == wf.Spec.Steps[n-1].Name && ss.Output != "" {
-				fmt.Fprintf(&b, "\n%s", truncateRunes(ss.Output, 600))
+				fmt.Fprintf(&b, "\n%s", truncateRunes(redact.String(ss.Output), 600))
 			}
 		}
 	}

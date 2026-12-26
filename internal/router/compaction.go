@@ -492,17 +492,15 @@ func (r *Router) archiveConversation(ctx context.Context, msgs []Message) string
 	return key
 }
 
-// retainCompactionSummary saves the summary to hindsight in the background;
-// a failure never affects compaction.
+// retainCompactionSummary saves the summary to hindsight in the background
+// under a unique compaction-boundary document ID; a failure never affects
+// compaction.
 func (r *Router) retainCompactionSummary(summary string) {
 	if !r.cfg.Hindsight.Enabled || r.cfg.Hindsight.URL == "" {
 		return
 	}
-	go func() {
-		if err := r.hindsightRetain(r.cfg.RunName, "Conversation compaction summary:\n"+summary); err != nil {
-			slog.Warn("hindsight retain of compaction summary failed", "run", r.cfg.RunName, "err", err)
-		}
-	}()
+	seq := r.hindsightCompactSeq.Add(1)
+	r.retainAsync(r.cfg.RunName, hindsightBoundaryCompact, seq, "Conversation compaction summary:\n"+summary)
 }
 
 // emitCompactionEvent writes a compaction trace event for trace-stream clients.

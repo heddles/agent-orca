@@ -18,8 +18,10 @@ package inbound
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -133,5 +135,161 @@ func TestPollFailuresAreRecordedWithoutSecretsAndBackOff(t *testing.T) {
 	// (The recorder keeps counts only; the text is checked through safeErr.)
 	if got := safeErr(errors.New("login failed for hunter2-hunter2"), Connection{Secret: Secret{"password": []byte("hunter2-hunter2")}}); got != "login failed for [REDACTED]" {
 		t.Errorf("safeErr = %q", got)
+	}
+}
+
+type streamAdapter struct {
+	fakeAdapter
+	starts  atomic.Int32
+	active  atomic.Int32
+	onStart func(ctx context.Context, attempt int32, c Connection, h Handler) error
+}
+
+func (s *streamAdapter) Kind() string { return "streaming" }
+
+func (s *streamAdapter) Streams(raw json.RawMessage) bool {
+	var cfg struct {
+		Stream bool `json:"stream"`
+	}
+	return json.Unmarshal(raw, &cfg) == nil && cfg.Stream
+}
+
+func (s *streamAdapter) Stream(ctx context.Context, c Connection, h Handler) error {
+	n := s.starts.Add(1)
+	s.active.Add(1)
+	defer s.active.Add(-1)
+	if s.onStart != nil {
+		return s.onStart(ctx, n, c, h)
+	}
+	<-ctx.Done()
+	return nil
+}
+
+func TestRunnerManagesLeaderElectedStreamsReconnectAndSelector(t *testing.T) {
+	f := newFixture(t)
+	ad := &streamAdapter{
+		onStart: func(ctx context.Context, attempt int32, c Connection, h Handler) error {
+			// Deliver the same message id twice across reconnect to verify dedup.
+			_, _ = h.Handle(ctx, c, Message{
+				Sender:    Sender{ID: "alice@example.com"},
+				MessageID: "stream-msg-1",
+				Text:      "hello from stream",
+				Reply:     []byte(`{}`),
+			}, nil)
+			switch attempt {
+			case 1:
+				// Clean refresh disconnect: Runner reconnects promptly.
+				return nil
+			case 2:
+				// Transient error: Runner backs off and reconnects.
+				return errors.New("socket dropped with xapp-secret-value")
+			default:
+				<-ctx.Done()
+				return nil
+			}
+		},
+	}
+	reg := NewRegistry()
+	reg.Register(ad)
+	f.p.Registry = reg
+	f.p.Secrets = func(context.Context, string, string) (map[string][]byte, error) {
+		return map[string][]byte{"appToken": []byte("xapp-secret-value")}, nil
+	}
+
+	if info := Info(ad); !info.Streams {
+		t.Fatalf("Info(streamAdapter).Streams = false, want true")
+	}
+
+	idStream := "inb_11111111111111111111111111111111"
+	idWebhookOnly := "inb_22222222222222222222222222222222"
+	idDisabled := "inb_33333333333333333333333333333333"
+	f.st.conns = map[string]postgresql.InboundConnection{
+		idStream: {
+			ID: idStream, TenantID: "t-1", Kind: "streaming", Namespace: "ns", Agent: "support",
+			Enabled: true, SecretRef: "creds",
+			Config:    []byte(`{"allowSenders":["alice@example.com"],"adapter":{"stream":true}}`),
+			UpdatedAt: time.Now(),
+		},
+		idWebhookOnly: {
+			ID: idWebhookOnly, TenantID: "t-1", Kind: "streaming", Namespace: "ns", Agent: "support",
+			Enabled:   true,
+			Config:    []byte(`{"allowSenders":["alice@example.com"],"adapter":{"stream":false}}`),
+			UpdatedAt: time.Now(),
+		},
+		idDisabled: {
+			ID: idDisabled, TenantID: "t-1", Kind: "streaming", Namespace: "ns", Agent: "support",
+			Enabled:   false,
+			Config:    []byte(`{"allowSenders":["alice@example.com"],"adapter":{"stream":true}}`),
+			UpdatedAt: time.Now(),
+		},
+	}
+
+	r := &Runner{
+		P:                    f.p,
+		SyncEvery:            20 * time.Millisecond,
+		ReplyEvery:           time.Hour,
+		StreamReconnectDelay: 10 * time.Millisecond,
+		StreamBackoff:        15 * time.Millisecond,
+		StreamMaxBackoff:     50 * time.Millisecond,
+	}
+	if !r.NeedLeaderElection() {
+		t.Fatal("Runner must require leader election")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- r.Start(ctx) }()
+
+	waitFor(t, "one stream started", func() bool { return r.Streaming() == 1 })
+	waitFor(t, "stream reconnected through clean refresh and error", func() bool { return ad.starts.Load() >= 3 })
+
+	// Only one run should have started despite three stream attempts sending stream-msg-1.
+	if len(f.l.reqs) != 1 {
+		t.Fatalf("launched runs = %d, want 1 (deduped across reconnect)", len(f.l.reqs))
+	}
+
+	// Recorded error must redact the secret.
+	f.st.mu.Lock()
+	lastErr := f.st.stat[idStream].LastError
+	f.st.mu.Unlock()
+	if lastErr == "" || strings.Contains(lastErr, "xapp-secret-value") || !strings.Contains(lastErr, "[REDACTED]") {
+		t.Fatalf("stream error = %q, want redacted error without secret", lastErr)
+	}
+
+	// Updating UpdatedAt restarts the stream cleanly.
+	beforeRestart := ad.starts.Load()
+	f.st.mu.Lock()
+	c := f.st.conns[idStream]
+	c.UpdatedAt = c.UpdatedAt.Add(time.Second)
+	f.st.conns[idStream] = c
+	f.st.mu.Unlock()
+	waitFor(t, "updated stream restarted", func() bool { return ad.starts.Load() > beforeRestart })
+
+	// Disabling stops the stream.
+	f.st.mu.Lock()
+	c = f.st.conns[idStream]
+	c.Enabled = false
+	f.st.conns[idStream] = c
+	f.st.mu.Unlock()
+	waitFor(t, "stream stopped when disabled", func() bool { return r.Streaming() == 0 && ad.active.Load() == 0 })
+
+	// Re-enabling starts it again; losing leadership (ctx cancel) stops it cleanly.
+	f.st.mu.Lock()
+	c = f.st.conns[idStream]
+	c.Enabled = true
+	f.st.conns[idStream] = c
+	f.st.mu.Unlock()
+	waitFor(t, "stream restarted when re-enabled", func() bool { return r.Streaming() == 1 && ad.active.Load() == 1 })
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("runner did not stop streams on leader cancel")
+	}
+	if ad.active.Load() != 0 {
+		t.Fatalf("active streams after stop = %d, want 0", ad.active.Load())
 	}
 }

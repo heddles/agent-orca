@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/heddles/agent-orca/internal/inbound/chat"
+	inboundslack "github.com/heddles/agent-orca/internal/inbound/slack"
 	"github.com/heddles/agent-orca/internal/redact"
 	"github.com/heddles/agent-orca/internal/runoutput"
 	"github.com/heddles/agent-orca/internal/state"
@@ -34,16 +36,26 @@ type Notifier interface {
 
 // ChatPoster posts through a tenant's shared chat app. *inbound.Pipeline is one.
 type ChatPoster interface {
-	// CheckApp says whether the app can be used. The error is safe to show.
+	// CheckApp says whether the app can post to a channel. The error is safe to show.
 	CheckApp(ctx context.Context, tenantID, kind, app string) error
+	// CheckDirectApp says whether the app can open and post to direct messages.
+	// The error is safe to show.
+	CheckDirectApp(ctx context.Context, tenantID, kind, app string) error
 	// PostToApp posts a report to a place the app can write in. render makes the
 	// header, in the platform's markup, and the body, in Markdown, masking the
 	// secrets it is given. The error is safe to show.
 	PostToApp(ctx context.Context, tenantID, kind, app, place string, render func(*redact.Registry) (header, body string)) error
+	// PostDirectToApp opens a direct message with userID and posts the rendered
+	// report there. The error is safe to show.
+	PostDirectToApp(ctx context.Context, tenantID, kind, app, userID string, render func(*redact.Registry) (header, body string)) error
 }
 
-// chatKindSlack is the chat platform of spec.result.notify.slack.
-const chatKindSlack = "slack"
+// chatKindSlack is the default chat platform of spec.result.notify.chat and
+// the platform of the backward-compatible spec.result.notify.slack alias.
+const (
+	chatKindSlack            = "slack"
+	reasonChatAppUnavailable = "ChatAppUnavailable"
+)
 
 // deliverFunc sends one notification to a resolved destination.
 type deliverFunc func(context.Context, notify.Message) error
@@ -85,13 +97,21 @@ func (r *AgentScheduleReconciler) destinationOf(ctx context.Context, s *agentorc
 	if !found {
 		return n, nil
 	}
-	return schedule.WithSlackDestination(n, agentorcav1alpha1.ScheduleSlackTarget{App: d.App, ChannelID: d.ChannelID, ChannelName: d.ChannelName}), nil
+	kind := d.Kind
+	if kind == "" {
+		kind = chatKindSlack
+	}
+	return schedule.WithChatDestination(n, agentorcav1alpha1.ScheduleChatTarget{
+		Kind: kind, App: d.App,
+		ChannelID: d.ChannelID, ChannelName: d.ChannelName,
+		UserID: d.UserID, UserName: d.UserName,
+	}), nil
 }
 
 // canDeliver reports whether this operator can send the schedule's kind of
 // notification at all. Without that, a run is not claimed as announced.
 func (r *AgentScheduleReconciler) canDeliver(n *agentorcav1alpha1.ScheduleNotify) bool {
-	if n != nil && n.Slack != nil {
+	if n != nil && n.ChatTarget() != nil {
 		return r.Chat != nil
 	}
 	return r.Notifier != nil
@@ -100,7 +120,7 @@ func (r *AgentScheduleReconciler) canDeliver(n *agentorcav1alpha1.ScheduleNotify
 // resolveDestination makes the sender for n, the destination in force. The
 // error is safe to show.
 func (r *AgentScheduleReconciler) resolveDestination(ctx context.Context, n *agentorcav1alpha1.ScheduleNotify, tenant *agentorcav1alpha1.TenantConfig) (deliverFunc, string, error) {
-	t := n.Slack
+	t := n.ChatTarget()
 	if t == nil {
 		ch, reason, err := r.resolveChannel(ctx, n.Channel, tenant)
 		if err != nil {
@@ -116,13 +136,47 @@ func (r *AgentScheduleReconciler) resolveDestination(ctx context.Context, n *age
 	}
 	// Only the schedule's own tenant's apps are looked at.
 	tenantID := tenancy.TenantIDOf(tenant)
-	if err := r.Chat.CheckApp(ctx, tenantID, chatKindSlack, t.App); err != nil {
-		return nil, "ChatAppUnavailable", err
+	kind, app := t.Kind, t.App
+	hasUser, hasChan := t.UserID != "", t.ChannelID != ""
+	if hasUser == hasChan {
+		return nil, "DestinationInvalid", fmt.Errorf("chat notification target must set exactly one of channelID and userID")
 	}
-	app, place := t.App, t.ChannelID
+	if hasUser {
+		if err := r.Chat.CheckDirectApp(ctx, tenantID, kind, app); err != nil {
+			return nil, reasonChatAppUnavailable, err
+		}
+		userID := t.UserID
+		return func(ctx context.Context, m notify.Message) error {
+			return r.Chat.PostDirectToApp(ctx, tenantID, kind, app, userID, scheduleReportRenderer(kind, m))
+		}, "", nil
+	}
+	if err := r.Chat.CheckApp(ctx, tenantID, kind, app); err != nil {
+		return nil, reasonChatAppUnavailable, err
+	}
+	place := t.ChannelID
 	return func(ctx context.Context, m notify.Message) error {
-		return r.Chat.PostToApp(ctx, tenantID, chatKindSlack, app, place, m.SlackReport)
+		return r.Chat.PostToApp(ctx, tenantID, kind, app, place, scheduleReportRenderer(kind, m))
 	}, "", nil
+}
+
+// scheduleReportRenderer produces the (header, body) pair passed to a chat
+// adapter's Post method, masking secrets in both and rendering Slack mrkdwn
+// via internal/inbound/slack.
+func scheduleReportRenderer(kind string, m notify.Message) func(*redact.Registry) (header, body string) {
+	return func(extra *redact.Registry) (header, body string) {
+		lines, link, output := m.Report(extra)
+		if kind == chatKindSlack {
+			return inboundslack.RenderReport(lines, link, "Open the run", ""), output
+		}
+		safe := make([]string, 0, len(lines)+1)
+		for _, line := range lines {
+			safe = append(safe, chat.BreakMentions(line))
+		}
+		if link != "" {
+			safe = append(safe, "Link: "+link)
+		}
+		return strings.Join(safe, "\n"), output
+	}
 }
 
 // notifyJob is a notification to send once the schedule's status is stored.

@@ -80,9 +80,10 @@ type TenantConfigSpec struct {
 	// +optional
 	Roles *TenantRoles `json:"roles,omitempty"`
 
-	// Notifications are the places the tenant's schedules can send a message
-	// to. Administrators own this field: it is not writable from the UI, which
-	// only lists the channel names.
+	// Notifications are the places the tenant's schedules, approvals and
+	// workflow completions can send a message to. Administrators own this field
+	// in Git / Kubernetes: it is not writable from the UI, which only lists the
+	// schedule channel names.
 	// +optional
 	Notifications *TenantNotifications `json:"notifications,omitempty"`
 
@@ -220,7 +221,8 @@ const (
 	NotificationChannelSMTP = "smtp"
 )
 
-// TenantNotifications lists the tenant's notification channels.
+// TenantNotifications lists the tenant's notification channels and operational
+// notice destinations.
 type TenantNotifications struct {
 	// Channels are the named destinations an AgentSchedule's
 	// spec.result.notify.channel can pick.
@@ -229,6 +231,51 @@ type TenantNotifications struct {
 	// +kubebuilder:validation:MaxItems=20
 	// +optional
 	Channels []NotificationChannel `json:"channels,omitempty"`
+
+	// Approvals configures where pending approval notices (egress, tool, budget,
+	// workflow and routing approvals) are sent for this tenant. Administrators
+	// own this field in Git / Kubernetes; it is not writable from the UI.
+	// +optional
+	Approvals *TenantNoticeTarget `json:"approvals,omitempty"`
+
+	// Workflows configures where workflow-completion notices are sent for
+	// AgentWorkflows annotated with agentorca.io/notify-on-completion: "true".
+	// Administrators own this field in Git / Kubernetes; it is not writable from
+	// the UI.
+	// +optional
+	Workflows *TenantNoticeTarget `json:"workflows,omitempty"`
+}
+
+// TenantNoticeTarget names where a tenant's operational notices go.
+// +kubebuilder:validation:XValidation:rule="has(self.slack)",message="set slack"
+type TenantNoticeTarget struct {
+	// Slack sends each notice to a Slack direct message or channel through one
+	// of this tenant's shared Slack apps (Settings, Chat apps).
+	// +optional
+	Slack *SlackNoticeTarget `json:"slack,omitempty"`
+}
+
+// SlackNoticeTarget is a Slack direct message or channel reached through one of
+// the tenant's shared Slack apps.
+// +kubebuilder:validation:XValidation:rule="has(self.channelID) != has(self.userID)",message="set exactly one of channelID and userID"
+type SlackNoticeTarget struct {
+	// App is the name of a shared Slack app of this tenant.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=80
+	App string `json:"app"`
+
+	// UserID is Slack's member id (U... or W...) to receive a direct message,
+	// opened with conversations.open (needs the im:write scope). Set exactly one
+	// of userID and channelID.
+	// +kubebuilder:validation:Pattern=`^[UW][A-Z0-9]{2,30}$`
+	// +optional
+	UserID string `json:"userID,omitempty"`
+
+	// ChannelID is Slack's channel id (C... or G...) to post in. The app must be
+	// a member of the channel. Set exactly one of userID and channelID.
+	// +kubebuilder:validation:Pattern=`^[CG][A-Z0-9]{2,30}$`
+	// +optional
+	ChannelID string `json:"channelID,omitempty"`
 }
 
 // NotificationChannel is one destination. Where it goes is in a Secret, never

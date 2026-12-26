@@ -31,6 +31,7 @@ limitations under the License.
 package webex
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,11 +53,15 @@ const (
 )
 
 const (
-	defaultAPI    = "https://webexapis.com"
-	maxBody       = 256 << 10
-	maxReplyBytes = 7439
-	maxReplyChars = 7000
-	maxReplyParts = 5
+	defaultAPI     = "https://webexapis.com"
+	maxBody        = 256 << 10
+	maxReplyBytes  = 7439
+	maxReplyChars  = 7000
+	maxReplyParts  = 5
+	maxReportParts = 40
+	reportPause    = 500 * time.Millisecond
+	pathMessages   = "/v1/messages"
+	fieldRoomID    = "roomId"
 	// A webhook older than this is a replay (or a very late retry) and is not run.
 	maxAge = time.Hour
 	// ... and one from the future by more than this has a wrong clock.
@@ -96,10 +101,13 @@ type Adapter struct {
 	Client *chat.Client
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+	// Pause waits between the messages of a report; nil sleeps (tests).
+	Pause func(ctx context.Context, d time.Duration) error
 
-	mu     sync.Mutex
-	client *chat.Client
-	self   map[string]me // connection id + token fingerprint -> the bot
+	mu      sync.Mutex
+	client  *chat.Client
+	self    map[string]me // connection id + token fingerprint -> the bot
+	posting sync.Map      // connection id and target -> *sync.Mutex
 }
 
 func (a *Adapter) now() time.Time {

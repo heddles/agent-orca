@@ -24,29 +24,53 @@ import (
 	"time"
 )
 
-// ScheduleDestination is the Slack channel an administrator chose in the UI for
-// the reports of a schedule (table schedule_destinations).
+// ScheduleDestination is the chat channel or direct message an administrator
+// chose in the UI for the reports of a schedule (table schedule_destinations).
 type ScheduleDestination struct {
 	TenantID    string
 	Namespace   string
 	Name        string
+	Kind        string
 	App         string
 	ChannelID   string
 	ChannelName string
+	UserID      string
+	UserName    string
 	SetBy       string
 	SetAt       time.Time
 }
 
-const scheduleDestinationCols = `tenant_id, namespace, name, app, channel_id, channel_name, set_by, set_at`
+const (
+	scheduleDestKindSlack   = "slack"
+	scheduleDestinationCols = `tenant_id, namespace, name, kind, app, channel_id, channel_name, user_id, user_name, set_by, set_at`
+)
 
 func scanScheduleDestination(row interface{ Scan(...any) error }) (ScheduleDestination, error) {
 	var d ScheduleDestination
-	err := row.Scan(&d.TenantID, &d.Namespace, &d.Name, &d.App, &d.ChannelID, &d.ChannelName, &d.SetBy, &d.SetAt)
+	err := row.Scan(&d.TenantID, &d.Namespace, &d.Name, &d.Kind, &d.App, &d.ChannelID, &d.ChannelName, &d.UserID, &d.UserName, &d.SetBy, &d.SetAt)
 	return d, err
+}
+
+// ValidateScheduleDestination normalizes defaults and checks target invariants.
+func ValidateScheduleDestination(d *ScheduleDestination) error {
+	if d.Kind == "" {
+		d.Kind = scheduleDestKindSlack
+	}
+	if d.App == "" {
+		return errors.New("app is required")
+	}
+	hasChan, hasUser := d.ChannelID != "", d.UserID != ""
+	if hasChan == hasUser {
+		return errors.New("set exactly one of channelID and userID")
+	}
+	return nil
 }
 
 // SaveScheduleDestination stores the choice, replacing an earlier one.
 func (s *Store) SaveScheduleDestination(ctx context.Context, d ScheduleDestination) error {
+	if err := ValidateScheduleDestination(&d); err != nil {
+		return fmt.Errorf("saving the schedule's destination: %w", err)
+	}
 	err := s.scoped(ctx, func(tx dbtx, scope string) error {
 		tenant, err := rowTenant(scope, d.TenantID)
 		if err != nil {
@@ -56,12 +80,14 @@ func (s *Store) SaveScheduleDestination(ctx context.Context, d ScheduleDestinati
 			return ErrNoTenantScope
 		}
 		_, err = tx.ExecContext(ctx, `
-			INSERT INTO schedule_destinations (tenant_id, namespace, name, app, channel_id, channel_name, set_by)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			INSERT INTO schedule_destinations (tenant_id, namespace, name, kind, app, channel_id, channel_name, user_id, user_name, set_by)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 			ON CONFLICT (tenant_id, namespace, name) DO UPDATE SET
-			  app = EXCLUDED.app, channel_id = EXCLUDED.channel_id, channel_name = EXCLUDED.channel_name,
+			  kind = EXCLUDED.kind, app = EXCLUDED.app,
+			  channel_id = EXCLUDED.channel_id, channel_name = EXCLUDED.channel_name,
+			  user_id = EXCLUDED.user_id, user_name = EXCLUDED.user_name,
 			  set_by = EXCLUDED.set_by, set_at = now()`,
-			tenant, d.Namespace, d.Name, d.App, d.ChannelID, d.ChannelName, d.SetBy)
+			tenant, d.Namespace, d.Name, d.Kind, d.App, d.ChannelID, d.ChannelName, d.UserID, d.UserName, d.SetBy)
 		return err
 	})
 	if err != nil {

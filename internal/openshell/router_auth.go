@@ -142,6 +142,13 @@ func ApplyRouterAuth(policy *osv1.SandboxPolicy, routerHost, provider string) {
 // agentorca-router endpoint blocking /mcp, /v1/boards, and /v1/boards/** while
 // keeping LLM proxy routes (/v1/chat/completions, /v1/models, /v1/state/*) open.
 func ApplyBoardPolicy(policy *osv1.SandboxPolicy, routerHost string, disableBoards bool) {
+	ApplyBoardPolicyWithMCP(policy, routerHost, disableBoards, false)
+}
+
+// ApplyBoardPolicyWithMCP enforces board sandbox policy while optionally
+// leaving /mcp open for sandboxed harnesses that use model-router RAG
+// (KnowledgeBases) or Hindsight memory tools without Agent Boards.
+func ApplyBoardPolicyWithMCP(policy *osv1.SandboxPolicy, routerHost string, disableBoards, allowMCP bool) {
 	if policy == nil || !disableBoards || routerHost == "" {
 		return
 	}
@@ -149,7 +156,10 @@ func ApplyBoardPolicy(policy *osv1.SandboxPolicy, routerHost string, disableBoar
 	if !ok {
 		return
 	}
-	denyPaths := []string{"/mcp", "/v1/boards", "/v1/boards/**"}
+	denyPaths := []string{"/v1/boards", "/v1/boards/**"}
+	if !allowMCP {
+		denyPaths = append([]string{"/mcp"}, denyPaths...)
+	}
 	for i := range rule.Endpoints {
 		if !strings.EqualFold(rule.Endpoints[i].Host, routerHost) {
 			continue

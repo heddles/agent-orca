@@ -2,8 +2,9 @@
  * DeploymentView — chat interface for an AgentDeployment.
  * Migrated from ChatWindow with the new output-first layout and status bar.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import {
   answerClarification,
   cancelRun,
@@ -26,6 +27,13 @@ import { PHASE_COLOR } from '../lib/phaseColors'
 import { MCPAppFrame } from './MCPAppFrame'
 import { DESIGN } from '../lib/designSystem'
 import { Icon, ICON } from '../lib/icons'
+import { useViewport } from '../lib/viewport'
+
+const MD_COMPONENTS = {
+  table: ({ children }: { children?: ReactNode }) => (
+    <div className="ao-md-table-wrap"><table>{children}</table></div>
+  ),
+}
 
 interface Props {
   namespace: string
@@ -88,6 +96,7 @@ function fromChatMessages(msgs: ChatMessage[]): LocalMessage[] {
 }
 
 export function DeploymentView({ namespace, name, onNavigateToRun, examplePrompts = [] }: Props) {
+  const { isPhone } = useViewport()
   const [deployment, setDeployment] = useState<AgentDeploymentDetail | null>(null)
   const [messages, setMessages] = useState<LocalMessage[]>([])
   const [input, setInput] = useState('')
@@ -484,7 +493,7 @@ export function DeploymentView({ namespace, name, onNavigateToRun, examplePrompt
   }, [namespace, name, sessionId, subscribeToRun])
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+    bottomRef.current?.scrollIntoView?.({ behavior: 'smooth' })
   }, [messages, pending])
 
   const send = useCallback(async () => {
@@ -538,7 +547,7 @@ export function DeploymentView({ namespace, name, onNavigateToRun, examplePrompt
   return (
     <div style={s.root}>
       {/* Status bar */}
-      <div style={s.statusBar}>
+      <div style={isPhone ? { ...s.statusBar, ...s.statusBarPhone } : s.statusBar}>
         <div style={s.depName}>{name}</div>
         {deployment && <StatusBadge phase={deployment.phase} />}
         {pending && (
@@ -554,31 +563,37 @@ export function DeploymentView({ namespace, name, onNavigateToRun, examplePrompt
           </div>
         )}
         {deployment && deployment.message && deployment.phase === 'Failed' && (
-          <span style={s.errorChip} title={deployment.message}>
+          <span style={isPhone ? { ...s.errorChip, ...s.errorChipPhone } : s.errorChip} title={deployment.message}>
             {deployment.message}
           </span>
         )}
         {deployment && (deployment.maxContextTokens ?? 0) > 0 && (
-          <span style={s.contextChip}>
+          <span style={isPhone ? { ...s.contextChip, marginLeft: 0 } : s.contextChip}>
             <Icon icon={ICON.tokens} size={12} ariaHidden={true} /> {deployment.contextUsedTokens?.toLocaleString() ?? 0} / {deployment.maxContextTokens?.toLocaleString() ?? '—'} tokens
           </span>
         )}
-        <div style={{ flex: 1 }} />
+        {!isPhone && <div style={{ flex: 1 }} />}
         <span style={s.costChip}>${totalCost}</span>
         {sessionId && viewTab === 'chat' && (
-          <button type="button" style={s.newBtn} onClick={newSession}>New session</button>
+          <button
+            type="button"
+            style={isPhone ? { ...s.newBtn, ...s.newBtnPhone } : s.newBtn}
+            onClick={newSession}
+          >
+            New session
+          </button>
         )}
       </div>
 
       {/* Tab bar */}
-      <div role="tablist" style={s.tabBar}>
+      <div role="tablist" className="ao-scroll-x" style={isPhone ? { ...s.tabBar, ...s.tabBarPhone } : s.tabBar}>
         <button
           type="button"
           role="tab"
           aria-selected={viewTab === 'chat'}
           aria-controls="chat-panel"
           tabIndex={viewTab === 'chat' ? 0 : -1}
-          style={{ ...s.tab, ...(viewTab === 'chat' ? s.tabActive : {}) }}
+          style={{ ...s.tab, ...(isPhone ? s.tabPhone : {}), ...(viewTab === 'chat' ? s.tabActive : {}) }}
           onClick={() => setViewTab('chat')}
         >
           Chat
@@ -589,7 +604,7 @@ export function DeploymentView({ namespace, name, onNavigateToRun, examplePrompt
           aria-selected={viewTab === 'runs'}
           aria-controls="runs-panel"
           tabIndex={viewTab === 'runs' ? 0 : -1}
-          style={{ ...s.tab, ...(viewTab === 'runs' ? s.tabActive : {}) }}
+          style={{ ...s.tab, ...(isPhone ? s.tabPhone : {}), ...(viewTab === 'runs' ? s.tabActive : {}) }}
           onClick={() => setViewTab('runs')}
         >
           Runs ({runs.length})
@@ -597,7 +612,7 @@ export function DeploymentView({ namespace, name, onNavigateToRun, examplePrompt
       </div>
 
       {viewTab === 'runs' ? (
-        <div id="runs-panel" role="tabpanel" style={s.runsList}>
+        <div id="runs-panel" role="tabpanel" style={isPhone ? { ...s.runsList, ...s.runsListPhone } : s.runsList}>
           {runs.length === 0 && (
             <div style={s.empty}>No runs yet. Send a message to create one.</div>
           )}
@@ -605,7 +620,7 @@ export function DeploymentView({ namespace, name, onNavigateToRun, examplePrompt
             <button
               key={run.name}
               type="button"
-              style={s.runCard}
+              style={isPhone ? { ...s.runCard, minHeight: 44 } : s.runCard}
               onClick={() => onNavigateToRun?.(run.name, namespace)}
             >
               <div style={s.runCardHeader}>
@@ -630,11 +645,11 @@ export function DeploymentView({ namespace, name, onNavigateToRun, examplePrompt
           ))}
         </div>
       ) : (
-      <div id="chat-panel" role="tabpanel" aria-live="polite" style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      <div id="chat-panel" role="tabpanel" aria-live="polite" style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0, minWidth: 0 }}>
       {/* Messages */}
-      <div ref={messagesRef} style={s.messages}>
+      <div ref={messagesRef} style={isPhone ? { ...s.messages, ...s.messagesPhone } : s.messages}>
         {messages.length === 0 && !pending && (
-          <div style={s.empty}>
+          <div style={isPhone ? { ...s.empty, marginTop: 28 } : s.empty}>
             <div style={s.emptyTitle}>Start chatting with <strong>{name}</strong></div>
             <p style={s.emptySubtitle}>
               {examplePrompts.length > 0 ? 'Send a message to begin. Or try one of these prompts:' : 'Send a message to begin.'}
@@ -644,7 +659,7 @@ export function DeploymentView({ namespace, name, onNavigateToRun, examplePrompt
                 <button
                   key={p}
                   type="button"
-                  style={s.quickPromptBtn}
+                  style={isPhone ? { ...s.quickPromptBtn, ...s.quickPromptBtnPhone } : s.quickPromptBtn}
                   onClick={() => {
                     setInput(p)
                     inputRef.current?.focus()
@@ -693,10 +708,18 @@ export function DeploymentView({ namespace, name, onNavigateToRun, examplePrompt
               </div>
             )}
             {msg.content && (
-              <div style={msg.role === 'user' ? s.userMsg : s.assistantMsg}>
+              <div
+                style={
+                  msg.role === 'user'
+                    ? (isPhone ? { ...s.userMsg, ...s.bubblePhone } : s.userMsg)
+                    : (isPhone ? { ...s.assistantMsg, ...s.bubblePhone } : s.assistantMsg)
+                }
+              >
                 <div style={s.role}>{msg.role === 'user' ? 'You' : name}</div>
                 {msg.role === 'assistant' ? (
-                  <div style={s.mdWrap}><Markdown>{msg.content}</Markdown></div>
+                  <div className="ao-md" style={s.mdWrap}>
+                    <Markdown remarkPlugins={[remarkGfm]} components={MD_COMPONENTS}>{msg.content}</Markdown>
+                  </div>
                 ) : (
                   <div style={s.content}>{msg.content}</div>
                 )}
@@ -711,7 +734,7 @@ export function DeploymentView({ namespace, name, onNavigateToRun, examplePrompt
         })}
         {pending?.status === 'running' && (
           <div style={s.msgWrap}>
-            <div style={s.assistantMsg}>
+            <div style={isPhone ? { ...s.assistantMsg, ...s.bubblePhone } : s.assistantMsg}>
               <div style={s.role}>{name}</div>
               {traceEvents.length > 0 ? (
                 <div style={s.traceBlock}>
@@ -747,7 +770,7 @@ export function DeploymentView({ namespace, name, onNavigateToRun, examplePrompt
               )}
               <button
                 type="button"
-                style={s.stopBtn}
+                style={isPhone ? { ...s.stopBtn, ...s.stopBtnPhone } : s.stopBtn}
                 onClick={() => {
                   if (!pending) return
                   cancelRun(pending.runName, namespace)
@@ -774,12 +797,12 @@ export function DeploymentView({ namespace, name, onNavigateToRun, examplePrompt
         )}
         {clarify && (
           <div style={s.msgWrap}>
-            <div style={s.clarifyMsg}>
+            <div style={isPhone ? { ...s.clarifyMsg, ...s.bubblePhone } : s.clarifyMsg}>
               <div style={s.role}>{name} needs your input</div>
               <div style={s.content}>{clarify.question}</div>
               <div style={s.clarifyInputArea}>
                 <textarea
-                  style={s.clarifyTextarea}
+                  style={isPhone ? { ...s.clarifyTextarea, fontSize: 16, minHeight: 44 } : s.clarifyTextarea}
                   value={clarifyInput}
                   onChange={(e) => setClarifyInput(e.target.value)}
                   onKeyDown={(e) => {
@@ -792,7 +815,7 @@ export function DeploymentView({ namespace, name, onNavigateToRun, examplePrompt
                   rows={2}
                 />
                 <button
-                  style={{ ...s.sendBtn, opacity: clarifyInput.trim() ? 1 : 0.4 }}
+                  style={{ ...s.sendBtn, ...(isPhone ? s.touchBtnPhone : {}), opacity: clarifyInput.trim() ? 1 : 0.4 }}
                   disabled={!clarifyInput.trim()}
                   onClick={submitClarifyAnswer}
                   aria-label="Send answer"
@@ -800,7 +823,7 @@ export function DeploymentView({ namespace, name, onNavigateToRun, examplePrompt
                   <Icon icon={ICON.send} size={14} />
                 </button>
                 <button
-                  style={s.cancelBtn}
+                  style={isPhone ? { ...s.cancelBtn, ...s.touchBtnPhone } : s.cancelBtn}
                   onClick={cancelClarify}
                   aria-label="Cancel clarification request"
                   title="Cancel this request"
@@ -819,7 +842,7 @@ export function DeploymentView({ namespace, name, onNavigateToRun, examplePrompt
       {showJumpBtn && (
         <button
           type="button"
-          style={s.jumpBtn}
+          style={isPhone ? { ...s.jumpBtn, ...s.jumpBtnPhone } : s.jumpBtn}
           onClick={() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' })}
           aria-label="Jump to latest message"
           title="Jump to bottom"
@@ -829,10 +852,10 @@ export function DeploymentView({ namespace, name, onNavigateToRun, examplePrompt
       )}
 
       {/* Input area */}
-      <div style={s.inputArea}>
+      <div style={isPhone ? { ...s.inputArea, ...s.inputAreaPhone } : s.inputArea}>
         <textarea
           ref={inputRef}
-          style={s.textarea}
+          style={isPhone ? { ...s.textarea, ...s.textareaPhone } : s.textarea}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
@@ -842,7 +865,11 @@ export function DeploymentView({ namespace, name, onNavigateToRun, examplePrompt
         />
         <button
           type="button"
-          style={{ ...s.sendBtn, opacity: input.trim() && pending?.status !== 'running' && !clarify ? 1 : 0.4 }}
+          style={{
+            ...s.sendBtn,
+            ...(isPhone ? s.touchBtnPhone : {}),
+            opacity: input.trim() && pending?.status !== 'running' && !clarify ? 1 : 0.4,
+          }}
           onClick={send}
           disabled={!input.trim() || pending?.status === 'running' || !!clarify}
           aria-label="Send message"
@@ -858,9 +885,12 @@ export function DeploymentView({ namespace, name, onNavigateToRun, examplePrompt
 
 const s: Record<string, React.CSSProperties> = {
   root: {
+    position: 'relative',
     display: 'flex',
     flexDirection: 'column',
     height: '100%',
+    width: '100%',
+    minWidth: 0,
     overflow: 'hidden',
   },
   statusBar: {
@@ -872,8 +902,13 @@ const s: Record<string, React.CSSProperties> = {
     background: 'var(--ds-bg)',
     flexShrink: 0,
   },
-  depName: { fontSize: 16, fontWeight: 700, color: 'var(--ds-text-primary)' },
-  depMeta: { fontSize: 12, color: 'var(--ds-text-muted)' },
+  statusBarPhone: {
+    padding: '8px 12px',
+    gap: 6,
+    flexWrap: 'wrap',
+  },
+  depName: { fontSize: 16, fontWeight: 700, color: 'var(--ds-text-primary)', overflowWrap: 'anywhere' },
+  depMeta: { fontSize: 12, color: 'var(--ds-text-muted)', overflowWrap: 'anywhere' },
   costChip: {
     fontSize: 12,
     fontWeight: 600,
@@ -892,11 +927,16 @@ const s: Record<string, React.CSSProperties> = {
     border: '1px solid rgba(239,68,68,.3)',
     padding: '3px 10px',
     borderRadius: 12,
-    maxWidth: 400,
+    maxWidth: 'min(100%, 400px)',
     overflow: 'hidden',
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
     cursor: 'help',
+  },
+  errorChipPhone: {
+    maxWidth: '100%',
+    whiteSpace: 'normal',
+    overflowWrap: 'anywhere',
   },
   streamingIndicator: {
     display: 'inline-flex',
@@ -929,13 +969,22 @@ const s: Record<string, React.CSSProperties> = {
   },
   tabBar: {
     display: 'flex',
+    flexWrap: 'nowrap',
     gap: 0,
     borderBottom: `1px solid var(--ds-border)`,
     background: 'var(--ds-bg)',
     flexShrink: 0,
     padding: '0 28px',
+    maxWidth: '100%',
+  },
+  tabBarPhone: {
+    padding: '0 12px',
   },
   tab: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    flexShrink: 0,
+    whiteSpace: 'nowrap',
     padding: '8px 16px',
     fontSize: 13,
     fontWeight: 500,
@@ -948,6 +997,10 @@ const s: Record<string, React.CSSProperties> = {
     transitionDuration: '0.15s',
     transitionTimingFunction: 'ease',
   },
+  tabPhone: {
+    minHeight: 44,
+    padding: '10px 14px',
+  },
   tabActive: {
     color: 'var(--ds-accent)',
     borderBottom: '2px solid var(--ds-accent)',
@@ -959,6 +1012,9 @@ const s: Record<string, React.CSSProperties> = {
     display: 'flex',
     flexDirection: 'column',
     gap: 6,
+  },
+  runsListPhone: {
+    padding: 12,
   },
   runCard: {
     padding: '10px 14px',
@@ -986,6 +1042,7 @@ const s: Record<string, React.CSSProperties> = {
     display: 'flex',
     alignItems: 'center',
     gap: 8,
+    flexWrap: 'wrap',
   },
   runDot: {
     width: 7,
@@ -998,6 +1055,7 @@ const s: Record<string, React.CSSProperties> = {
     fontWeight: 600,
     color: 'var(--ds-text-primary)',
     fontFamily: 'ui-monospace, "SFMono-Regular", "Menlo", "Monaco", monospace',
+    overflowWrap: 'anywhere',
   },
   runCardPhase: {
     fontSize: 11,
@@ -1014,6 +1072,7 @@ const s: Record<string, React.CSSProperties> = {
     fontSize: 11,
     color: 'var(--ds-text-muted)',
     paddingLeft: 15,
+    overflowWrap: 'anywhere',
   },
   newBtn: {
     fontSize: 11,
@@ -1028,6 +1087,11 @@ const s: Record<string, React.CSSProperties> = {
     transitionDuration: '0.15s',
     transitionTimingFunction: 'ease',
   },
+  newBtnPhone: {
+    minHeight: 44,
+    padding: '0 12px',
+    fontSize: 13,
+  },
   messages: {
     flex: 1,
     minHeight: 0,
@@ -1036,6 +1100,10 @@ const s: Record<string, React.CSSProperties> = {
     display: 'flex',
     flexDirection: 'column',
     gap: DESIGN.space.xl,
+  },
+  messagesPhone: {
+    padding: 12,
+    gap: 12,
   },
   empty: {
     color: 'var(--ds-text-muted)',
@@ -1078,7 +1146,12 @@ const s: Record<string, React.CSSProperties> = {
     transitionDuration: '0.15s',
     transitionTimingFunction: 'ease',
   },
-  msgWrap: { display: 'flex', flexDirection: 'column' },
+  quickPromptBtnPhone: {
+    minHeight: 44,
+    width: '100%',
+    padding: '10px 14px',
+  },
+  msgWrap: { display: 'flex', flexDirection: 'column', minWidth: 0 },
   userMsg: {
     alignSelf: 'flex-end',
     maxWidth: '75%',
@@ -1104,6 +1177,10 @@ const s: Record<string, React.CSSProperties> = {
     lineHeight: 1.65,
     boxShadow: 'var(--ds-card-shadow)',
   },
+  bubblePhone: {
+    maxWidth: '92%',
+    padding: '10px 12px',
+  },
   role: {
     fontSize: 10,
     fontWeight: 700,
@@ -1113,7 +1190,7 @@ const s: Record<string, React.CSSProperties> = {
     letterSpacing: '0.04em',
   },
   content: { whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
-  mdWrap: { color: 'var(--ds-text-primary)', fontSize: 14, lineHeight: 1.65, wordBreak: 'break-word' },
+  mdWrap: { color: 'var(--ds-text-primary)', fontSize: 14, lineHeight: 1.65, wordBreak: 'break-word', minWidth: 0 },
   thinking: { color: 'var(--ds-text-secondary)', fontSize: 13, fontStyle: 'italic' },
   traceBlock: { display: 'flex', flexDirection: 'column', gap: 4 },
   traceRow: {
@@ -1194,6 +1271,12 @@ const s: Record<string, React.CSSProperties> = {
     transitionTimingFunction: 'ease',
     zIndex: 10,
   },
+  jumpBtnPhone: {
+    width: 44,
+    height: 44,
+    right: 12,
+    bottom: 72,
+  },
   inputArea: {
     display: 'flex',
     gap: 10,
@@ -1201,6 +1284,14 @@ const s: Record<string, React.CSSProperties> = {
     borderTop: `1px solid var(--ds-border)`,
     alignItems: 'flex-end',
     flexShrink: 0,
+  },
+  inputAreaPhone: {
+    position: 'sticky',
+    bottom: 0,
+    zIndex: 10,
+    background: 'var(--ds-bg)',
+    gap: 8,
+    padding: '10px 12px calc(10px + env(safe-area-inset-bottom))',
   },
   textarea: {
     flex: 1,
@@ -1220,6 +1311,11 @@ const s: Record<string, React.CSSProperties> = {
     transitionDuration: '0.15s',
     transitionTimingFunction: 'ease',
   },
+  textareaPhone: {
+    fontSize: 16,
+    minHeight: 44,
+    padding: '10px 12px',
+  },
   sendBtn: {
     width: 42,
     height: 42,
@@ -1231,6 +1327,9 @@ const s: Record<string, React.CSSProperties> = {
     fontSize: 18,
     fontWeight: 700,
     flexShrink: 0,
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
     transitionProperty: 'opacity, background-color, transform',
     transitionDuration: '0.15s',
     transitionTimingFunction: 'ease',
@@ -1246,9 +1345,16 @@ const s: Record<string, React.CSSProperties> = {
     fontSize: 16,
     fontWeight: 700,
     flexShrink: 0,
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
     transitionProperty: 'border-color, color, background-color',
     transitionDuration: '0.15s',
     transitionTimingFunction: 'ease',
+  },
+  touchBtnPhone: {
+    width: 44,
+    height: 44,
   },
   stopBtn: {
     marginTop: 8,
@@ -1260,8 +1366,16 @@ const s: Record<string, React.CSSProperties> = {
     color: 'var(--ds-error)',
     fontSize: 12,
     fontWeight: 600,
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 6,
     transitionProperty: 'background-color, color',
     transitionDuration: '0.15s',
     transitionTimingFunction: 'ease',
+  },
+  stopBtnPhone: {
+    minHeight: 44,
+    padding: '8px 14px',
+    fontSize: 13,
   },
 }

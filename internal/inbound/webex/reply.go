@@ -120,11 +120,11 @@ func (a *Adapter) Reply(ctx context.Context, c inbound.Connection, to inbound.Re
 		return errors.New("the reply target is not valid")
 	}
 	for _, part := range chat.RenderBytes(res.Text, a.Capabilities(), maxReplyBytes) {
-		msg := map[string]string{"roomId": t.Room, "markdown": part}
+		msg := map[string]string{fieldRoomID: t.Room, "markdown": part}
 		if t.Parent != "" {
 			msg["parentId"] = t.Parent
 		}
-		if err := a.call(ctx, c, http.MethodPost, "/v1/messages", msg, nil); err != nil {
+		if err := a.call(ctx, c, http.MethodPost, pathMessages, msg, nil); err != nil {
 			return err
 		}
 	}

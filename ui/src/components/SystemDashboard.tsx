@@ -31,6 +31,7 @@ import { PHASE_COLOR } from '../lib/phaseColors'
 import { ICON } from '../lib/icons'
 import type { ResourceTab } from './ResourceList'
 import { DESIGN } from '../lib/designSystem'
+import { useViewport } from '../lib/viewport'
 
 interface Props {
   navigateToTab: (tab: ResourceTab) => void
@@ -50,6 +51,7 @@ interface Stats {
 }
 
 export function SystemDashboard({ navigateToTab }: Props) {
+  const { isPhone } = useViewport()
   const [stats, setStats] = useState<Stats | null>(null)
 
   useEffect(() => {
@@ -140,8 +142,8 @@ export function SystemDashboard({ navigateToTab }: Props) {
 
   if (!stats) {
     return (
-      <div style={s.root}>
-        <div style={s.hero}>
+      <div style={isPhone ? { ...s.root, padding: '14px 16px 24px', gap: 20 } : s.root}>
+        <div style={isPhone ? { ...s.hero, padding: 16 } : s.hero}>
           <div style={s.skeletonLine} />
           <div style={{ ...s.skeletonLine, width: '60%', marginTop: 4 }} />
         </div>
@@ -158,9 +160,9 @@ export function SystemDashboard({ navigateToTab }: Props) {
   }
 
   return (
-    <div style={s.root}>
+    <div style={isPhone ? { ...s.root, padding: '14px 16px 24px', gap: 20 } : s.root}>
       {/* Hero Header */}
-      <div style={s.hero}>
+      <div style={isPhone ? { ...s.hero, padding: 16 } : s.hero}>
         <div>
           <h1 style={s.heroTitle}>Agent Orcastrator</h1>
           <p style={s.heroSubtitle}>AI Agent Orchestration Platform</p>
@@ -349,7 +351,7 @@ const s: Record<string, React.CSSProperties> = {
   },
   cardsGrid: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
     gap: 16,
   },
   costCard: {

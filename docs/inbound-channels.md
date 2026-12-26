@@ -188,7 +188,8 @@ Chat platforms differ from mail in who the sender is, where the conversation liv
 
 - Further chat adapters beyond the five in [chat-channels.md](chat-channels.md) (Discord, Telegram, WhatsApp, ...): the chat contract above is meant to make each one small. None of the five has been tried against the real service.
 - A per-connection `requireLinkedUser` (a chat sender must be a linked agent-orca user): future work. Today a chat user is never an agent-orca user and a run never has an invoker.
-- Socket Mode (Slack) and the bot-account websocket (Mattermost direct messages).
+- The Mattermost bot-account websocket (inbound direct messages; proactive outbound DMs via REST API are built).
+- Interactive approve/deny buttons and chat group approvals (deferred until chat identity is tied to login).
 - Mapping a sender to a signed-in agent-orca user. Identities in the UI API do not carry an email address, so there is nothing to match against. The core has a `Message.UserID` field for it; it would be informational only, because a run from a channel is a trigger actor's run and never a person's, and it would never grant a per-user connection.
 - IMAP IDLE (push). A poll runs every `pollSeconds` (30 to 3600, default 60).
 - Several replicas of a webhook endpoint share no replay memory (as for the trigger webhooks).

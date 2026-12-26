@@ -31,8 +31,9 @@ import (
 )
 
 // Runner runs the background work of the channels on the elected leader: one
-// poller per connection of a polling adapter, the delivery of answers, and the
-// pruning of the ledger. With no connections it does nothing.
+// poller per connection of a polling adapter, one stream per connection of a
+// streaming adapter, the delivery of answers, and the pruning of the ledger.
+// With no connections it does nothing.
 type Runner struct {
 	P *Pipeline
 	// SyncEvery is how often the connections are re-read (default 30s).
@@ -45,10 +46,19 @@ type Runner struct {
 	PollTimeout time.Duration
 	// Retention is how long ledger rows are kept for de-duplication (default 30 days).
 	Retention time.Duration
+	// StreamReconnectDelay waits before reconnecting after a clean Stream return (default 1s).
+	StreamReconnectDelay time.Duration
+	// StreamBackoff is the initial wait after a Stream failure (default 2s).
+	StreamBackoff time.Duration
+	// StreamMaxBackoff caps the exponential wait after repeated Stream failures (default 5m).
+	StreamMaxBackoff time.Duration
+	// StreamHealthyAfter resets Stream error backoff when a connection stays up at least this long (default 30s).
+	StreamHealthyAfter time.Duration
 
 	sem     chan struct{}
 	mu      sync.Mutex
 	pollers map[string]*pollerHandle
+	streams map[string]*pollerHandle
 	wg      sync.WaitGroup
 }
 
@@ -76,6 +86,7 @@ func (r *Runner) Start(ctx context.Context) error {
 	r.mu.Lock()
 	r.sem = make(chan struct{}, n)
 	r.pollers = map[string]*pollerHandle{}
+	r.streams = map[string]*pollerHandle{}
 	r.mu.Unlock()
 	syncT := time.NewTicker(orDur(r.SyncEvery, 30*time.Second))
 	replyT := time.NewTicker(orDur(r.ReplyEvery, 5*time.Second))
@@ -90,6 +101,9 @@ func (r *Runner) Start(ctx context.Context) error {
 		case <-ctx.Done():
 			r.mu.Lock()
 			for _, h := range r.pollers {
+				h.cancel()
+			}
+			for _, h := range r.streams {
 				h.cancel()
 			}
 			r.mu.Unlock()
@@ -110,39 +124,66 @@ func (r *Runner) Start(ctx context.Context) error {
 	}
 }
 
-// Sync starts, restarts and stops pollers so they match the stored connections.
+// Sync starts, restarts and stops pollers and streams so they match the stored
+// connections.
 func (r *Runner) Sync(ctx context.Context) {
 	conns, err := r.P.Store.ListInboundConnections(ctx, nil, "")
 	if err != nil {
 		slog.Warn("listing inbound connections", "err", err)
 		return
 	}
-	want := map[string]postgresql.InboundConnection{}
+	wantPoll := map[string]postgresql.InboundConnection{}
+	wantStream := map[string]postgresql.InboundConnection{}
 	for _, c := range conns {
 		if !c.Enabled {
 			continue
 		}
-		if a, ok := r.P.Registry.Get(c.Kind); ok {
-			if _, isPoller := a.(Poller); isPoller && polls(a, c.Config) {
-				want[c.ID] = c
-			}
+		a, ok := r.P.Registry.Get(c.Kind)
+		if !ok {
+			continue
+		}
+		if _, isPoller := a.(Poller); isPoller && polls(a, c.Config) {
+			wantPoll[c.ID] = c
+		}
+		if _, isStreamer := a.(Streamer); isStreamer && streams(a, c.Config) {
+			wantStream[c.ID] = c
 		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.pollers == nil {
+		r.pollers = map[string]*pollerHandle{}
+	}
+	if r.streams == nil {
+		r.streams = map[string]*pollerHandle{}
+	}
 	for id, h := range r.pollers {
-		if c, ok := want[id]; !ok || h.print != fingerprint(c) {
+		if c, ok := wantPoll[id]; !ok || h.print != fingerprint(c) {
 			h.cancel()
 			delete(r.pollers, id)
 		}
 	}
-	for id, c := range want {
+	for id, c := range wantPoll {
 		if _, running := r.pollers[id]; running {
 			continue
 		}
 		pctx, cancel := context.WithCancel(ctx)
 		r.pollers[id] = &pollerHandle{cancel: cancel, print: fingerprint(c)}
 		r.wg.Go(func() { r.poll(pctx, c) })
+	}
+	for id, h := range r.streams {
+		if c, ok := wantStream[id]; !ok || h.print != fingerprint(c) {
+			h.cancel()
+			delete(r.streams, id)
+		}
+	}
+	for id, c := range wantStream {
+		if _, running := r.streams[id]; running {
+			continue
+		}
+		sctx, cancel := context.WithCancel(ctx)
+		r.streams[id] = &pollerHandle{cancel: cancel, print: fingerprint(c)}
+		r.wg.Go(func() { r.stream(sctx, c) })
 	}
 }
 
@@ -151,6 +192,13 @@ func (r *Runner) Running() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.pollers)
+}
+
+// Streaming is the number of long-lived streams started.
+func (r *Runner) Streaming() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.streams)
 }
 
 // polls reports whether a connection of a polling adapter needs a poller.
@@ -163,8 +211,18 @@ func polls(a Adapter, config json.RawMessage) bool {
 	return err == nil && sel.Polls(s.Adapter)
 }
 
+// streams reports whether a connection of a streaming adapter needs a stream.
+func streams(a Adapter, config json.RawMessage) bool {
+	sel, ok := a.(StreamSelector)
+	if !ok {
+		return true
+	}
+	s, err := ParseSettings(config)
+	return err == nil && sel.Streams(s.Adapter)
+}
+
 func fingerprint(c postgresql.InboundConnection) string {
-	return c.UpdatedAt.UTC().Format(time.RFC3339Nano) + "|" + c.SecretRef
+	return c.UpdatedAt.UTC().Format(time.RFC3339Nano) + "|" + c.SecretRef + "|" + c.CredentialsKeyID
 }
 
 // poll is the loop of one connection: a poll, then a wait that grows while polls
@@ -220,6 +278,69 @@ func (r *Runner) pollOnce(ctx context.Context, sc postgresql.InboundConnection) 
 	}
 	if rerr := r.P.Store.RecordInboundStatus(scope, sc.ID, st); rerr != nil {
 		slog.Warn("recording an inbound poll", "connection", sc.ID, "err", rerr)
+	}
+	return err
+}
+
+// stream keeps one streaming connection alive until ctx ends: a clean return
+// reconnects promptly (for example after a server-requested refresh); errors
+// back off exponentially up to StreamMaxBackoff and reset once a session stays
+// healthy for StreamHealthyAfter.
+func (r *Runner) stream(ctx context.Context, sc postgresql.InboundConnection) {
+	reconnectDelay := orDur(r.StreamReconnectDelay, time.Second)
+	backoffBase := orDur(r.StreamBackoff, 2*time.Second)
+	maxBackoff := orDur(r.StreamMaxBackoff, 5*time.Minute)
+	healthyAfter := orDur(r.StreamHealthyAfter, 30*time.Second)
+	fails := 0
+	for {
+		started := r.P.now()
+		err := r.streamOnce(ctx, sc)
+		if ctx.Err() != nil {
+			return
+		}
+		var wait time.Duration
+		if err == nil {
+			fails = 0
+			wait = reconnectDelay
+		} else {
+			if r.P.now().Sub(started) >= healthyAfter {
+				fails = 0
+			}
+			fails++
+			wait = min(backoffBase<<min(fails-1, 8), maxBackoff)
+		}
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (r *Runner) streamOnce(ctx context.Context, sc postgresql.InboundConnection) error {
+	scope := postgresql.WithTenant(ctx, sc.TenantID)
+	a, _ := r.P.Registry.Get(sc.Kind)
+	st, ok := a.(Streamer)
+	if !ok {
+		return ErrUnknownKind
+	}
+	c, err := r.P.Resolve(ctx, sc)
+	if err == nil {
+		err = st.Stream(ctx, c, r.P)
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	now := r.P.now()
+	status := postgresql.InboundStatus{PolledAt: &now, SetError: true}
+	if err != nil {
+		status.LastError = clip(safeErr(err, c), 300)
+		slog.Warn("streaming an inbound connection failed", "connection", sc.ID, "kind", sc.Kind, "err", status.LastError)
+	}
+	if rerr := r.P.Store.RecordInboundStatus(scope, sc.ID, status); rerr != nil {
+		slog.Warn("recording an inbound stream status", "connection", sc.ID, "err", rerr)
 	}
 	return err
 }

@@ -153,7 +153,7 @@ export function GateFailure({ gate, canOverride, overrideAllowed = true, busy, o
     : gate.status === 'stale' ? 'The agent or the dataset changed since the last evaluation. Run "Evaluate now" again.' : ''
   return (
     <div role="alert" style={{ border: '1px solid var(--ds-error)', borderRadius: 6, padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <strong style={{ fontSize: 13, color: ds.error }}>Publishing is blocked by the quality gate</strong>
         <DSChip size="sm" variant={GATE_VARIANT[gate.status] ?? 'neutral'}>{GATE_WORDS[gate.status] ?? gate.status}</DSChip>
       </div>

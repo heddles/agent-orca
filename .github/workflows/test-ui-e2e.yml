@@ -142,6 +142,13 @@ jobs:
           ls ui/test-results/ 2>/dev/null || true
 
       - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mobile-screenshots
+          path: ui/test-results/mobile-screenshots/
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playwright-report

@@ -14,6 +14,7 @@ import {
 import { canWriteEvals, useRoles } from '../lib/access'
 import { ds } from '../lib/designSystem'
 import { ms, pct, usd } from '../lib/evalFormat'
+import { ScrollTable } from '../lib/layout'
 import { DSButton, DSChip } from '../lib/primitives'
 import { ROUTES } from '../lib/routes'
 import { Field, field } from './BuilderParts'
@@ -196,32 +197,38 @@ export function BuilderCheckPanel({ namespace, name, draft, blocked }: Props) {
             </p>
           )}
           {exp.warnings?.map((w) => <p key={w} style={field.help}>{w}</p>)}
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-            <caption style={{ position: 'absolute', left: -9999 }}>Result of each case</caption>
-            <thead>
-              <tr style={{ textAlign: 'left', color: ds.textSecondary }}>
-                <th scope="col">Case</th><th scope="col">Result</th><th scope="col">Score</th><th scope="col">Cost</th><th scope="col">Time</th>
-                {withPublished && <th scope="col">Published</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {draftRows.map((r) => {
-                const sc = scoreOf(r)
-                const live = liveByCase.get(r.caseId)
-                const text = r.caseId !== undefined ? inputs[r.caseId] : undefined
-                return (
-                  <tr key={r.id} style={{ borderTop: '1px solid var(--ds-border)' }}>
-                    <td title={text} style={{ maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{text ? text : `Case ${r.caseId ?? ''}`}</td>
-                    <td><DSChip size="sm" variant={r.phase === 'Skipped' ? 'neutral' : r.casePass ? 'success' : 'error'}>{r.phase === 'Skipped' ? 'Skipped' : r.casePass ? 'Pass' : 'Fail'}</DSChip></td>
-                    <td>{sc === undefined ? '-' : pct(sc)}</td>
-                    <td>{usd(r.costUsd)}</td>
-                    <td>{ms(r.latencyMs)}</td>
-                    {withPublished && <td>{live ? (live.casePass ? 'Pass' : 'Fail') : '-'}</td>}
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+          <ScrollTable ariaLabel="Result of each case">
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+              <caption style={{ position: 'absolute', left: -9999 }}>Result of each case</caption>
+              <thead>
+                <tr style={{ textAlign: 'left', color: ds.textSecondary }}>
+                  <th scope="col" style={{ padding: '4px 6px 4px 0', whiteSpace: 'nowrap' }}>Case</th>
+                  <th scope="col" style={{ padding: '4px 6px', whiteSpace: 'nowrap' }}>Result</th>
+                  <th scope="col" style={{ padding: '4px 6px', whiteSpace: 'nowrap' }}>Score</th>
+                  <th scope="col" style={{ padding: '4px 6px', whiteSpace: 'nowrap' }}>Cost</th>
+                  <th scope="col" style={{ padding: '4px 6px', whiteSpace: 'nowrap' }}>Time</th>
+                  {withPublished && <th scope="col" style={{ padding: '4px 0 4px 6px', whiteSpace: 'nowrap' }}>Published</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {draftRows.map((r) => {
+                  const sc = scoreOf(r)
+                  const live = liveByCase.get(r.caseId)
+                  const text = r.caseId !== undefined ? inputs[r.caseId] : undefined
+                  return (
+                    <tr key={r.id} style={{ borderTop: '1px solid var(--ds-border)' }}>
+                      <td title={text} style={{ padding: '6px 6px 6px 0', minWidth: 110, maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{text ? text : `Case ${r.caseId ?? ''}`}</td>
+                      <td style={{ padding: '6px', whiteSpace: 'nowrap' }}><DSChip size="sm" variant={r.phase === 'Skipped' ? 'neutral' : r.casePass ? 'success' : 'error'}>{r.phase === 'Skipped' ? 'Skipped' : r.casePass ? 'Pass' : 'Fail'}</DSChip></td>
+                      <td style={{ padding: '6px', whiteSpace: 'nowrap' }}>{sc === undefined ? '-' : pct(sc)}</td>
+                      <td style={{ padding: '6px', whiteSpace: 'nowrap' }}>{usd(r.costUsd)}</td>
+                      <td style={{ padding: '6px', whiteSpace: 'nowrap' }}>{ms(r.latencyMs)}</td>
+                      {withPublished && <td style={{ padding: '6px 0 6px 6px', whiteSpace: 'nowrap' }}>{live ? (live.casePass ? 'Pass' : 'Fail') : '-'}</td>}
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </ScrollTable>
         </div>
       )}
     </section>

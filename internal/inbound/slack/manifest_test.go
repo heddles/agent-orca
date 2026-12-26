@@ -49,7 +49,7 @@ func TestSetupLinkFillsInTheAppSettings(t *testing.T) {
 	if m.Settings.Events.URL != receive || m.Settings.Socket || len([]rune(m.Display.Name)) != maxAppName {
 		t.Errorf("manifest = %+v", m)
 	}
-	if !slices.Contains(m.Settings.Events.Events, "app_mention") || !slices.Contains(m.OAuth.Scopes.Bot, "chat:write") {
+	if !slices.Contains(m.Settings.Events.Events, "app_mention") || !slices.Contains(m.OAuth.Scopes.Bot, "chat:write") || !slices.Contains(m.OAuth.Scopes.Bot, "im:write") {
 		t.Errorf("manifest = %+v", m)
 	}
 	for _, wide := range []string{"channels:history", "groups:history", "commands"} {

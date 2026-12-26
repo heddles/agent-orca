@@ -90,3 +90,59 @@ func TestPostSaysHowMuchOfAReportArrived(t *testing.T) {
 		t.Errorf("err = %v after %d calls", err, len(api.calls))
 	}
 }
+
+func TestOpenDirectOpensDMAndExplainsRefusals(t *testing.T) {
+	api := newFakeSlack(t)
+	a, c := adapter(api.srv.URL), conn(t, defaultSettings)
+
+	// Invalid member ids are rejected before calling Slack.
+	for _, bad := range []string{"", "C0123ABCD", "u0123abcd", "U1", "U0123 bad"} {
+		if _, err := a.OpenDirect(context.Background(), c, bad); err == nil {
+			t.Errorf("OpenDirect(%q) succeeded, want error", bad)
+		}
+	}
+	if len(api.calls) != 0 {
+		t.Fatalf("invalid user ids called Slack: %+v", api.calls)
+	}
+
+	// Happy path: conversations.open returns the DM channel id, which Post uses.
+	api.script = []func(http.ResponseWriter){
+		func(w http.ResponseWriter) { _, _ = w.Write([]byte(`{"ok":true,"channel":{"id":"D0DM12345"}}`)) },
+		nil, // chat.postMessage
+		func(w http.ResponseWriter) { _, _ = w.Write([]byte(`{"ok":false,"error":"missing_scope"}`)) },
+		func(w http.ResponseWriter) { _, _ = w.Write([]byte(`{"ok":true,"channel":{"id":""}}`)) },
+	}
+	place, err := a.OpenDirect(context.Background(), c, "U0123ABCD")
+	if err != nil {
+		t.Fatalf("OpenDirect: %v", err)
+	}
+	if place != "D0DM12345" {
+		t.Fatalf("place = %q, want D0DM12345", place)
+	}
+	if len(api.calls) != 1 || api.calls[0].method != methodConversationsOpen || api.calls[0].body["users"] != "U0123ABCD" {
+		t.Fatalf("calls = %+v", api.calls)
+	}
+	if err := a.Post(context.Background(), c, place, "approval notice", ""); err != nil {
+		t.Fatalf("Post to DM: %v", err)
+	}
+	if len(api.calls) != 2 || api.calls[1].method != methodPostMessage || api.calls[1].body["channel"] != "D0DM12345" {
+		t.Fatalf("post calls = %+v", api.calls)
+	}
+
+	// missing_scope gets actionable help and never leaks the bot token.
+	err = func() error {
+		_, err := a.OpenDirect(context.Background(), c, "U0123ABCD")
+		return err
+	}()
+	if err == nil || !strings.Contains(err.Error(), "im:write") || strings.Contains(err.Error(), botTok) {
+		t.Errorf("missing_scope err = %v", err)
+	}
+	if len(api.calls) != 3 {
+		t.Errorf("Slack's refusal was retried: %d calls", len(api.calls))
+	}
+
+	// Empty channel id in a 200 ok response is refused.
+	if _, err := a.OpenDirect(context.Background(), c, "W0123GRID"); err == nil || !strings.Contains(err.Error(), "valid channel id") {
+		t.Errorf("empty channel id err = %v", err)
+	}
+}

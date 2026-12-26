@@ -507,7 +507,7 @@ func TestConfigValidationAndDescriptor(t *testing.T) {
 		}
 	}
 	d := a.Describe()
-	if d.Title != "Slack" || len(d.Setup) == 0 || !strings.Contains(strings.Join(d.Setup, " "), "{{url}}") || len(d.SecretKeys) != 2 {
+	if d.Title != "Slack" || len(d.Setup) == 0 || !strings.Contains(strings.Join(d.Setup, " "), "{{url}}") || len(d.SecretKeys) != 3 {
 		t.Errorf("descriptor = %+v", d)
 	}
 	caps := a.Capabilities()

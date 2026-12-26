@@ -30,6 +30,7 @@ export const ROUTES = {
   myConnections: '/connections',
   knowledge: '/settings/knowledge',
   chatApps: '/settings/chat-apps',
+  notifications: '/settings/notifications',
   eventSources: '/settings/event-sources',
 } as const
 

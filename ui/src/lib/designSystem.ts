@@ -215,6 +215,9 @@ export function applyDesignSystem(): void {
       --ds-transition-fast: background-color, border-color, color, opacity;
       --ds-transition-fast-dur: 0.15s;
       --ds-ease-out: cubic-bezier(0.2, 0, 0, 1);
+
+      /* === Responsive form sizing === */
+      --ds-input-font-size: 14px;
     }
 
     /* === Light mode overrides (better-colors §10) === */
@@ -256,6 +259,11 @@ export function applyDesignSystem(): void {
       --ds-md-table-bg: rgba(226,232,240,.5);
       --ds-md-code-bg: rgba(15,23,42,.06);
       --ds-md-pre-bg: rgba(248,250,252,.8);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
 
     /* Hover states for sidebar list buttons (gated on hover capability) */
     @media (hover: hover) {
@@ -267,16 +275,56 @@ export function applyDesignSystem(): void {
     html {
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
+      overscroll-behavior: none;
     }
 
     body {
       margin: 0;
+      overscroll-behavior: none;
       font-family: ${DESIGN.font.family};
       font-size: ${DESIGN.font.size.body}px;
       line-height: 1.6;
       font-variant-numeric: tabular-nums;
       background: var(--ds-bg);
       color: var(--ds-text-primary);
+    }
+
+    /* App root dynamic viewport height with 100vh fallback */
+    .ao-app-root {
+      height: 100vh;
+      height: 100dvh;
+    }
+
+    /* Touch-friendly horizontal scroll containers (SubNav, DSTabBar) */
+    .ao-scroll-x {
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+    .ao-scroll-x::-webkit-scrollbar {
+      display: none;
+    }
+
+    /* Sticky first column helper for <ScrollTable stickyFirstCol> */
+    .ao-scroll-table-sticky th:first-child,
+    .ao-scroll-table-sticky td:first-child {
+      position: sticky;
+      left: 0;
+      background: var(--ds-surface);
+      z-index: 1;
+    }
+
+    /* Phone & coarse-pointer ergonomics: prevent iOS Safari zoom on inputs */
+    @media (pointer: coarse), (max-width: 767px) {
+      :root {
+        --ds-input-font-size: 16px;
+      }
+      input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+      select,
+      textarea {
+        font-size: 16px !important;
+      }
     }
 
     /* Input placeholders inherit muted text color */

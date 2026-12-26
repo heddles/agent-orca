@@ -11,11 +11,13 @@ import { describeInboundError, type InboundKind } from '../api/inbound'
 import { canWriteEvals, useRoles } from '../lib/access'
 import { DESIGN, ds } from '../lib/designSystem'
 import { DSButton, DSChip } from '../lib/primitives'
+import { useViewport } from '../lib/viewport'
 import { field } from './BuilderParts'
 import { Pairing } from './ChannelSetup'
 import { WhoAnswers } from './WhoAnswers'
 
 export function AgentChatApps({ namespace, name, kinds }: { namespace: string; name: string; kinds: InboundKind[] }) {
+  const { isPhone } = useViewport()
   const [apps, setApps] = useState<ChatApp[]>([])
   const [error, setError] = useState('')
   const load = useCallback(() => {
@@ -28,7 +30,7 @@ export function AgentChatApps({ namespace, name, kinds }: { namespace: string; n
 
   if (apps.length === 0 && !error) return null
   return (
-    <div style={s.wrap}>
+    <div style={isPhone ? { ...s.wrap, padding: '12px 16px 0' } : s.wrap}>
       <h2 style={s.heading}>Shared chat apps</h2>
       {error && <p role="alert" style={field.error}>Could not load the chat apps: {error}</p>}
       {apps.map((a) => (

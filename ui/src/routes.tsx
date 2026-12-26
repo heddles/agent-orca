@@ -42,6 +42,7 @@ import { CostDashboard } from './components/CostDashboard'
 import { SystemDashboard } from './components/SystemDashboard'
 import { HomeBoard } from './components/HomeBoard'
 import { ChatApps } from './components/ChatApps'
+import { NotificationsSettings } from './components/NotificationsSettings'
 import { EventSources } from './components/EventSources'
 import { AgentCatalog } from './components/AgentCatalog'
 import { AgentPage } from './components/AgentPage'
@@ -65,6 +66,7 @@ import { ds } from './lib/designSystem'
 import { canSee, useRoles } from './lib/access'
 import { EmptyState, ListGroupHeading, MasterDetail, Page, PageHeader, Section, SubNav } from './lib/layout'
 import { useNamespace } from './lib/namespace'
+import { useViewport } from './lib/viewport'
 import {
   ROUTES, archivedRunPath, experimentsPath, legacyTabPath, liveRunPath, pathForSelection, pathForTab, selectionFromPath,
 } from './lib/routes'
@@ -88,12 +90,29 @@ function HomeRoute() {
 function PlatformOverview({ onOpen }: { onOpen: (tab: ResourceTab) => void }) {
   const [show, setShow] = useState(false)
   const roles = useRoles()
+  const { isPhone } = useViewport()
   if (!canSee(roles, 'operate')) return null
   return (
     <Section
       title="Platform overview"
       actions={
-        <button type="button" style={{ background: 'none', border: 'none', color: ds.accent, cursor: 'pointer', fontSize: 12 }} aria-expanded={show} onClick={() => setShow((v) => !v)}>
+        <button
+          type="button"
+          style={{
+            background: 'none',
+            border: 'none',
+            color: ds.accent,
+            cursor: 'pointer',
+            fontSize: isPhone ? 13 : 12,
+            minHeight: isPhone ? 44 : undefined,
+            minWidth: isPhone ? 44 : undefined,
+            display: isPhone ? 'inline-flex' : undefined,
+            alignItems: isPhone ? 'center' : undefined,
+            justifyContent: isPhone ? 'flex-end' : undefined,
+          }}
+          aria-expanded={show}
+          onClick={() => setShow((v) => !v)}
+        >
           {show ? 'Hide' : 'Show'}
         </button>
       }
@@ -130,7 +149,7 @@ function ConfigDetailRoute() {
 function AgentsHome() {
   return (
     <div style={{ flex: 1, overflowY: 'auto' }}>
-      <PageHeader title="Agents" description="Find an agent that can do what you need, and ask it to do it." />
+      <PageHeader title="Agents" description="Find an agent that can do what you need, and ask it to do it." compactOnMobile />
       <SubNav
         label="Agents"
         items={[
@@ -168,6 +187,7 @@ function AgentsLayout() {
   return (
     <MasterDetail
       title="Agents"
+      backTo={ROUTES.agents}
       list={
         <>
           <ListGroupHeading>Published agents</ListGroupHeading>
@@ -216,9 +236,18 @@ function RunsRoute() {
 }
 
 function BackToRuns() {
+  const { isPhone } = useViewport()
   return (
-    <nav aria-label="Breadcrumb" style={{ padding: '10px 24px 0', fontSize: 12 }}>
-      <Link to={ROUTES.runs} style={{ color: ds.accent, textDecoration: 'none' }}>Runs</Link>
+    <nav
+      aria-label="Breadcrumb"
+      style={isPhone ? { padding: '2px 12px 0', fontSize: 13, display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 } : { padding: '10px 24px 0', fontSize: 12 }}
+    >
+      <Link
+        to={ROUTES.runs}
+        style={isPhone ? { color: ds.accent, textDecoration: 'none', minHeight: 44, display: 'inline-flex', alignItems: 'center', padding: '0 4px', fontWeight: 500 } : { color: ds.accent, textDecoration: 'none' }}
+      >
+        Runs
+      </Link>
       <span style={{ color: ds.textMuted }}> / </span>
       <span style={{ color: ds.textSecondary }}>Run</span>
     </nav>
@@ -301,7 +330,7 @@ function EvalDatasetRoute() {
 function EvaluateLayout() {
   return (
     <>
-      <PageHeader title="Evaluate" description="Datasets say what a good answer is. Experiments compare versions of an agent on them, and a gate stops a version that is worse from being published." />
+      <PageHeader title="Evaluate" description="Datasets say what a good answer is. Experiments compare versions of an agent on them, and a gate stops a version that is worse from being published." compactOnMobile />
       <SubNav label="Evaluate" items={[{ to: ROUTES.evaluate, label: 'Datasets', end: true }, { to: experimentsPath, label: 'Experiments' }]} />
       <Outlet />
     </>
@@ -334,6 +363,7 @@ function OperateLayout() {
       <PageHeader
         title="Operate"
         description="How your agents and the platform are doing: which agents need attention, what it costs, how models are chosen, and long-running workflows."
+        compactOnMobile
       />
       <SubNav
         label="Operate"
@@ -380,7 +410,7 @@ function StatusRoute() {
 
 function WorkflowsLayout() {
   return (
-    <MasterDetail title="Workflows" list={<ListPane tab="workflows" />}>
+    <MasterDetail title="Workflows" backTo={ROUTES.workflows} list={<ListPane tab="workflows" />}>
       <Outlet />
     </MasterDetail>
   )
@@ -405,6 +435,7 @@ function SettingsLayout() {
       <PageHeader
         title="Settings"
         description="The building blocks agents are made from: where models come from, what they can connect to, and what they know."
+        compactOnMobile
       />
       <SubNav
         label="Settings"
@@ -414,6 +445,7 @@ function SettingsLayout() {
           { to: ROUTES.connections, label: 'Connections' },
           { to: ROUTES.knowledge, label: 'Knowledge' },
           { to: ROUTES.chatApps, label: 'Chat apps' },
+          { to: ROUTES.notifications, label: 'Notifications' },
           { to: ROUTES.eventSources, label: 'Event sources' },
         ]}
       />
@@ -422,10 +454,11 @@ function SettingsLayout() {
   )
 }
 
-function SettingsSection({ title, tabs }: { title: string; tabs: { heading?: string; tab: ResourceTab }[] }) {
+function SettingsSection({ title, backTo, tabs }: { title: string; backTo: string; tabs: { heading?: string; tab: ResourceTab }[] }) {
   return (
     <MasterDetail
       title={title}
+      backTo={backTo}
       list={tabs.map((t) => (
         <div key={t.tab}>
           {t.heading && <ListGroupHeading>{t.heading}</ListGroupHeading>}
@@ -504,25 +537,26 @@ export function AppRoutes() {
 
         <Route path="settings" element={<SettingsLayout />}>
           <Route index element={<Navigate to="providers" replace />} />
-          <Route path="providers" element={<SettingsSection title="Providers" tabs={[{ tab: 'modelproviders' }]} />}>
+          <Route path="providers" element={<SettingsSection title="Providers" backTo={ROUTES.providers} tabs={[{ tab: 'modelproviders' }]} />}>
             <Route index element={<SettingsIndex icon={ICON.modelprovider}>A provider is where models come from, such as Anthropic or an in-house server. Pick one to see its status. If none are listed, agents have no model to use yet.</SettingsIndex>} />
             <Route path=":ns/:name" element={<ConfigDetailRoute />} />
           </Route>
-          <Route path="models" element={<SettingsSection title="Model selection" tabs={[{ tab: 'modelselectors' }]} />}>
+          <Route path="models" element={<SettingsSection title="Model selection" backTo={ROUTES.models} tabs={[{ tab: 'modelselectors' }]} />}>
             <Route index element={<SettingsIndex icon={ICON.modelselector}>Model selection decides which model answers each request. Agents set to Model: Auto use one of these. Pick one to see how it chooses.</SettingsIndex>} />
             <Route path=":ns/:name" element={<ConfigDetailRoute />} />
           </Route>
           <Route
             path="connections"
-            element={<SettingsSection title="Connections" tabs={[{ heading: 'Servers', tab: 'mcpservers' }, { heading: 'Tools', tab: 'tools' }]} />}
+            element={<SettingsSection title="Connections" backTo={ROUTES.connections} tabs={[{ heading: 'Servers', tab: 'mcpservers' }, { heading: 'Tools', tab: 'tools' }]} />}
           >
             <Route index element={<SettingsIndex icon={ICON.mcpserver}>Connections are the systems and actions an agent can use, such as a ticketing system or a web search. Pick one to see what it offers.</SettingsIndex>} />
             <Route path="mcp/:ns/:name" element={<ConfigDetailRoute />} />
             <Route path="tools/:ns/:name" element={<ConfigDetailRoute />} />
           </Route>
           <Route path="chat-apps" element={<ChatApps />} />
+          <Route path="notifications" element={<NotificationsSettings />} />
           <Route path="event-sources" element={<EventSources />} />
-          <Route path="knowledge" element={<SettingsSection title="Knowledge" tabs={[{ tab: 'knowledgebases' }]} />}>
+          <Route path="knowledge" element={<SettingsSection title="Knowledge" backTo={ROUTES.knowledge} tabs={[{ tab: 'knowledgebases' }]} />}>
             <Route index element={<SettingsIndex icon={ICON.knowledgebase}>Knowledge is the documents an agent can look things up in. Pick one to see how much is indexed.</SettingsIndex>} />
             <Route path=":ns/:name" element={<ConfigDetailRoute />} />
           </Route>

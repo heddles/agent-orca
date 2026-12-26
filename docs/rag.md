@@ -451,3 +451,24 @@ go test -tags integration -v ./internal/rag/ -run TestRAGEndToEnd
 ```
 
 The test ingests 3 documents, runs semantic queries, and verifies the top results match expected topics.
+
+---
+
+## Sandboxed CLI Harnesses (`POST /mcp`)
+
+Direct-to-provider sandboxed CLI harnesses (`claude-code`, `agy`, `codex`) call upstream LLM APIs directly instead of routing through `model-router`'s `/v1/chat/completions`, so they do not receive OpenAI-injected `_rag_search` / `_rag_ingest` tool definitions.
+
+Instead, `model-router` exposes the same KnowledgeBase and Hindsight memory capabilities over its authenticated Streamable HTTP MCP server (`$AGENTORCA_MCP_URL`, i.e. `POST /mcp`):
+
+| MCP Tool | Exposed When | Server-Side Guarantees |
+|----------|--------------|------------------------|
+| `rag_search` | Agent declares `spec.knowledgeBases` | Enforces `KnowledgeBase.spec.allowedAgents`, sanitizes returned chunks |
+| `rag_ingest` | Agent declares writable `spec.knowledgeBases` | Enforces `allowedAgents` and rejects KBs listed in `confirmRequiredKBs` |
+| `memory_recall` | Agent enables `spec.memory.hindsight` | Scoped to the agent's shared recall bank (never reads `--untrusted`); sanitizes output |
+| `memory_retain` | Agent enables `spec.memory.hindsight` | Scoped to the agent's retain bank (`--untrusted` for untrusted runs); 16 KiB cap + Redis retry outbox |
+| `memory_reflect` | Agent enables `spec.memory.hindsight` | Synthesizes over the agent's shared bank with a bounded 15s timeout |
+
+- **Credential isolation:** `HINDSIGHT_API_KEY`, ServiceAccount JWTs, and Qdrant access stay strictly inside `model-router` and the operator — never inside the sandbox.
+- **OpenShell policy:** When an Agent declares `spec.knowledgeBases` or enables `spec.memory.hindsight`, the operator injects `AGENTORCA_MCP_URL` and opens `POST /mcp` on the `agentorca-router` L7 policy while keeping `/v1/boards` denied if the agent is board-isolated.
+- **Custom harness wrappers:** Standard harness commands (`claude`, `agy`, `codex`) are wired automatically by `WireHarnessCommand`. Custom entrypoint wrappers (e.g., `senior-programmer-harness`) should register `$AGENTORCA_MCP_URL` with `Authorization: Bearer $AGENTORCA_ROUTER_TOKEN` in their CLI's MCP configuration.
+

@@ -34,6 +34,7 @@ limitations under the License.
 package googlechat
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -73,6 +74,8 @@ const (
 	maxBody          = 512 << 10
 	maxReplyChars    = 4000
 	maxReplyParts    = 5
+	maxReportParts   = 40
+	reportPause      = 500 * time.Millisecond
 	leeway           = time.Minute
 	assertionMaxLife = 50 * time.Minute
 )
@@ -127,10 +130,13 @@ type Adapter struct {
 	Client *chat.Client
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+	// Pause waits between the messages of a report; nil sleeps (tests).
+	Pause func(ctx context.Context, d time.Duration) error
 	// Insecure lets tests use http and loopback addresses.
 	Insecure bool
 
-	tokens chat.TokenCache
+	tokens  chat.TokenCache
+	posting sync.Map // connection id and space -> *sync.Mutex
 
 	mu        sync.Mutex
 	client    *chat.Client

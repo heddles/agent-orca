@@ -28,10 +28,17 @@ limitations under the License.
 // OAuth2 client-credentials token for https://api.botframework.com/.default
 // from the tenant's authority (single-tenant registration) or botframework.com
 // (multi-tenant), cached per connection until shortly before it expires and
-// never logged. The conversation reference (service URL, conversation and
+// The conversation reference (service URL, conversation and
 // activity ids) lives only in the pending reply's reply_target. Replies are
 // Markdown with every mention neutralised (internal/inbound/chat). Message text
 // is never logged or stored by this package.
+//
+// Proactive messaging (inbound.Poster) and direct-message opening
+// (inbound.DirectOpener) are intentionally not implemented: Teams Bot Framework
+// requires a regional serviceUrl (learned per tenant/installation from an
+// inbound activity) and persisted conversation references (plus Teams-internal
+// 29: user ids or Microsoft Graph application permissions to cold-start a 1:1
+// chat), none of which are statically available from appId/appPassword alone.
 package teams
 
 import (

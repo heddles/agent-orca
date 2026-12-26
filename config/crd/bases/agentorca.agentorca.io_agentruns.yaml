@@ -524,6 +524,12 @@ spec:
               podName:
                 description: PodName is the name of the agent pod for this run.
                 type: string
+              priorSpendUSD:
+                description: |-
+                  PriorSpendUSD is the part of SpendUSD inherited from spec.priorRunRef,
+                  recorded with it so the run's own share survives the prior run being
+                  deleted. "0" means nothing was inherited; empty means not recorded.
+                type: string
               rawOutput:
                 description: |-
                   RawOutput is the raw pod stdout, useful for debugging. Truncated to 4KB, and

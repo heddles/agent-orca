@@ -25,6 +25,8 @@ import { runTitle } from '../lib/runText'
 import { TraceAccordion } from './TraceAccordion'
 import { DESIGN } from '../lib/designSystem'
 import { Icon, ICON } from '../lib/icons'
+import { DefinitionList } from '../lib/layout'
+import { useViewport } from '../lib/viewport'
 
 interface Props {
   runId: string
@@ -38,11 +40,13 @@ interface Props {
 type DetailTab = 'details' | 'output' | 'routing' | 'trace'
 
 export function RunHistoryDetailView({ runId, namespace = 'default', onBack, onNavigateToRun }: Props) {
+  const { isPhone } = useViewport()
   const [detail, setDetail] = useState<RunHistoryDetail | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useState<DetailTab>('details')
   const [markdown, setMarkdown] = useState(true)
+  const [metaExpanded, setMetaExpanded] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -64,7 +68,7 @@ export function RunHistoryDetailView({ runId, namespace = 'default', onBack, onN
 
   if (loading) {
     return (
-      <div style={dv.root}>
+      <div style={isPhone ? { ...dv.root, ...dv.rootPhone } : dv.root}>
         <div style={dv.skeletonLine} />
         <div style={{ ...dv.skeletonLine, width: '60%', marginTop: 6 }} />
       </div>
@@ -77,7 +81,7 @@ export function RunHistoryDetailView({ runId, namespace = 'default', onBack, onN
         <Icon icon={ICON.error} size={32} ariaHidden style={{ color: 'var(--ds-error)' }} />
         <div style={dv.emptyTitle}>Run not found in archive</div>
         <div style={dv.emptyBody}>{error}</div>
-        <button type="button" style={dv.retryBtn} onClick={onBack}>
+        <button type="button" style={isPhone ? { ...dv.retryBtn, minHeight: 44 } : dv.retryBtn} onClick={onBack}>
           <Icon icon={ICON.chevronRight} size={12} ariaHidden style={{ transform: 'rotate(180deg)' }} /> Back to history
         </button>
       </div>
@@ -106,16 +110,21 @@ export function RunHistoryDetailView({ runId, namespace = 'default', onBack, onN
     (detail.restartCount ?? 0) > 0
 
   return (
-    <div style={dv.root}>
+    <div style={isPhone ? { ...dv.root, ...dv.rootPhone } : dv.root}>
       {/* Back + title */}
-      <div style={dv.header}>
-        <button type="button" style={dv.backBtn} onClick={onBack} aria-label="Back to run history">
+      <div style={isPhone ? { ...dv.header, ...dv.headerPhone } : dv.header}>
+        <button
+          type="button"
+          style={isPhone ? { ...dv.backBtn, ...dv.backBtnPhone } : dv.backBtn}
+          onClick={onBack}
+          aria-label="Back to run history"
+        >
           <Icon icon={ICON.chevronRight} size={12} ariaHidden style={{ transform: 'rotate(180deg)' }} />
           History
         </button>
         <div style={{ minWidth: 0 }}>
-          <h1 style={dv.title}>{runTitle(detail.input, detail.name)}</h1>
-          <div style={dv.subtitle}>
+          <h1 style={isPhone ? { ...dv.title, ...dv.titlePhone } : dv.title}>{runTitle(detail.input, detail.name)}</h1>
+          <div style={isPhone ? { ...dv.subtitle, ...dv.subtitlePhone } : dv.subtitle}>
             {detail.agentRef} · {detail.namespace}
             {runTitle(detail.input, detail.name) !== detail.name && <> · <span>{detail.name}</span></>}
           </div>
@@ -123,7 +132,7 @@ export function RunHistoryDetailView({ runId, namespace = 'default', onBack, onN
       </div>
 
       {/* Stat chips */}
-      <div style={dv.chips}>
+      <div style={isPhone ? { ...dv.chips, gap: 6 } : dv.chips}>
         <StatusBadge phase={detail.phase} />
         <Chip icon={ICON.cost} label={`$${detail.spendUSD || '0.0000'}`} title="Spend (USD)" />
         {maxCtx > 0 && (
@@ -137,7 +146,7 @@ export function RunHistoryDetailView({ runId, namespace = 'default', onBack, onN
         {detail.resolvedModel && <Chip icon={ICON.modelprovider} label={detail.resolvedModel} title="Resolved model" />}
         {detail.restartCount > 0 && <Chip icon={ICON.retry} label={`${detail.restartCount} restarts`} title="Restart count" />}
         {hasFullTrace && (
-          <label style={dv.mdToggle}>
+          <label style={isPhone ? { ...dv.mdToggle, minHeight: 44 } : dv.mdToggle}>
             <input
               type="checkbox"
               checked={markdown}
@@ -149,47 +158,106 @@ export function RunHistoryDetailView({ runId, namespace = 'default', onBack, onN
         )}
       </div>
 
-      {/* Detail meta — cost/context/tools/mcps (better-layout §2 grouping) */}
-      <div style={dv.metaGrid}>
-        <MetaCard title="Cost" value={`$${detail.spendUSD || '0.0000'}`} icon={ICON.cost} />
-        {maxCtx > 0 && (
-          <MetaCard
-            title="Context"
-            value={`${usedCtx.toLocaleString()} / ${maxCtx.toLocaleString()}`}
-            sublabel={`${ctxPct}% utilized`}
-            icon={ICON.tokens}
-          />
-        )}
-        <MetaCard title="Agent" value={detail.agentRef || '—'} icon={ICON.agent} />
-        <MetaCard title="Model" value={detail.resolvedModel || detail.routingDecisions?.[detail.routingDecisions.length - 1]?.model || detail.routingDecisions?.[0]?.model || '—'} icon={ICON.modelprovider} />
-        {detail.tools && detail.tools.length > 0 && (
-          <MetaCard title="Tools" value={detail.tools.join(', ')} icon={ICON.tool} mono />
-        )}
-        {detail.mcpServers && detail.mcpServers.length > 0 && (
-          <MetaCard title="MCP Servers" value={detail.mcpServers.join(', ')} icon={ICON.mcpserver} mono />
-        )}
-        {detail.childRunRefs && detail.childRunRefs.length > 0 && (
-          <MetaCard title="Child Runs" value={detail.childRunRefs.join(', ')} icon={ICON.runs} mono />
-        )}
-      </div>
+      {/* Detail meta — collapsible on phone so output/tabs stay above the fold */}
+      {isPhone ? (
+        <div>
+          <button
+            type="button"
+            style={dv.metaTogglePhone}
+            aria-expanded={metaExpanded}
+            onClick={() => setMetaExpanded((o) => !o)}
+          >
+            <span>Run summary &amp; metadata</span>
+            <Icon
+              icon={ICON.chevronRight}
+              size={12}
+              ariaHidden
+              style={{ transform: metaExpanded ? 'rotate(90deg)' : undefined }}
+            />
+          </button>
+          {metaExpanded && (
+            <div style={{ ...dv.metaGrid, ...dv.metaGridPhone, marginTop: 8 }}>
+              <MetaCard title="Cost" value={`$${detail.spendUSD || '0.0000'}`} icon={ICON.cost} />
+              {maxCtx > 0 && (
+                <MetaCard
+                  title="Context"
+                  value={`${usedCtx.toLocaleString()} / ${maxCtx.toLocaleString()}`}
+                  sublabel={`${ctxPct}% utilized`}
+                  icon={ICON.tokens}
+                />
+              )}
+              <MetaCard title="Agent" value={detail.agentRef || '—'} icon={ICON.agent} />
+              <MetaCard title="Model" value={detail.resolvedModel || detail.routingDecisions?.[detail.routingDecisions.length - 1]?.model || detail.routingDecisions?.[0]?.model || '—'} icon={ICON.modelprovider} />
+              {detail.tools && detail.tools.length > 0 && (
+                <MetaCard title="Tools" value={detail.tools.join(', ')} icon={ICON.tool} mono />
+              )}
+              {detail.mcpServers && detail.mcpServers.length > 0 && (
+                <MetaCard title="MCP Servers" value={detail.mcpServers.join(', ')} icon={ICON.mcpserver} mono />
+              )}
+              {detail.childRunRefs && detail.childRunRefs.length > 0 && (
+                <MetaCard title="Child Runs" value={detail.childRunRefs.join(', ')} icon={ICON.runs} mono />
+              )}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div style={dv.metaGrid}>
+          <MetaCard title="Cost" value={`$${detail.spendUSD || '0.0000'}`} icon={ICON.cost} />
+          {maxCtx > 0 && (
+            <MetaCard
+              title="Context"
+              value={`${usedCtx.toLocaleString()} / ${maxCtx.toLocaleString()}`}
+              sublabel={`${ctxPct}% utilized`}
+              icon={ICON.tokens}
+            />
+          )}
+          <MetaCard title="Agent" value={detail.agentRef || '—'} icon={ICON.agent} />
+          <MetaCard title="Model" value={detail.resolvedModel || detail.routingDecisions?.[detail.routingDecisions.length - 1]?.model || detail.routingDecisions?.[0]?.model || '—'} icon={ICON.modelprovider} />
+          {detail.tools && detail.tools.length > 0 && (
+            <MetaCard title="Tools" value={detail.tools.join(', ')} icon={ICON.tool} mono />
+          )}
+          {detail.mcpServers && detail.mcpServers.length > 0 && (
+            <MetaCard title="MCP Servers" value={detail.mcpServers.join(', ')} icon={ICON.mcpserver} mono />
+          )}
+          {detail.childRunRefs && detail.childRunRefs.length > 0 && (
+            <MetaCard title="Child Runs" value={detail.childRunRefs.join(', ')} icon={ICON.runs} mono />
+          )}
+        </div>
+      )}
 
       {/* Tab bar (progressive disclosure of chat log / routing) */}
-      <nav style={dv.tabs} role="tablist" aria-label="Run detail tabs">
-        <TabBar tab="details" label="Details" active={tab === 'details'} onClick={() => setTab('details')} />
-        <TabBar tab="output" label="Output" active={tab === 'output'} onClick={() => setTab('output')} count={detail.output ? undefined : 0} />
-        <TabBar tab="routing" label="Model Router" active={tab === 'routing'} onClick={() => setTab('routing')} hasContent={hasRouting} />
-        {hasTrace && <TabBar tab="trace" label="Execution Trace" active={tab === 'trace'} onClick={() => setTab('trace')} />}
+      <nav className="ao-scroll-x" style={dv.tabs} role="tablist" aria-label="Run detail tabs">
+        <TabBar tab="details" label="Details" active={tab === 'details'} onClick={() => setTab('details')} isPhone={isPhone} />
+        <TabBar tab="output" label="Output" active={tab === 'output'} onClick={() => setTab('output')} count={detail.output ? undefined : 0} isPhone={isPhone} />
+        <TabBar tab="routing" label="Model Router" active={tab === 'routing'} onClick={() => setTab('routing')} hasContent={hasRouting} isPhone={isPhone} />
+        {hasTrace && <TabBar tab="trace" label="Execution Trace" active={tab === 'trace'} onClick={() => setTab('trace')} isPhone={isPhone} />}
       </nav>
 
       {tab === 'details' && (
-        <div style={dv.panel} role="region" aria-label="Details">
-          <Section label="Run ID">{detail.name}</Section>
-          <Section label="Namespace">{detail.namespace}</Section>
-          <Section label="Started">{detail.startTime ? new Date(detail.startTime).toLocaleString() : '—'}</Section>
-          <Section label="Completed">{detail.completionTime ? new Date(detail.completionTime).toLocaleString() : '—'}</Section>
-          <Section label="Pod">{detail.podName || '—'}</Section>
-          <Section label="Spend">${detail.spendUSD || '0.0000'}</Section>
-          <Section label="Restart count">{String(detail.restartCount)}</Section>
+        <div style={isPhone ? { ...dv.panel, padding: 12 } : dv.panel} role="region" aria-label="Details">
+          {isPhone ? (
+            <DefinitionList
+              items={[
+                { term: 'Run ID', detail: detail.name },
+                { term: 'Namespace', detail: detail.namespace },
+                { term: 'Started', detail: detail.startTime ? new Date(detail.startTime).toLocaleString() : '—' },
+                { term: 'Completed', detail: detail.completionTime ? new Date(detail.completionTime).toLocaleString() : '—' },
+                { term: 'Pod', detail: detail.podName || '—' },
+                { term: 'Spend', detail: `$${detail.spendUSD || '0.0000'}` },
+                { term: 'Restart count', detail: String(detail.restartCount) },
+              ]}
+            />
+          ) : (
+            <>
+              <Section label="Run ID">{detail.name}</Section>
+              <Section label="Namespace">{detail.namespace}</Section>
+              <Section label="Started">{detail.startTime ? new Date(detail.startTime).toLocaleString() : '—'}</Section>
+              <Section label="Completed">{detail.completionTime ? new Date(detail.completionTime).toLocaleString() : '—'}</Section>
+              <Section label="Pod">{detail.podName || '—'}</Section>
+              <Section label="Spend">${detail.spendUSD || '0.0000'}</Section>
+              <Section label="Restart count">{String(detail.restartCount)}</Section>
+            </>
+          )}
         </div>
       )}
 
@@ -200,14 +268,14 @@ export function RunHistoryDetailView({ runId, namespace = 'default', onBack, onN
       )}
 
       {(tab === 'output' || tab === 'details') && hasOutput && (
-        <div style={dv.panel} role="region" aria-label="Output">
+        <div style={isPhone ? { ...dv.panel, padding: 12 } : dv.panel} role="region" aria-label="Output">
           <div style={dv.sectionLabel}>Final output</div>
           <OutputCard output={detail.output} markdown={markdown} streaming={false} feedbackRun={{ namespace, runName: runId }} />
         </div>
       )}
 
       {(tab === 'details' || tab === 'routing') && (
-        <div style={dv.panel} role="region" aria-label="Routing">
+        <div style={isPhone ? { ...dv.panel, padding: 12 } : dv.panel} role="region" aria-label="Routing">
           <div style={dv.sectionLabel}>Model routing decisions</div>
           {hasRouting ? (
             <RouterAccordion decisions={detail.routingDecisions} />
@@ -223,7 +291,7 @@ export function RunHistoryDetailView({ runId, namespace = 'default', onBack, onN
           archived trace (older archives, expired streams), fall back to the
           metadata-based ExecutionTrace timeline. */}
       {tab === 'trace' && (
-        <div style={dv.panel} role="region" aria-label="Execution Trace">
+        <div style={isPhone ? { ...dv.panel, padding: 12 } : dv.panel} role="region" aria-label="Execution Trace">
           {hasFullTrace ? (
             <TraceAccordion entries={detail.traceEntries!} streaming={false} markdown={markdown} feedbackRun={{ namespace, runName: runId }} />
           ) : (
@@ -246,9 +314,9 @@ function Chip({ icon, label, title, color }: { icon: any; label: string; title?:
   )
 }
 
-function TabBar({ tab, label, active, onClick, hasContent = true, count }: {
+function TabBar({ tab, label, active, onClick, hasContent = true, count, isPhone = false }: {
   tab: string; label: string; active: boolean; onClick: () => void
-  hasContent?: boolean; count?: number
+  hasContent?: boolean; count?: number; isPhone?: boolean
 }) {
   return (
     <button
@@ -258,7 +326,7 @@ function TabBar({ tab, label, active, onClick, hasContent = true, count }: {
       aria-selected={active}
       aria-controls={`panel-${tab}`}
       tabIndex={active ? 0 : -1}
-      style={{ ...dv.tab, ...(active ? dv.tabActive : {}) }}
+      style={{ ...dv.tab, ...(isPhone ? dv.tabPhone : {}), ...(active ? dv.tabActive : {}) }}
       onClick={onClick}
     >
       {label}
@@ -396,12 +464,23 @@ const dv: Record<string, React.CSSProperties> = {
     display: 'flex',
     flexDirection: 'column',
     gap: DESIGN.space.lg,
+    minWidth: 0,
+  },
+  rootPhone: {
+    padding: '10px 12px 24px',
+    gap: 12,
   },
   header: {
     display: 'flex',
     alignItems: 'center',
     gap: 16,
     marginBottom: -4,
+  },
+  headerPhone: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: 6,
+    marginBottom: 0,
   },
   backBtn: {
     background: 'none',
@@ -416,6 +495,12 @@ const dv: Record<string, React.CSSProperties> = {
     alignItems: 'center',
     gap: 4,
   },
+  backBtnPhone: {
+    minHeight: 44,
+    padding: '0 4px',
+    fontSize: 14,
+    alignSelf: 'flex-start',
+  },
   title: {
     fontSize: DESIGN.font.size.heading,
     fontWeight: 700,
@@ -426,6 +511,14 @@ const dv: Record<string, React.CSSProperties> = {
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
   },
+  titlePhone: {
+    fontSize: 16,
+    whiteSpace: 'normal',
+    display: '-webkit-box',
+    WebkitLineClamp: 2,
+    WebkitBoxOrient: 'vertical',
+    overflowWrap: 'anywhere',
+  },
   subtitle: {
     fontSize: 11,
     color: 'var(--ds-text-secondary)',
@@ -435,6 +528,26 @@ const dv: Record<string, React.CSSProperties> = {
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
     maxWidth: 'calc(100% - 4px)',
+  },
+  subtitlePhone: {
+    whiteSpace: 'normal',
+    overflowWrap: 'anywhere',
+    maxWidth: '100%',
+  },
+  metaTogglePhone: {
+    width: '100%',
+    minHeight: 44,
+    padding: '8px 12px',
+    borderRadius: DESIGN.radii.lg,
+    border: `1px solid var(--ds-border)`,
+    background: 'var(--ds-surface)',
+    color: 'var(--ds-text-secondary)',
+    fontSize: 12,
+    fontWeight: 600,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    cursor: 'pointer',
   },
   chips: {
     display: 'flex',
@@ -464,8 +577,12 @@ const dv: Record<string, React.CSSProperties> = {
   mdLabel: { color: 'var(--ds-text-secondary)', fontWeight: 500, userSelect: 'none' },
   metaGrid: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))',
     gap: 12,
+  },
+  metaGridPhone: {
+    gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+    gap: 8,
   },
   metaCard: {
     background: 'var(--ds-surface)',
@@ -543,6 +660,7 @@ const dv: Record<string, React.CSSProperties> = {
     flexDirection: 'column',
     gap: 12,
     boxShadow: 'var(--ds-card-shadow)',
+    minWidth: 0,
   },
   emptyInline: {
     fontSize: 12,
@@ -560,7 +678,8 @@ const dv: Record<string, React.CSSProperties> = {
     gap: 10,
   },
   traceTime: {
-    minWidth: 90,
+    minWidth: 72,
+    flexShrink: 0,
     fontSize: 11,
     color: 'var(--ds-text-muted)',
     fontFamily: DESIGN.font.mono,
@@ -571,6 +690,7 @@ const dv: Record<string, React.CSSProperties> = {
     flexShrink: 0,
   },
   traceBody: {
+    flex: 1,
     minWidth: 0,
   },
   traceLabel: {
@@ -583,17 +703,21 @@ const dv: Record<string, React.CSSProperties> = {
     color: 'var(--ds-text-secondary)',
     fontFamily: DESIGN.font.mono,
     lineHeight: 1.4,
+    overflowWrap: 'anywhere' as const,
     wordBreak: 'break-word' as const,
     marginTop: 2,
   },
   tabs: {
     display: 'flex',
+    flexWrap: 'nowrap',
     gap: 2,
     background: 'var(--ds-surface)',
     border: `1px solid var(--ds-border)`,
     borderRadius: DESIGN.radii.lg,
     padding: '0 4px',
     boxShadow: 'var(--ds-card-shadow)',
+    maxWidth: '100%',
+    flexShrink: 0,
   },
   tab: {
     padding: '9px 14px',
@@ -611,6 +735,12 @@ const dv: Record<string, React.CSSProperties> = {
     display: 'inline-flex',
     alignItems: 'center',
     gap: 6,
+    whiteSpace: 'nowrap',
+    flexShrink: 0,
+  },
+  tabPhone: {
+    minHeight: 44,
+    padding: '10px 14px',
   },
   tabActive: {
     color: 'var(--ds-accent)',

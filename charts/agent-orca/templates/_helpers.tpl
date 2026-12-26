@@ -50,6 +50,26 @@ nameOverride), namespace and port when empty.
 {{- end }}
 
 {{/*
+Namespace the Hindsight API runs in: explicit hindsight.namespace if set,
+otherwise derived from an in-cluster hindsight.url (<svc>.<ns>.svc...), or
+the release namespace when neither specifies one.
+*/}}
+{{- define "agent-orca.hindsight.namespace" -}}
+{{- if .Values.hindsight.namespace -}}
+{{- .Values.hindsight.namespace -}}
+{{- else -}}
+{{- $url := .Values.hindsight.url | default "" -}}
+{{- $host := $url | trimPrefix "http://" | trimPrefix "https://" | splitList "/" | first | splitList ":" | first -}}
+{{- $parts := splitList "." $host -}}
+{{- if and (ge (len $parts) 3) (eq (index $parts 2) "svc") -}}
+{{- index $parts 1 -}}
+{{- else -}}
+{{- .Release.Namespace -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Selector labels
 */}}
 {{- define "agent-orca.selectorLabels" -}}

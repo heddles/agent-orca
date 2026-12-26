@@ -9,6 +9,7 @@ import { canSee, useRoles, type Section as AccessSection } from '../lib/access'
 import { DESIGN, ds } from '../lib/designSystem'
 import { PageHeader } from '../lib/layout'
 import { DSButton } from '../lib/primitives'
+import { useViewport } from '../lib/viewport'
 import {
   addWidget, DEFAULT_LAYOUT, loadLayout, moveWidget, removeWidget, REQUIRED, resetLayout, saveLayout, toggleWide, WIDGET_IDS,
   type Placement, type WidgetId,
@@ -37,6 +38,7 @@ export const WIDGETS: Record<WidgetId, WidgetInfo> = {
 
 export function HomeBoard() {
   const roles = useRoles()
+  const { isPhone } = useViewport()
   const [userId, setUserId] = useState<string | null>(null)
   const [layout, setLayout] = useState<Placement[]>(DEFAULT_LAYOUT)
   const [editing, setEditing] = useState(false)
@@ -80,7 +82,7 @@ export function HomeBoard() {
         }
       />
       {editing && (
-        <section style={s.editor} aria-label="Customize Home">
+        <section style={isPhone ? { ...s.editor, ...s.editorPhone } : s.editor} aria-label="Customize Home">
           <p style={s.hint}>Move, resize or remove widgets below. Changes are saved in this browser as you make them.</p>
           {available.length > 0 && (
             <ul style={s.addList} aria-label="Widgets you can add">
@@ -96,20 +98,31 @@ export function HomeBoard() {
         </section>
       )}
       {userId !== null && (
-        <div style={s.grid}>
+        <div style={isPhone ? { ...s.grid, ...s.gridPhone } : s.grid}>
           {shown.map((p, i) => {
             const { title, view: View } = WIDGETS[p.id]
             return (
-              <section key={p.id} aria-label={title} style={{ ...s.widget, ...(p.wide ? s.wide : {}), ...(editing ? s.widgetEditing : {}) }}>
+              <section
+                key={p.id}
+                aria-label={title}
+                style={{
+                  ...s.widget,
+                  ...(isPhone ? s.widgetPhone : {}),
+                  ...(!isPhone && p.wide ? s.wide : {}),
+                  ...(editing ? s.widgetEditing : {}),
+                }}
+              >
                 <div style={s.head}>
                   <h2 style={s.title}>{title}</h2>
                   {editing && (
                     <div style={s.tools}>
-                      <button type="button" style={s.tool} disabled={i === 0} aria-label={`Move ${title} earlier`} onClick={() => change(moveWidget(layout, p.id, -1, visible))}>↑</button>
-                      <button type="button" style={s.tool} disabled={i === shown.length - 1} aria-label={`Move ${title} later`} onClick={() => change(moveWidget(layout, p.id, 1, visible))}>↓</button>
-                      <button type="button" style={s.tool} aria-label={`${title}: use ${p.wide ? 'half' : 'full'} width`} onClick={() => change(toggleWide(layout, p.id))}>{p.wide ? 'Half width' : 'Full width'}</button>
+                      <button type="button" style={isPhone ? { ...s.tool, ...s.toolPhone } : s.tool} disabled={i === 0} aria-label={`Move ${title} earlier`} onClick={() => change(moveWidget(layout, p.id, -1, visible))}>↑</button>
+                      <button type="button" style={isPhone ? { ...s.tool, ...s.toolPhone } : s.tool} disabled={i === shown.length - 1} aria-label={`Move ${title} later`} onClick={() => change(moveWidget(layout, p.id, 1, visible))}>↓</button>
+                      {!isPhone && (
+                        <button type="button" style={s.tool} aria-label={`${title}: use ${p.wide ? 'half' : 'full'} width`} onClick={() => change(toggleWide(layout, p.id))}>{p.wide ? 'Half width' : 'Full width'}</button>
+                      )}
                       {p.id !== REQUIRED && (
-                        <button type="button" style={s.tool} aria-label={`Remove ${title}`} onClick={() => change(removeWidget(layout, p.id))}>Remove</button>
+                        <button type="button" style={isPhone ? { ...s.tool, ...s.toolPhone } : s.tool} aria-label={`Remove ${title}`} onClick={() => change(removeWidget(layout, p.id))}>Remove</button>
                       )}
                     </div>
                   )}
@@ -130,20 +143,29 @@ const s: Record<string, CSSProperties> = {
     display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 400px), 1fr))',
     gap: 16, padding: '8px 24px 24px', maxWidth: 1180, alignItems: 'start', flexShrink: 0,
   },
+  gridPhone: {
+    gridTemplateColumns: '1fr', gap: 12, padding: '8px 12px 24px',
+  },
   widget: {
     minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10, padding: 16, background: ds.surface,
     border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.xl, boxShadow: 'var(--ds-card-shadow)',
   },
+  widgetPhone: { padding: 14 },
   widgetEditing: { border: '1px dashed var(--ds-accent)' },
   wide: { gridColumn: '1 / -1' },
   head: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
   title: { margin: 0, fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.08em', color: ds.textSecondary },
-  tools: { display: 'flex', gap: 4, flexWrap: 'wrap' },
+  tools: { display: 'flex', gap: 6, flexWrap: 'wrap' },
   tool: {
     minWidth: 28, height: 26, padding: '0 8px', borderRadius: DESIGN.radii.md, border: '1px solid var(--ds-border)',
     background: ds.bg, color: ds.textPrimary, fontSize: 12, cursor: 'pointer',
   },
+  toolPhone: {
+    minWidth: 44, minHeight: 44, height: 44, padding: '0 12px', fontSize: 13,
+    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+  },
   editor: { margin: '4px 24px 8px', maxWidth: 1132, display: 'flex', flexDirection: 'column', gap: 10, padding: 14, background: ds.surface, border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.xl },
+  editorPhone: { margin: '4px 12px 8px', padding: 12 },
   hint: { margin: 0, fontSize: 13, color: ds.textSecondary },
   addList: { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 6 },
   addItem: { display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, color: ds.textPrimary },

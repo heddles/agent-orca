@@ -12,15 +12,17 @@ import {
   armLabel, armWords, interval, isActive, ms, pct, points, pValue, STATUS_VARIANT, STATUS_WORDS, usd, when,
 } from '../lib/evalFormat'
 import { ICON } from '../lib/icons'
-import { EmptyState, Page, PageHeader, Section } from '../lib/layout'
+import { DefinitionList, EmptyState, Page, PageHeader, ScrollTable, Section, type DefinitionItem } from '../lib/layout'
 import { DSButton, DSChip } from '../lib/primitives'
 import { datasetPath, experimentsPath, liveRunPath, reviewPath, workflowPath } from '../lib/routes'
+import { useViewport } from '../lib/viewport'
 import { field } from './BuilderParts'
 import { actionsRow, table, td, th } from './EvalDatasets'
 
 const POLL_MS = 4000
 
 export function EvalExperimentDetail({ id }: { id: number }) {
+  const { isPhone } = useViewport()
   const roles = useRoles()
   const [exp, setExp] = useState<Experiment | null>(null)
   const [error, setError] = useState<{ status?: number; message: string } | null>(null)
@@ -53,10 +55,18 @@ export function EvalExperimentDetail({ id }: { id: number }) {
   }, [active, load])
 
   const back = (
-    <nav aria-label="Breadcrumb" style={{ padding: '10px 24px 0', fontSize: 12 }}>
-      <Link to={experimentsPath} style={{ color: ds.accent, textDecoration: 'none' }}>Experiments</Link>
+    <nav
+      aria-label="Breadcrumb"
+      style={isPhone ? { padding: '2px 16px 0', fontSize: 13, display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' } : { padding: '10px 24px 0', fontSize: 12 }}
+    >
+      <Link
+        to={experimentsPath}
+        style={isPhone ? { color: ds.accent, textDecoration: 'none', minHeight: 44, display: 'inline-flex', alignItems: 'center', padding: '0 4px', fontWeight: 500 } : { color: ds.accent, textDecoration: 'none' }}
+      >
+        Experiments
+      </Link>
       <span style={{ color: ds.textMuted }}> / </span>
-      <span style={{ color: ds.textSecondary }}>{exp?.name || `Experiment ${id}`}</span>
+      <span style={{ color: ds.textSecondary, overflowWrap: 'anywhere' }}>{exp?.name || `Experiment ${id}`}</span>
     </nav>
   )
 
@@ -68,7 +78,7 @@ export function EvalExperimentDetail({ id }: { id: number }) {
       </Page>
     )
   }
-  if (!exp) return <Page>{back}<div role="status" style={{ padding: '0 24px', color: ds.textMuted, fontSize: 13 }}>Loading the experiment…</div></Page>
+  if (!exp) return <Page>{back}<div role="status" style={{ padding: isPhone ? '0 16px' : '0 24px', color: ds.textMuted, fontSize: 13 }}>Loading the experiment…</div></Page>
 
   const canCancel = canWriteEvals(roles) && active && !exp.cancelRequested
   const canExport = canWriteEvals(roles) && (exp.resultsDone ?? 0) > 0
@@ -95,9 +105,9 @@ export function EvalExperimentDetail({ id }: { id: number }) {
         title={exp.name || `Experiment ${exp.id}`}
         description={`Workspace ${exp.namespace} · dataset version ${exp.datasetVersion} · started ${when(exp.startedAt ?? exp.createdAt)}`}
         actions={
-          <div style={{ display: 'flex', gap: 8 }}>
-            <Link to={datasetPath(exp.datasetId)} style={linkButton}>Dataset</Link>
-            {reviewing && <Link to={reviewPath(exp.id)} style={linkButton}>{canGradeEvals(roles) ? 'Review answers' : 'View review'}</Link>}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <Link to={datasetPath(exp.datasetId)} style={isPhone ? linkButtonPhone : linkButton}>Dataset</Link>
+            {reviewing && <Link to={reviewPath(exp.id)} style={isPhone ? linkButtonPhone : linkButton}>{canGradeEvals(roles) ? 'Review answers' : 'View review'}</Link>}
             {canExport && (
               <DSButton onClick={() => void download()} title="Every result with its case, outcome and grades, one JSON object per line">
                 Download results (JSONL)
@@ -107,7 +117,7 @@ export function EvalExperimentDetail({ id }: { id: number }) {
           </div>
         }
       />
-      <div style={{ padding: '0 24px 24px', display: 'flex', flexDirection: 'column', gap: 24 }}>
+      <div style={{ padding: isPhone ? '0 16px 24px' : '0 24px 24px', display: 'flex', flexDirection: 'column', gap: isPhone ? 16 : 24 }}>
         {error && <div role="alert" style={{ color: ds.error, fontSize: 13 }}>Could not refresh: {error.message}</div>}
         {exportError && <div role="alert" style={{ color: ds.error, fontSize: 13 }}>Could not download the results: {exportError}</div>}
         <Progress exp={exp} summary={summary} />
@@ -193,42 +203,44 @@ function Notices({ summary, exp }: { summary: SummaryResponse; exp: Experiment }
 
 function ArmTable({ exp, arms }: { exp: Experiment; arms: ArmSummary[] }) {
   return (
-    <table style={table} aria-label="Pass rate by version">
-      <thead>
-        <tr>
-          <th style={th}>Version</th><th style={th}>Pass rate</th><th style={th}>Cases</th><th style={th}>Average score</th>
-          <th style={th}>Failed runs</th><th style={th}>Cost (total / median)</th><th style={th}>Time (median / slowest 5%)</th><th style={th}>Left out</th>
-        </tr>
-      </thead>
-      <tbody>
-        {arms.map((a, i) => {
-          const arm = exp.arms.find((x, j) => armLabel(x, j) === a.label)
-          return (
-            <tr key={a.label}>
-              <td style={td}>
-                <strong>{a.label}</strong>{i === 0 && <DSChip size="sm" variant="neutral" style={{ marginLeft: 6 }}>baseline</DSChip>}
-                {arm && <div style={{ fontSize: 12, color: ds.textSecondary }}>{armWords(arm)}</div>}
-              </td>
-              <td style={td}>
-                <strong>{pct(a.passRate)}</strong> ({a.passed} of {a.cases})
-                <div style={{ fontSize: 12, color: ds.textSecondary }} title="Wilson 95% interval">{interval(a.passRateCi?.lo, a.passRateCi?.hi)}</div>
-                {(a.abstained ?? 0) > 0 && (
-                  <div style={{ fontSize: 12, color: ds.warning }} title="Answers a grader set aside, such as a handoff to a person. Not in the pass rate.">
-                    {a.abstained} abstained ({pct(a.abstainRate ?? 0)})
-                  </div>
-                )}
-              </td>
-              <td style={td}>{a.cases}</td>
-              <td style={td}>{a.meanScore.toFixed(2)}</td>
-              <td style={td}>{pct(a.failureRate)}</td>
-              <td style={td}>{usd(a.costTotalUsd)} / {usd(a.costMedianUsd)}{a.costIncomplete && <div style={{ fontSize: 12, color: ds.warning }}>a floor: some cost was not captured</div>}</td>
-              <td style={td}>{a.hasLatency ? `${ms(a.latencyP50Ms)} / ${ms(a.latencyP95Ms)}` : '-'}</td>
-              <td style={td}>{a.excludedError + a.excludedPending + a.skipped > 0 ? `${a.excludedError} error, ${a.excludedPending} pending, ${a.skipped} skipped` : '-'}</td>
-            </tr>
-          )
-        })}
-      </tbody>
-    </table>
+    <ScrollTable stickyFirstCol ariaLabel="Pass rate by version">
+      <table style={table} aria-label="Pass rate by version">
+        <thead>
+          <tr>
+            <th style={th}>Version</th><th style={th}>Pass rate</th><th style={th}>Cases</th><th style={th}>Average score</th>
+            <th style={th}>Failed runs</th><th style={th}>Cost (total / median)</th><th style={th}>Time (median / slowest 5%)</th><th style={th}>Left out</th>
+          </tr>
+        </thead>
+        <tbody>
+          {arms.map((a, i) => {
+            const arm = exp.arms.find((x, j) => armLabel(x, j) === a.label)
+            return (
+              <tr key={a.label}>
+                <td style={{ ...td, minWidth: 130 }}>
+                  <strong>{a.label}</strong>{i === 0 && <DSChip size="sm" variant="neutral" style={{ marginLeft: 6 }}>baseline</DSChip>}
+                  {arm && <div style={{ fontSize: 12, color: ds.textSecondary }}>{armWords(arm)}</div>}
+                </td>
+                <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                  <strong>{pct(a.passRate)}</strong> ({a.passed} of {a.cases})
+                  <div style={{ fontSize: 12, color: ds.textSecondary }} title="Wilson 95% interval">{interval(a.passRateCi?.lo, a.passRateCi?.hi)}</div>
+                  {(a.abstained ?? 0) > 0 && (
+                    <div style={{ fontSize: 12, color: ds.warning }} title="Answers a grader set aside, such as a handoff to a person. Not in the pass rate.">
+                      {a.abstained} abstained ({pct(a.abstainRate ?? 0)})
+                    </div>
+                  )}
+                </td>
+                <td style={{ ...td, whiteSpace: 'nowrap' }}>{a.cases}</td>
+                <td style={{ ...td, whiteSpace: 'nowrap' }}>{a.meanScore.toFixed(2)}</td>
+                <td style={{ ...td, whiteSpace: 'nowrap' }}>{pct(a.failureRate)}</td>
+                <td style={{ ...td, whiteSpace: 'nowrap' }}>{usd(a.costTotalUsd)} / {usd(a.costMedianUsd)}{a.costIncomplete && <div style={{ fontSize: 12, color: ds.warning }}>a floor: some cost was not captured</div>}</td>
+                <td style={{ ...td, whiteSpace: 'nowrap' }}>{a.hasLatency ? `${ms(a.latencyP50Ms)} / ${ms(a.latencyP95Ms)}` : '-'}</td>
+                <td style={td}>{a.excludedError + a.excludedPending + a.skipped > 0 ? `${a.excludedError} error, ${a.excludedPending} pending, ${a.skipped} skipped` : '-'}</td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </ScrollTable>
   )
 }
 
@@ -242,77 +254,82 @@ const VERDICT_WORDS: Record<string, { text: string; variant: 'success' | 'error'
 function ComparisonCard({ c }: { c: Comparison }) {
   const v = VERDICT_WORDS[c.verdict.verdict] ?? { text: c.verdict.verdict, variant: 'neutral' as const }
   const pr = c.passRate
+  const items: DefinitionItem[] = [
+    { term: 'Paired cases', detail: `${c.pairs}${c.skipped > 0 ? ` (${c.skipped} left out)` : ''}` },
+  ]
+  if (pr) {
+    items.push(
+      {
+        term: 'Pass rate change',
+        detail: <>{points(pr.diff)} <span style={{ color: ds.textSecondary }}>(95% interval {points(pr.ci.lo)} to {points(pr.ci.hi)})</span></>,
+      },
+      {
+        term: 'Case by case',
+        detail: `${pr.counts.improved} improved, ${pr.counts.regressed} regressed, ${pr.counts.bothPass} passed in both, ${pr.counts.bothFail} failed in both`,
+      },
+      {
+        term: 'McNemar test',
+        detail: <>{pValue(pr.mcnemar.p)}{pr.mcnemar.exact ? ' (exact)' : ''} <span style={{ color: ds.textSecondary }}>on the {pr.mcnemar.improved + pr.mcnemar.regressed} cases that differ</span></>,
+      },
+    )
+  }
+  if (c.cost) {
+    items.push({
+      term: 'Cost change per case',
+      detail: `${usd(c.cost.mean, true)}${c.cost.hasCi ? ` (interval ${usd(c.cost.ci.lo, true)} to ${usd(c.cost.ci.hi, true)})` : ''}${c.costMedian?.hasRel ? `, median ${points(c.costMedian.rel)}` : ''}`,
+    })
+  }
+  if (c.latency) {
+    items.push({
+      term: 'Time change per case',
+      detail: `${ms(c.latency.mean, true)}${c.latency.hasCi ? ` (interval ${ms(c.latency.ci.lo, true)} to ${ms(c.latency.ci.hi, true)})` : ''}${c.latencyMedian?.hasRel ? `, median ${points(c.latencyMedian.rel)}` : ''}`,
+    })
+  }
+  if (c.score) {
+    items.push({ term: 'Score change', detail: `${c.score.mean >= 0 ? '+' : ''}${c.score.mean.toFixed(2)}` })
+  }
+  if ((c.regressedCases?.length ?? 0) > 0) {
+    items.push({ term: 'Regressed cases', detail: c.regressedCases.join(', ') })
+  }
   return (
-    <section aria-label={`${c.candidate} against ${c.baseline}`} style={{ border: '1px solid var(--ds-border)', borderRadius: 8, padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <section aria-label={`${c.candidate} against ${c.baseline}`} style={{ border: '1px solid var(--ds-border)', borderRadius: 8, padding: 14, display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <strong style={{ fontSize: 14 }}>{c.candidate} against {c.baseline}</strong>
         <DSChip variant={v.variant}>{v.text}</DSChip>
         {c.verdict.nonInferior && <DSChip size="sm" variant="info">No worse than baseline by {pct(c.verdict.margin)}</DSChip>}
       </div>
       <p style={{ margin: 0, fontSize: 13 }}>{c.verdict.reason}</p>
-      <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '4px 16px', fontSize: 13 }}>
-        <dt style={dt}>Paired cases</dt><dd style={dd}>{c.pairs}{c.skipped > 0 ? ` (${c.skipped} left out)` : ''}</dd>
-        {pr && (
-          <>
-            <dt style={dt}>Pass rate change</dt>
-            <dd style={dd}>{points(pr.diff)} <span style={{ color: ds.textSecondary }}>(95% interval {points(pr.ci.lo)} to {points(pr.ci.hi)})</span></dd>
-            <dt style={dt}>Case by case</dt>
-            <dd style={dd}>{pr.counts.improved} improved, {pr.counts.regressed} regressed, {pr.counts.bothPass} passed in both, {pr.counts.bothFail} failed in both</dd>
-            <dt style={dt}>McNemar test</dt>
-            <dd style={dd}>{pValue(pr.mcnemar.p)}{pr.mcnemar.exact ? ' (exact)' : ''} <span style={{ color: ds.textSecondary }}>on the {pr.mcnemar.improved + pr.mcnemar.regressed} cases that differ</span></dd>
-          </>
-        )}
-        {c.cost && (
-          <>
-            <dt style={dt}>Cost change per case</dt>
-            <dd style={dd}>
-              {usd(c.cost.mean, true)}{c.cost.hasCi ? ` (interval ${usd(c.cost.ci.lo, true)} to ${usd(c.cost.ci.hi, true)})` : ''}
-              {c.costMedian?.hasRel ? `, median ${points(c.costMedian.rel)}` : ''}
-            </dd>
-          </>
-        )}
-        {c.latency && (
-          <>
-            <dt style={dt}>Time change per case</dt>
-            <dd style={dd}>
-              {ms(c.latency.mean, true)}{c.latency.hasCi ? ` (interval ${ms(c.latency.ci.lo, true)} to ${ms(c.latency.ci.hi, true)})` : ''}
-              {c.latencyMedian?.hasRel ? `, median ${points(c.latencyMedian.rel)}` : ''}
-            </dd>
-          </>
-        )}
-        {c.score && <><dt style={dt}>Score change</dt><dd style={dd}>{c.score.mean >= 0 ? '+' : ''}{c.score.mean.toFixed(2)}</dd></>}
-        {(c.regressedCases?.length ?? 0) > 0 && <><dt style={dt}>Regressed cases</dt><dd style={dd}>{c.regressedCases.join(', ')}</dd></>}
-      </dl>
+      <DefinitionList items={items} />
     </section>
   )
 }
 
-const dt = { color: ds.textSecondary, margin: 0 } as const
-const dd = { margin: 0 } as const
-
 function GraderTable({ tallies }: { tallies: ReturnType<typeof graderTallies> }) {
   return (
-    <table style={table} aria-label="Checks">
-      <thead>
-        <tr><th style={th}>Check</th><th style={th}>Passed</th><th style={th}>Not graded</th><th style={th}>Errors</th><th style={th}>Waiting for review</th><th style={th}>Judge cost</th></tr>
-      </thead>
-      <tbody>
-        {tallies.map((g, i) => (
-          <tr key={g.name ?? i}>
-            <td style={td}>{g.name ?? `Check ${i + 1}`}</td>
-            <td style={td}>{g.passed} of {g.graded}</td>
-            <td style={td}>{g.notGraded ?? 0}</td>
-            <td style={td}>{(g.errors ?? 0) + (g.invalid ?? 0)}{(g.invalid ?? 0) > 0 ? ` (${g.invalid} unusable judge replies)` : ''}</td>
-            <td style={td}>{g.pendingReview ?? 0}</td>
-            <td style={td}>{g.judgeCostUsd ? usd(g.judgeCostUsd) : '-'}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <ScrollTable ariaLabel="Checks">
+      <table style={table} aria-label="Checks">
+        <thead>
+          <tr><th style={th}>Check</th><th style={th}>Passed</th><th style={th}>Not graded</th><th style={th}>Errors</th><th style={th}>Waiting for review</th><th style={th}>Judge cost</th></tr>
+        </thead>
+        <tbody>
+          {tallies.map((g, i) => (
+            <tr key={g.name ?? i}>
+              <td style={{ ...td, whiteSpace: 'nowrap' }}>{g.name ?? `Check ${i + 1}`}</td>
+              <td style={{ ...td, whiteSpace: 'nowrap' }}>{g.passed} of {g.graded}</td>
+              <td style={{ ...td, whiteSpace: 'nowrap' }}>{g.notGraded ?? 0}</td>
+              <td style={td}>{(g.errors ?? 0) + (g.invalid ?? 0)}{(g.invalid ?? 0) > 0 ? ` (${g.invalid} unusable judge replies)` : ''}</td>
+              <td style={{ ...td, whiteSpace: 'nowrap' }}>{g.pendingReview ?? 0}</td>
+              <td style={{ ...td, whiteSpace: 'nowrap' }}>{g.judgeCostUsd ? usd(g.judgeCostUsd) : '-'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </ScrollTable>
   )
 }
 
 function ResultsTable({ exp }: { exp: Experiment }) {
+  const { isPhone } = useViewport()
   const [arm, setArm] = useState('')
   const [rows, setRows] = useState<ExperimentResult[] | null>(null)
   const [cursor, setCursor] = useState('')
@@ -337,9 +354,14 @@ function ResultsTable({ exp }: { exp: Experiment }) {
 
   return (
     <Section title="Results">
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
         <label htmlFor="results-arm" style={field.label}>Show</label>
-        <select id="results-arm" style={{ ...field.control, width: 'auto' }} value={arm} onChange={(e) => { setRows(null); setArm(e.target.value) }}>
+        <select
+          id="results-arm"
+          style={{ ...field.control, width: isPhone ? '100%' : 'auto', minHeight: isPhone ? 44 : undefined }}
+          value={arm}
+          onChange={(e) => { setRows(null); setArm(e.target.value) }}
+        >
           <option value="">All versions</option>
           {exp.arms.map((a, i) => <option key={i} value={armLabel(a, i)}>{armLabel(a, i)}</option>)}
         </select>
@@ -350,14 +372,16 @@ function ResultsTable({ exp }: { exp: Experiment }) {
       ) : rows.length === 0 ? (
         !error && <p style={{ margin: 0, fontSize: 13, color: ds.textSecondary }}>{active ? 'No results yet. They appear here as runs finish.' : 'This experiment has no results.'}</p>
       ) : (
-        <table style={table} aria-label="Results by case">
-          <thead>
-            <tr><th style={th}>Case</th><th style={th}>Version</th><th style={th}>Repeat</th><th style={th}>Outcome</th><th style={th}>Cost</th><th style={th}>Time</th><th style={th}>Answer and checks</th></tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => <ResultRow key={r.id} r={r} exp={exp} />)}
-          </tbody>
-        </table>
+        <ScrollTable ariaLabel="Results by case">
+          <table style={table} aria-label="Results by case">
+            <thead>
+              <tr><th style={th}>Case</th><th style={th}>Version</th><th style={th}>Repeat</th><th style={th}>Outcome</th><th style={th}>Cost</th><th style={th}>Time</th><th style={th}>Answer and checks</th></tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => <ResultRow key={r.id} r={r} exp={exp} />)}
+            </tbody>
+          </table>
+        </ScrollTable>
       )}
       {cursor && <div style={{ marginTop: 8 }}><DSButton size="sm" disabled={more} onClick={() => { setMore(true); load(false, cursor) }}>Load more</DSButton></div>}
     </Section>
@@ -445,4 +469,7 @@ function CancelDialog({ exp, onClose, onCancelled }: { exp: Experiment; onClose:
 const linkButton = {
   display: 'inline-flex', alignItems: 'center', padding: '6px 12px', fontSize: 13, borderRadius: 6,
   border: '1px solid var(--ds-border)', color: ds.textPrimary, textDecoration: 'none',
+} as const
+const linkButtonPhone = {
+  ...linkButton, minHeight: 44, padding: '10px 14px',
 } as const

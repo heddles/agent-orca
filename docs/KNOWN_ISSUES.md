@@ -68,8 +68,10 @@ Recorded at the v0.13.0 release (2026-11-23). These are not GitHub issues yet: p
 |---|---|
 | Schedule notifications | They cannot alert only when something is wrong: `on` selects the run's outcome (Succeeded, Failed, Skipped, BreakerOpen), not what the agent found. A report is sent on every run. |
 | Knowledge upload | Text, markdown and CSV only, through a ConfigMap (256 KiB a document, 900 KiB in all). No PDF or Office files. Removing a document does not remove text already embedded. A `.pdf` name answers 400, not 415. |
-| Slack | Socket Mode is not built: the Events API needs a public HTTPS URL. |
-| Mattermost | No direct messages (they need the bot websocket). |
+| Slack | Socket Mode is implemented and tested against local WebSocket fakes, but not yet verified against a real Slack workspace. |
+| Mattermost | Inbound direct messages are not built (they need the bot websocket); proactive channel and DM posting work via REST API v4. |
+| Microsoft Teams | Proactive channel and DM notices are not built (Bot Framework requires a regional `serviceUrl` and stored conversation references / `29:` user ids or Microsoft Graph permissions). |
+| Google Chat | Proactive DM lookup (`spaces:findDirectMessage`) requires the user to have messaged the app once first (`spaces:setup` requires user auth, not `chat.bot` app auth). |
 | Chat progress | Reactions are shown on Slack and Mattermost only. A delegated run's approval shows as waiting but is not announced in the thread. |
 | Webex | If the message fetch after the acknowledgement fails, the message is recorded as ignored and lost: the enrichment step cannot ask for a retry. |
 | Email | No IMAP IDLE, no OAuth token refresh for the mailbox, no mapping of a sender to a UI user (UI identities carry no email address), no rejection notice to a sender. |

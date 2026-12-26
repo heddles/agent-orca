@@ -19,10 +19,11 @@ func TestScheduleDestinationsAgainstPostgres(t *testing.T) {
 	}
 	for who, c := range map[string]context.Context{"owner": a, "platform": plat} {
 		got, found, err := s.GetScheduleDestination(c, tenantA, evalNSA, "digest")
-		if err != nil || !found || got.ChannelID != "C0TWO" || got.SetBy != "grace" || got.SetAt.IsZero() {
+		if err != nil || !found || got.Kind != scheduleDestKindSlack || got.ChannelID != "C0TWO" || got.UserID != "" || got.SetBy != "grace" || got.SetAt.IsZero() {
 			t.Fatalf("%s: %+v %v %v", who, got, found, err)
 		}
 	}
+	assertScheduleDestinationDMRoundTrip(t, s, a)
 	// Another tenant sees, changes and removes nothing, even by naming the owner.
 	if _, found, err := s.GetScheduleDestination(b, tenantA, evalNSA, "digest"); err != nil || found {
 		t.Errorf("tenant B read it: %v %v", found, err)
@@ -53,5 +54,17 @@ func TestScheduleDestinationsAgainstPostgres(t *testing.T) {
 	}
 	if list, err := s.ListScheduleDestinations(plat); err != nil || len(list) != 0 {
 		t.Errorf("after the schedule was deleted: %v %v", list, err)
+	}
+}
+
+func assertScheduleDestinationDMRoundTrip(t *testing.T, s *Store, a context.Context) {
+	t.Helper()
+	dm := ScheduleDestination{TenantID: tenantA, Namespace: evalNSA, Name: "digest", Kind: scheduleDestKindSlack, App: "bot", UserID: "U0123ABCD", UserName: "Ada", SetBy: "grace"}
+	if err := s.SaveScheduleDestination(a, dm); err != nil {
+		t.Fatal(err)
+	}
+	gotDM, found, err := s.GetScheduleDestination(a, tenantA, evalNSA, "digest")
+	if err != nil || !found || gotDM.Kind != scheduleDestKindSlack || gotDM.ChannelID != "" || gotDM.UserID != "U0123ABCD" || gotDM.UserName != "Ada" {
+		t.Fatalf("DM round-trip = %+v %v %v", gotDM, found, err)
 	}
 }

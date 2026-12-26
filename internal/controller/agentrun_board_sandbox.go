@@ -192,9 +192,27 @@ func boardTenantScope(ctx context.Context, c client.Reader, namespace string) (b
 // sandboxRouterAccess is what ensureSandboxRouterAccess tells BuildSpec.
 type sandboxRouterAccess struct {
 	// Provider holds the run's refreshed router bearer ("" when none).
-	Provider string
-	Denied   bool
-	Wire     bool
+	Provider   string
+	Denied     bool
+	Wire       bool
+	MCPAllowed bool
+}
+
+// agentUsesRouterMCP reports whether the run's Agent configures router-hosted
+// MCP tools (KnowledgeBases or Hindsight memory) that sandboxed harnesses
+// reach over POST /mcp even when Agent Boards are disabled.
+func agentUsesRouterMCP(agent *agentorcav1alpha1.Agent, run *agentorcav1alpha1.AgentRun, defaultHindsightURL string) bool {
+	if agent == nil {
+		return false
+	}
+	if len(agent.Spec.KnowledgeBases) > 0 {
+		return true
+	}
+	if run != nil && run.Annotations[AnnotationSkipMemory] == annotationTrue {
+		return false
+	}
+	h := hindsightConfig(agent, defaultHindsightURL)
+	return h.Enabled && h.URL != ""
 }
 
 // ensureSandboxRouterAccess gives the sandbox authenticated, token-free access
@@ -248,6 +266,7 @@ func (r *AgentRunReconciler) ensureSandboxRouterAccessForHost(
 	if dec.Enabled && access.Provider != "" {
 		maps.Copy(env, openshell.BoardEnv(routerHost))
 		access.Wire = true
+		access.MCPAllowed = true
 		if ref := run.Spec.Board; ref != nil {
 			env[openshell.EnvBoardID] = ref.BoardID
 			if ref.TriggerMsgID != "" {
@@ -257,6 +276,9 @@ func (r *AgentRunReconciler) ensureSandboxRouterAccessForHost(
 				env[openshell.EnvResumeSession] = ref.ResumeSessionID
 			}
 		}
+	} else if access.Provider != "" && agentUsesRouterMCP(agent, run, r.HindsightURL) {
+		maps.Copy(env, openshell.MCPEnv(routerHost))
+		access.MCPAllowed = true
 	}
 	return access, nil
 }
@@ -461,6 +483,7 @@ func (r *AgentRunReconciler) ensureBoardSandboxJob(
 			ClassCredentials: classCreds,
 			RouterProvider:   routerAccess.Provider,
 			BoardsDenied:     routerAccess.Denied,
+			MCPAllowed:       routerAccess.MCPAllowed,
 			WireBoards:       false,
 		})
 		return r.Sandboxes.Create(ctx, sbName, spec, openshell.BoardSandboxLabels(ref.BoardID, run.Namespace, agent.Name))

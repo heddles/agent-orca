@@ -291,6 +291,22 @@ type Poller interface {
 	PollOnce(ctx context.Context, c Connection, h Handler) error
 }
 
+// Streamer is an adapter that holds a long-lived outbound connection to the
+// platform (such as a WebSocket stream) instead of receiving inbound HTTP
+// requests. The leader-elected Runner keeps one Stream running per enabled
+// streaming connection, restarts it when config or credentials change, and
+// cancels its context when the connection is disabled, deleted or leadership is
+// lost.
+type Streamer interface {
+	Adapter
+	// Stream connects for c and hands every inbound message to h until ctx is
+	// cancelled or the connection closes. Returning a non-nil error causes the
+	// Runner to record it and reconnect with backoff; returning nil while ctx is
+	// still live causes a prompt reconnect (for example, a server-requested
+	// refresh).
+	Stream(ctx context.Context, c Connection, h Handler) error
+}
+
 // TestReport is what a connection test found. It never holds message content.
 type TestReport struct {
 	OK      bool              `json:"ok"`
@@ -409,6 +425,13 @@ var ErrNotReceiving = errors.New("this connection does not take requests")
 // the rest.
 type PollSelector interface {
 	Polls(adapterConfig json.RawMessage) bool
+}
+
+// StreamSelector is implemented by a Streamer that streams only for some
+// settings (an adapter with both a webhook mode and a streaming mode): the
+// runner starts no stream for the rest.
+type StreamSelector interface {
+	Streams(adapterConfig json.RawMessage) bool
 }
 
 // ErrUnknownKind: no adapter is registered for a connection's kind.

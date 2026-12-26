@@ -11,6 +11,7 @@ import {
 import { DESIGN, ds } from '../lib/designSystem'
 import { Dialog } from '../lib/dialog'
 import { DSButton, DSChip } from '../lib/primitives'
+import { useViewport } from '../lib/viewport'
 import { Field, field } from './BuilderParts'
 import { ChannelSetup } from './ChannelSetup'
 import { WhoAnswers } from './WhoAnswers'
@@ -19,6 +20,7 @@ import { WhoAnswers } from './WhoAnswers'
 const GUIDED = ['slack']
 
 export function ChatApps() {
+  const { isPhone } = useViewport()
   const [apps, setApps] = useState<ChatApp[] | null>(null)
   const [kinds, setKinds] = useState<InboundKind[]>([])
   const [error, setError] = useState('')
@@ -35,7 +37,7 @@ export function ChatApps() {
   const guided = kinds.filter((k) => GUIDED.includes(k.kind))
 
   return (
-    <section aria-label="Chat apps" style={s.wrap}>
+    <section aria-label="Chat apps" style={isPhone ? { ...s.wrap, padding: '14px 16px 24px' } : s.wrap}>
       <p style={s.lead}>Connect a chat workspace once. Then each agent chooses where it answers, from its Channels tab.</p>
       {error && <p role="alert" style={field.error}>{error}</p>}
       {apps === null && <p role="status" style={s.quiet}>Loading chat apps…</p>}

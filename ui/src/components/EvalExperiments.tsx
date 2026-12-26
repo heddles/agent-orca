@@ -1,5 +1,5 @@
 /** Evaluate, experiments: the list, and the wizard that queues a new one. */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { ApiError, type MissingRef } from '../api/builder'
 import { getCatalog, type CatalogEntry } from '../api/catalog'
@@ -11,13 +11,14 @@ import { listRevisions, type RevisionSummary } from '../api/revisions'
 import { listModelProviders, listWorkflows, type AgentWorkflowSummary, type ModelProviderSummary } from '../api/sse'
 import { canWriteEvals, useRoles } from '../lib/access'
 import { Dialog } from '../lib/dialog'
-import { ds } from '../lib/designSystem'
+import { DESIGN, ds } from '../lib/designSystem'
 import { armWords, isActive, STATUS_VARIANT, STATUS_WORDS, usd, when } from '../lib/evalFormat'
 import { ICON } from '../lib/icons'
-import { EmptyState, Page } from '../lib/layout'
+import { EmptyState, Page, ScrollTable } from '../lib/layout'
 import { useNamespace } from '../lib/namespace'
 import { DSButton, DSChip } from '../lib/primitives'
 import { experimentPath, experimentsListPath, type ExperimentFilter } from '../lib/routes'
+import { useViewport } from '../lib/viewport'
 import { Field, field } from './BuilderParts'
 import { actionsRow, table, td, th } from './EvalDatasets'
 
@@ -51,6 +52,7 @@ export function matchesFilter(e: Experiment, f: ExperimentFilter): boolean {
 
 export function EvalExperiments() {
   const { namespace } = useNamespace()
+  const { isPhone } = useViewport()
   const roles = useRoles()
   const writable = canWriteEvals(roles)
   const [params, setParams] = useSearchParams()
@@ -79,81 +81,132 @@ export function EvalExperiments() {
   }, [anyActive, load])
 
   return (
-    <div style={{ padding: '0 24px 24px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12 }}>
-        <p style={{ margin: 0, fontSize: 13, color: ds.textSecondary }}>
-          An experiment runs one to four versions of an agent, workflow template, or decision model over a dataset and measures how often each gives a good answer.
-        </p>
-        {writable && <DSButton variant="primary" onClick={() => setCreating(true)}>New experiment</DSButton>}
-      </div>
-      <div style={filterRow}>
-        <div role="group" aria-label="Experiment type" style={{ display: 'flex', gap: 4 }}>
-          {KIND_WORDS.map((k) => (
-            <DSButton key={k.label} size="sm" variant={filter.kind === k.kind ? 'secondary' : 'ghost'} aria-pressed={filter.kind === k.kind}
-              onClick={() => setFilter({ ...filter, kind: k.kind })}>
-              {k.label}
-            </DSButton>
-          ))}
-        </div>
-        {filter.template && (
-          <DSButton size="sm" variant="ghost" aria-label={`Stop filtering by workflow ${filter.template}`} onClick={() => setFilter({ ...filter, template: undefined })}>
-            Workflow: {filter.template} ×
-          </DSButton>
-        )}
-        {filter.datasetId && (
-          <DSButton size="sm" variant="ghost" aria-label={`Stop filtering by dataset ${filter.datasetId}`} onClick={() => setFilter({ ...filter, datasetId: undefined })}>
-            Dataset #{filter.datasetId} ×
-          </DSButton>
-        )}
-      </div>
-      {error && <div role="alert" style={{ color: ds.error, fontSize: 13, marginBottom: 12 }}>Could not load experiments: {error}</div>}
-      {!shown ? (
-        <div role="status" style={{ color: ds.textMuted, fontSize: 13 }}>Loading experiments…</div>
-      ) : shown.length === 0 && narrowed ? (
-        !error && (
-          <p style={{ fontSize: 13, color: ds.textSecondary }}>
-            No experiments match. <Link to={experimentsListPath()} style={{ color: ds.accent }}>Show all experiments</Link>
+    <Page>
+      <div style={{ padding: isPhone ? '12px 16px 24px' : '0 24px 24px' }}>
+        <div
+          style={
+            isPhone
+              ? { display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 10, marginBottom: 12 }
+              : { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12 }
+          }
+        >
+          <p style={{ margin: 0, fontSize: 13, color: ds.textSecondary }}>
+            An experiment runs one to four versions of an agent, workflow template, or decision model over a dataset and measures how often each gives a good answer.
           </p>
-        )
-      ) : shown.length === 0 ? (
-        !error && (
-          <EmptyState icon={ICON.chart} title="No experiments yet">
-            {writable
-              ? 'Start one to compare a new version of an agent, or a different model, with the current one on your dataset. To run a whole dataset through a workflow, use Replay into workflow on the dataset page.'
-              : 'No experiments have been run in this workspace. A builder can start one.'}
-          </EmptyState>
-        )
-      ) : (
-        <table style={table}>
-          <thead>
-            <tr>
-              <th style={th}>Experiment</th><th style={th}>Status</th><th style={th}>Versions compared</th>
-              <th style={th}>Progress</th><th style={th}>Spent</th><th style={th}>Started</th>
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((e) => (
-              <tr key={e.id}>
-                <td style={td}>
-                  <Link to={experimentPath(e.id)} style={{ color: ds.accent, fontWeight: 600, textDecoration: 'none' }}>{e.name || `Experiment ${e.id}`}</Link>
-                  <div style={{ fontSize: 12, color: ds.textSecondary }}>#{e.id} · {e.namespace}</div>
-                </td>
-                <td style={td}><DSChip size="sm" variant={STATUS_VARIANT[e.status]}>{STATUS_WORDS[e.status] ?? e.status}</DSChip></td>
-                <td style={td}>{e.arms.map((a, i) => <div key={i}>{armWords(a)}</div>)}</td>
-                <td style={td}>{e.resultsDone} of {e.resultsTotal}</td>
-                <td style={td}>{usd(e.spentUsd)} of {usd(e.budgetUsd)}</td>
-                <td style={td}>{when(e.startedAt ?? e.createdAt)}</td>
-              </tr>
+          {writable && (
+            <div style={isPhone ? { display: 'flex' } : { flexShrink: 0 }}>
+              <DSButton variant="primary" onClick={() => setCreating(true)}>New experiment</DSButton>
+            </div>
+          )}
+        </div>
+        <div style={filterRow}>
+          <div role="group" aria-label="Experiment type" style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+            {KIND_WORDS.map((k) => (
+              <DSButton key={k.label} size="sm" variant={filter.kind === k.kind ? 'secondary' : 'ghost'} aria-pressed={filter.kind === k.kind}
+                onClick={() => setFilter({ ...filter, kind: k.kind })}>
+                {k.label}
+              </DSButton>
             ))}
-          </tbody>
-        </table>
-      )}
-      {creating && <NewExperimentDialog defaultNamespace={namespace} onClose={() => setCreating(false)} onCreated={() => { setCreating(false); load() }} />}
-    </div>
+          </div>
+          {filter.template && (
+            <DSButton size="sm" variant="ghost" aria-label={`Stop filtering by workflow ${filter.template}`} onClick={() => setFilter({ ...filter, template: undefined })}>
+              Workflow: {filter.template} ×
+            </DSButton>
+          )}
+          {filter.datasetId && (
+            <DSButton size="sm" variant="ghost" aria-label={`Stop filtering by dataset ${filter.datasetId}`} onClick={() => setFilter({ ...filter, datasetId: undefined })}>
+              Dataset #{filter.datasetId} ×
+            </DSButton>
+          )}
+        </div>
+        {error && <div role="alert" style={{ color: ds.error, fontSize: 13, marginBottom: 12 }}>Could not load experiments: {error}</div>}
+        {!shown ? (
+          <div role="status" style={{ color: ds.textMuted, fontSize: 13 }}>Loading experiments…</div>
+        ) : shown.length === 0 && narrowed ? (
+          !error && (
+            <p style={{ fontSize: 13, color: ds.textSecondary }}>
+              No experiments match. <Link to={experimentsListPath()} style={{ color: ds.accent }}>Show all experiments</Link>
+            </p>
+          )
+        ) : shown.length === 0 ? (
+          !error && (
+            <EmptyState icon={ICON.chart} title="No experiments yet">
+              {writable
+                ? 'Start one to compare a new version of an agent, or a different model, with the current one on your dataset. To run a whole dataset through a workflow, use Replay into workflow on the dataset page.'
+                : 'No experiments have been run in this workspace. A builder can start one.'}
+            </EmptyState>
+          )
+        ) : isPhone ? (
+          <ul aria-label="Experiments" style={expCardList}>
+            {shown.map((e) => (
+              <li key={e.id} style={expCard}>
+                <div style={expCardTop}>
+                  <Link to={experimentPath(e.id)} style={expCardLink}>{e.name || `Experiment ${e.id}`}</Link>
+                  <DSChip size="sm" variant={STATUS_VARIANT[e.status]}>{STATUS_WORDS[e.status] ?? e.status}</DSChip>
+                </div>
+                <div style={expCardMeta}>
+                  <span>#{e.id}</span>
+                  <span>·</span>
+                  <span>{e.namespace}</span>
+                  <span>·</span>
+                  <span>{e.resultsDone} of {e.resultsTotal}</span>
+                  <span>·</span>
+                  <span>{usd(e.spentUsd)} of {usd(e.budgetUsd)}</span>
+                </div>
+                {e.arms.length > 0 && (
+                  <div style={{ fontSize: 12, color: ds.textSecondary, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    {e.arms.map((a, i) => <div key={i} style={{ overflowWrap: 'anywhere' }}>{armWords(a)}</div>)}
+                  </div>
+                )}
+                <div style={{ fontSize: 11, color: ds.textMuted }}>{when(e.startedAt ?? e.createdAt)}</div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <ScrollTable ariaLabel="Experiments">
+            <table style={table}>
+              <thead>
+                <tr>
+                  <th style={th}>Experiment</th><th style={th}>Status</th><th style={th}>Versions compared</th>
+                  <th style={th}>Progress</th><th style={th}>Spent</th><th style={th}>Started</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((e) => (
+                  <tr key={e.id}>
+                    <td style={td}>
+                      <Link to={experimentPath(e.id)} style={{ color: ds.accent, fontWeight: 600, textDecoration: 'none' }}>{e.name || `Experiment ${e.id}`}</Link>
+                      <div style={{ fontSize: 12, color: ds.textSecondary }}>#{e.id} · {e.namespace}</div>
+                    </td>
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}><DSChip size="sm" variant={STATUS_VARIANT[e.status]}>{STATUS_WORDS[e.status] ?? e.status}</DSChip></td>
+                    <td style={td}>{e.arms.map((a, i) => <div key={i}>{armWords(a)}</div>)}</td>
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}>{e.resultsDone} of {e.resultsTotal}</td>
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}>{usd(e.spentUsd)} of {usd(e.budgetUsd)}</td>
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}>{when(e.startedAt ?? e.createdAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </ScrollTable>
+        )}
+        {creating && <NewExperimentDialog defaultNamespace={namespace} onClose={() => setCreating(false)} onCreated={() => { setCreating(false); load() }} />}
+      </div>
+    </Page>
   )
 }
 
 const filterRow = { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 } as const
+const expCardList: CSSProperties = { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }
+const expCard: CSSProperties = {
+  background: ds.surface, border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.xl,
+  padding: 14, display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0,
+}
+const expCardTop: CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, minWidth: 0 }
+const expCardLink: CSSProperties = {
+  color: ds.accent, fontWeight: 600, fontSize: 15, textDecoration: 'none', overflowWrap: 'anywhere',
+  minHeight: 44, display: 'inline-flex', alignItems: 'center', flex: 1, minWidth: 0,
+}
+const expCardMeta: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 12, color: ds.textMuted }
 
 type ArmKind = 'live' | 'revision' | 'model' | 'workflow' | 'decisionModel'
 interface ArmDraft {
@@ -449,6 +502,7 @@ function ArmEditor({ index, arm, agents, providers, templates, onChange, onRemov
   index: number; arm: ArmDraft; agents: CatalogEntry[]; providers: ModelProviderSummary[]; templates: AgentWorkflowSummary[]
   onChange: (p: Partial<ArmDraft>) => void; onRemove?: () => void
 }) {
+  const { isPhone } = useViewport()
   const [revisions, setRevisions] = useState<RevisionSummary[]>([])
   const [revError, setRevError] = useState('')
   const entry = agents.find((a) => a.name === arm.agent)
@@ -571,7 +625,7 @@ function ArmEditor({ index, arm, agents, providers, templates, onChange, onRemov
             {(p) => <input {...p} style={field.control} value={arm.instructions} placeholder="Is this security alert malicious?" onChange={(e) => onChange({ instructions: e.target.value })} />}
           </Field>
           {arm.questionType === 'noul' && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: isPhone ? '1fr' : '1fr 1fr 1fr', gap: 8 }}>
               <Field label="Threshold (max)">
                 {(p) => <input {...p} style={field.control} value={arm.noulThreshold} onChange={(e) => onChange({ noulThreshold: e.target.value })} />}
               </Field>

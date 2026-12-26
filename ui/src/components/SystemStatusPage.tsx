@@ -21,6 +21,8 @@ import { getSystemStatus, type SystemStatus, type MetricSample, type MetricRange
 import { DSChip, DSCard, DSButton } from '../lib/primitives'
 import { DESIGN, ds } from '../lib/designSystem'
 import { Icon, ICON } from '../lib/icons'
+import { ScrollTable } from '../lib/layout'
+import { useViewport } from '../lib/viewport'
 
 interface Props {
   navigateToTab: (tab: string) => void
@@ -32,6 +34,7 @@ export function SystemStatusPage({ navigateToTab }: Props) {
   // navigateToTab is reserved for future drill-in (e.g. "view agents for this
   // provider"); it's part of the shell contract but not yet wired.
   void navigateToTab
+  const { isPhone } = useViewport()
   const [status, setStatus] = useState<SystemStatus | null>(null)
   const [loading, setLoading] = useState(true)
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
@@ -73,7 +76,7 @@ export function SystemStatusPage({ navigateToTab }: Props) {
   }
 
   return (
-    <div style={ss.root}>
+    <div style={isPhone ? { ...ss.root, ...ss.rootPhone } : ss.root}>
       {/* Header */}
       <div style={ss.header}>
         <div>
@@ -246,40 +249,42 @@ function ModelProviderTable({ providers }: { providers: NonNullable<SystemStatus
       {open && (
         <div id="model-providers-body" style={ss.expBody}>
           <div style={ss.tableContainer}>
-            <table style={ss.table}>
-              <thead>
-                <tr>
-                  <SortableHeader name="Provider" active={sortKey === 'name'} desc={sortDir === 'desc'} onClick={() => toggle('name')} />
-                  <SortableHeader name="Namespace" active={sortKey === 'namespace'} desc={sortDir === 'desc'} onClick={() => toggle('namespace')} />
-                  <SortableHeader name="Status" active={sortKey === 'ready'} desc={sortDir === 'desc'} onClick={() => toggle('ready')} />
-                  <SortableHeader name="Latency" active={sortKey === 'latency'} desc={sortDir === 'desc'} onClick={() => toggle('latency')} align="right" />
-                  <th style={ss.th}>Message</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sorted.map((p) => (
-                  <tr key={`${p.namespace}/${p.name}`}>
-                    <td style={ss.td}>
-                      <code style={ss.code}>{p.name}</code>
-                    </td>
-                    <td style={ss.td}>
-                      <code style={ss.code}>{p.namespace || '—'}</code>
-                    </td>
-                    <td style={ss.td}>
-                      <DSChip variant={p.ready ? 'success' : 'error'} size="sm" dot dotColor={p.ready ? 'var(--ds-success)' : 'var(--ds-error)'}>
-                        {p.ready ? 'Ready' : 'Not Ready'}
-                      </DSChip>
-                    </td>
-                    <td style={{ ...ss.td, textAlign: 'right' }}>
-                      {p.latencyMs ? `${p.latencyMs} ms` : '—'}
-                    </td>
-                    <td style={ss.td}>
-                      <span style={{ ...ss.td, color: p.ready ? 'var(--ds-text-secondary)' : 'var(--ds-error)', wordBreak: 'break-word', maxWidth: 200 }}>{p.message || '—'}</span>
-                    </td>
+            <ScrollTable ariaLabel="Model providers">
+              <table style={ss.table}>
+                <thead>
+                  <tr>
+                    <SortableHeader name="Provider" active={sortKey === 'name'} desc={sortDir === 'desc'} onClick={() => toggle('name')} />
+                    <SortableHeader name="Namespace" active={sortKey === 'namespace'} desc={sortDir === 'desc'} onClick={() => toggle('namespace')} />
+                    <SortableHeader name="Status" active={sortKey === 'ready'} desc={sortDir === 'desc'} onClick={() => toggle('ready')} />
+                    <SortableHeader name="Latency" active={sortKey === 'latency'} desc={sortDir === 'desc'} onClick={() => toggle('latency')} align="right" />
+                    <th style={ss.th}>Message</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {sorted.map((p) => (
+                    <tr key={`${p.namespace}/${p.name}`}>
+                      <td style={{ ...ss.td, whiteSpace: 'nowrap' }}>
+                        <code style={ss.code}>{p.name}</code>
+                      </td>
+                      <td style={{ ...ss.td, whiteSpace: 'nowrap' }}>
+                        <code style={ss.code}>{p.namespace || '—'}</code>
+                      </td>
+                      <td style={{ ...ss.td, whiteSpace: 'nowrap' }}>
+                        <DSChip variant={p.ready ? 'success' : 'error'} size="sm" dot dotColor={p.ready ? 'var(--ds-success)' : 'var(--ds-error)'}>
+                          {p.ready ? 'Ready' : 'Not Ready'}
+                        </DSChip>
+                      </td>
+                      <td style={{ ...ss.td, textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        {p.latencyMs ? `${p.latencyMs} ms` : '—'}
+                      </td>
+                      <td style={{ ...ss.td, minWidth: 160 }}>
+                        <span style={{ color: p.ready ? 'var(--ds-text-secondary)' : 'var(--ds-error)', overflowWrap: 'break-word' }}>{p.message || '—'}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </ScrollTable>
           </div>
         </div>
       )}
@@ -300,12 +305,14 @@ function SortableHeader({
   onClick: () => void
   align?: 'left' | 'right'
 }) {
+  const { isPhone } = useViewport()
   return (
-    <th style={{ ...ss.th, textAlign: align }}>
+    <th style={{ ...ss.th, ...(isPhone ? { padding: '0 10px' } : {}), textAlign: align }}>
       <button
         type="button"
         style={{
           ...ss.sortBtn,
+          ...(isPhone ? { minHeight: 44, display: 'inline-flex', alignItems: 'center' } : {}),
           ...(active ? { color: 'var(--ds-accent)', fontWeight: 700 } : {}),
         }}
         onClick={onClick}
@@ -356,9 +363,9 @@ function MetricsBody({ metrics }: { metrics: NonNullable<SystemStatus['metrics']
         </div>
         <LatencyHeatmap samples={samples} />
         <div style={ss.heatmapLegend}>
-          <span style={ss.legendDot}>●</span> Fast (&lt;100 ms)
-          <span style={{ ...ss.legendDot, color: 'var(--ds-warning)' }}>●</span> Moderate (100–500 ms)
-          <span style={{ ...ss.legendDot, color: 'var(--ds-error)' }}>●</span> Slow (&gt;500 ms)
+          <span style={ss.legendItem}><span style={ss.legendDot}>●</span> Fast (&lt;100 ms)</span>
+          <span style={ss.legendItem}><span style={{ ...ss.legendDot, color: 'var(--ds-warning)' }}>●</span> Moderate (100–500 ms)</span>
+          <span style={ss.legendItem}><span style={{ ...ss.legendDot, color: 'var(--ds-error)' }}>●</span> Slow (&gt;500 ms)</span>
         </div>
       </div>
 
@@ -430,12 +437,13 @@ function MetricGraph({
   tooltip?: string
   nullZero?: boolean
 }) {
+  const { isPhone } = useViewport()
   const values = samples.map((s) => Number(s[field] ?? 0))
   const hasData = values.length > 0
   return (
     <DSCard padded>
-      <div style={ss.graphRow}>
-        <div style={{ ...ss.graphRow, flex: 1 }}>
+      <div style={isPhone ? { ...ss.graphRow, flexWrap: 'wrap' } : ss.graphRow}>
+        <div style={{ ...ss.graphRow, flex: 1, minWidth: 0, ...(isPhone ? { flexDirection: 'column', alignItems: 'flex-start', gap: 4 } : {}) }}>
           <div style={ss.graphTitle}>
             <Icon icon={icon} size={14} ariaHidden style={{ color: ds.textSecondary }} />
             <span>{title}</span>
@@ -506,37 +514,40 @@ function LatencyHeatmap({ samples }: { samples: MetricSample[] }) {
   for (let i = 0; i < samples.length; i += step) cols.push(samples[i])
 
   return (
-    <div style={ss.heatGrid} role="table" aria-label="Latency percentile heatmap">
-      {percs.map((p) => (
-        <div
-          key={p.key}
-          style={{ ...ss.heatRow, gridTemplateColumns: `48px repeat(${cols.length}, minmax(28px, 1fr))` }}
-          role="row"
-        >
-          <span style={ss.heatRowLabel} role="rowheader">{p.label}</span>
-          {cols.map((s, i) => {
-            const v = p.get(s)
-            const tier = v > 500 ? 'slow' : v > 100 ? 'moderate' : 'fast'
-            return (
-              <span
-                key={i}
-                style={{
-                  ...ss.heatCell,
-                  ...(tier === 'slow' ? ss.heatCellSlow : tier === 'moderate' ? ss.heatCellMod : ss.heatCellFast),
-                }}
-                title={`${p.label}: ${v.toFixed(0)} ms · ${new Date(s.time * 1000).toLocaleTimeString()}`}
-              >
-                {v.toFixed(0)}
-              </span>
-            )
-          })}
-        </div>
-      ))}
+    <div className="ao-scroll-x" style={ss.heatScroll} role="region" aria-label="Scrollable latency percentile heatmap" tabIndex={0}>
+      <div style={ss.heatGrid} role="table" aria-label="Latency percentile heatmap">
+        {percs.map((p) => (
+          <div
+            key={p.key}
+            style={{ ...ss.heatRow, gridTemplateColumns: `48px repeat(${cols.length}, minmax(36px, 1fr))` }}
+            role="row"
+          >
+            <span style={ss.heatRowLabel} role="rowheader">{p.label}</span>
+            {cols.map((s, i) => {
+              const v = p.get(s)
+              const tier = v > 500 ? 'slow' : v > 100 ? 'moderate' : 'fast'
+              return (
+                <span
+                  key={i}
+                  style={{
+                    ...ss.heatCell,
+                    ...(tier === 'slow' ? ss.heatCellSlow : tier === 'moderate' ? ss.heatCellMod : ss.heatCellFast),
+                  }}
+                  title={`${p.label}: ${v.toFixed(0)} ms · ${new Date(s.time * 1000).toLocaleTimeString()}`}
+                >
+                  {v.toFixed(0)}
+                </span>
+              )
+            })}
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
 
 function TimeRangeSelector({ range, onChange }: { range: MetricRange; onChange: (r: MetricRange) => void }) {
+  const { isPhone } = useViewport()
   return (
     <div style={ss.rangeSelector} role="radiogroup" aria-label="Metrics time range">
       {TIME_RANGES.map((r) => (
@@ -547,6 +558,7 @@ function TimeRangeSelector({ range, onChange }: { range: MetricRange; onChange: 
           aria-checked={range === r}
           style={{
             ...ss.rangeBtn,
+            ...(isPhone ? ss.rangeBtnPhone : {}),
             ...(range === r ? ss.rangeBtnActive : {}),
           }}
           onClick={() => onChange(r)}
@@ -561,8 +573,9 @@ function TimeRangeSelector({ range, onChange }: { range: MetricRange; onChange: 
 // ── Skeleton ─────────────────────────────────────────────────────────────────
 
 function SystemStatusSkeleton() {
+  const { isPhone } = useViewport()
   return (
-    <div style={ss.root}>
+    <div style={isPhone ? { ...ss.root, ...ss.rootPhone } : ss.root}>
       <h2 style={ss.title}>System status</h2>
       <h2 style={ss.sectionTitle}>Subsystem Health</h2>
       <div style={ss.healthGrid}>
@@ -597,6 +610,10 @@ const ss: Record<string, React.CSSProperties> = {
     flexDirection: 'column',
     gap: DESIGN.space.xl,
   },
+  rootPhone: {
+    padding: '12px 12px 24px',
+    gap: 16,
+  },
   header: {
     display: 'flex',
     alignItems: 'center',
@@ -619,6 +636,7 @@ const ss: Record<string, React.CSSProperties> = {
   headerRight: {
     display: 'flex',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 12,
     flexShrink: 0,
   },
@@ -634,6 +652,7 @@ const ss: Record<string, React.CSSProperties> = {
     margin: 0,
     display: 'flex',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 12,
   },
   sectionTitleInline: {
@@ -653,7 +672,7 @@ const ss: Record<string, React.CSSProperties> = {
   },
   healthGrid: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))',
     gap: 16,
   },
   healthCard: {
@@ -710,6 +729,7 @@ const ss: Record<string, React.CSSProperties> = {
     fontSize: 10,
     padding: '8px 12px',
     textAlign: 'left',
+    whiteSpace: 'nowrap',
     borderBottom: `1px solid var(--ds-border)`,
   },
   td: {
@@ -743,6 +763,7 @@ const ss: Record<string, React.CSSProperties> = {
   expHeader: {
     display: 'flex',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 8,
     marginBottom: 8,
   },
@@ -767,10 +788,12 @@ const ss: Record<string, React.CSSProperties> = {
     borderRadius: DESIGN.radii.lg,
     padding: 16,
     boxShadow: 'var(--ds-card-shadow)',
+    minWidth: 0,
   },
   heatmapHeader: {
     display: 'flex',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 6,
     marginBottom: 10,
   },
@@ -783,19 +806,32 @@ const ss: Record<string, React.CSSProperties> = {
     fontSize: 11,
     color: 'var(--ds-text-muted)',
     display: 'flex',
-    gap: 10,
+    gap: '6px 12px',
     alignItems: 'center',
     flexWrap: 'wrap',
+  },
+  legendItem: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 4,
+    whiteSpace: 'nowrap',
   },
   legendDot: {
     fontSize: 12,
     color: 'var(--ds-success)',
     fontFamily: DESIGN.font.mono,
   },
+  heatScroll: {
+    width: '100%',
+    maxWidth: '100%',
+    overflowX: 'auto',
+  },
   heatGrid: {
     display: 'flex',
     flexDirection: 'column' as const,
     gap: 6,
+    width: 'max-content',
+    minWidth: '100%',
   },
   // Each percentile row is its own grid: 48px label column + one column per
   // (down-sampled) time bucket, so cells lay out horizontally instead of
@@ -811,6 +847,11 @@ const ss: Record<string, React.CSSProperties> = {
     fontWeight: 700,
     color: 'var(--ds-text-secondary)',
     justifySelf: 'start',
+    position: 'sticky',
+    left: 0,
+    background: 'var(--ds-surface)',
+    paddingRight: 6,
+    zIndex: 1,
   },
   heatCell: {
     fontFamily: DESIGN.font.mono,
@@ -835,7 +876,7 @@ const ss: Record<string, React.CSSProperties> = {
   },
   graphGrid: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
     gap: 16,
   },
   graphRow: {
@@ -918,6 +959,11 @@ const ss: Record<string, React.CSSProperties> = {
     transitionProperty: 'color, background-color',
     transitionDuration: '0.15s',
     transitionTimingFunction: 'ease',
+  },
+  rangeBtnPhone: {
+    minHeight: 44,
+    padding: '8px 12px',
+    fontSize: 12,
   },
   rangeBtnActive: {
     background: 'var(--ds-accent)',

@@ -130,8 +130,9 @@ type scheduleSummary struct {
 
 // scheduleNotifyView names a schedule's destination. It holds no credential.
 type scheduleNotifyView struct {
-	// Channel is a channel of the TenantConfig; empty with Slack.
+	// Channel is a channel of the TenantConfig; empty with Chat/Slack.
 	Channel string                                 `json:"channel,omitempty"`
+	Chat    *agentorcav1alpha1.ScheduleChatTarget  `json:"chat,omitempty"`
 	Slack   *agentorcav1alpha1.ScheduleSlackTarget `json:"slack,omitempty"`
 	// Problem is why messages cannot be sent there, when they cannot.
 	Problem string `json:"problem,omitempty"`
@@ -148,14 +149,34 @@ type scheduleOverrideView struct {
 
 type scheduleNotifyTarget struct {
 	Channel string                                 `json:"channel,omitempty"`
+	Chat    *agentorcav1alpha1.ScheduleChatTarget  `json:"chat,omitempty"`
 	Slack   *agentorcav1alpha1.ScheduleSlackTarget `json:"slack,omitempty"`
+}
+
+func slackAliasOf(t *agentorcav1alpha1.ScheduleChatTarget) *agentorcav1alpha1.ScheduleSlackTarget {
+	if t == nil || (t.Kind != "" && t.Kind != noticeChatKindSlack) {
+		return nil
+	}
+	return &agentorcav1alpha1.ScheduleSlackTarget{
+		App:         t.App,
+		ChannelID:   t.ChannelID,
+		ChannelName: t.ChannelName,
+		UserID:      t.UserID,
+		UserName:    t.UserName,
+	}
 }
 
 func notifyViewOf(sc *agentorcav1alpha1.AgentSchedule) *scheduleNotifyView {
 	if sc.Spec.Result == nil || sc.Spec.Result.Notify == nil {
 		return nil
 	}
-	v := &scheduleNotifyView{Channel: sc.Spec.Result.Notify.Channel, Slack: sc.Spec.Result.Notify.Slack}
+	n := sc.Spec.Result.Notify
+	chatTarget := n.ChatTarget()
+	v := &scheduleNotifyView{
+		Channel: n.Channel,
+		Chat:    chatTarget,
+		Slack:   slackAliasOf(chatTarget),
+	}
 	if c := meta.FindStatusCondition(sc.Status.Conditions, agentorcav1alpha1.ScheduleConditionNotifyReady); c != nil && c.Status == metav1.ConditionFalse {
 		v.Problem = c.Message
 	}

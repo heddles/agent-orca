@@ -35,7 +35,7 @@ import { ChatApps } from './ChatApps'
 
 const APP = {
   id: 'inb_app', namespace: '', agent: '', name: 'Home', kind: 'slack', enabled: true, config: {}, secretRef: '', createdBy: 'u', createdAt: '',
-  receivedCount: 3, repliedCount: 2, rejectedCount: 1, path: '/inbound/slack/inb_app', credentials: 'stored', canListPlaces: true,
+  receivedCount: 3, repliedCount: 2, rejectedCount: 1, path: '/inbound/slack/inb_app', credentials: 'stored', canListPlaces: true, canPost: true, canDirect: true,
   people: [{ id: 'U1', name: 'Sam' }, { id: 'U2', name: 'Ada' }],
   routes: [{
     namespace: 'ns', agent: 'net-chat', allowSenders: ['U1'], approvers: [],

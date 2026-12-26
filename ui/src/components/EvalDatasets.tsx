@@ -5,16 +5,18 @@ import { createDataset, deleteDataset, describeEvalError, listDatasets, type Eva
 import { nameProblem } from '../lib/agentForm'
 import { canWriteEvals, useRoles } from '../lib/access'
 import { Dialog } from '../lib/dialog'
-import { ds } from '../lib/designSystem'
+import { DESIGN, ds } from '../lib/designSystem'
 import { ICON } from '../lib/icons'
-import { EmptyState, Page, PageHeader } from '../lib/layout'
+import { EmptyState, Page, PageHeader, ScrollTable } from '../lib/layout'
 import { useNamespace } from '../lib/namespace'
-import { DSButton } from '../lib/primitives'
+import { DSButton, DSChip } from '../lib/primitives'
 import { datasetPath } from '../lib/routes'
+import { useViewport } from '../lib/viewport'
 import { Field, field, useWorkspaces } from './BuilderParts'
 
 export function EvalDatasets() {
   const { namespace } = useNamespace()
+  const { isPhone } = useViewport()
   const roles = useRoles()
   const writable = canWriteEvals(roles)
   const [datasets, setDatasets] = useState<EvalDataset[] | null>(null)
@@ -39,8 +41,9 @@ export function EvalDatasets() {
         title="Datasets"
         description="Datasets are sets of example cases, with checks that say whether an agent's answer is good."
         actions={actions}
+        compactOnMobile
       />
-      <div style={{ padding: '0 24px 24px' }}>
+      <div style={{ padding: isPhone ? '0 16px 24px' : '0 24px 24px' }}>
         {error && <div role="alert" style={{ color: ds.error, fontSize: 13, marginBottom: 12 }}>Could not load datasets: {error}</div>}
         {!datasets ? (
           <div role="status" style={{ color: ds.textMuted, fontSize: 13 }}>Loading datasets…</div>
@@ -52,35 +55,61 @@ export function EvalDatasets() {
                 : 'No datasets have been created in this workspace. A builder can create one.'}
             </EmptyState>
           )
+        ) : isPhone ? (
+          <ul aria-label="Datasets" style={cardList}>
+            {datasets.map((d) => (
+              <li key={d.id} style={card}>
+                <div style={cardTop}>
+                  <Link to={datasetPath(d.id)} style={cardTitleLink}>{d.name}</Link>
+                  <DSChip size="sm" variant="neutral">v{d.version}</DSChip>
+                </div>
+                {d.description && <p style={cardDesc}>{d.description}</p>}
+                <div style={cardMeta}>
+                  <span>{d.namespace}</span>
+                  <span>·</span>
+                  <span>{d.agent || 'Any agent'}</span>
+                  <span>·</span>
+                  <span>{d.caseCount} {d.caseCount === 1 ? 'case' : 'cases'}</span>
+                </div>
+                {writable && (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    <DSButton size="sm" variant="danger" aria-label={`Delete ${d.name}`} onClick={() => setDeleting(d)}>Delete</DSButton>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
         ) : (
-          <table style={table}>
-            <thead>
-              <tr>
-                <th style={th}>Dataset</th><th style={th}>Workspace</th><th style={th}>Agent</th>
-                <th style={th}>Cases</th><th style={th}>Version</th>
-                {writable && <th style={th}><span style={{ position: 'absolute', left: -9999 }}>Actions</span></th>}
-              </tr>
-            </thead>
-            <tbody>
-              {datasets.map((d) => (
-                <tr key={d.id}>
-                  <td style={td}>
-                    <Link to={datasetPath(d.id)} style={{ color: ds.accent, fontWeight: 600, textDecoration: 'none' }}>{d.name}</Link>
-                    {d.description && <div style={{ fontSize: 12, color: ds.textSecondary }}>{d.description}</div>}
-                  </td>
-                  <td style={td}>{d.namespace}</td>
-                  <td style={td}>{d.agent || '-'}</td>
-                  <td style={td}>{d.caseCount}</td>
-                  <td style={td}>{d.version}</td>
-                  {writable && (
-                    <td style={td}>
-                      <DSButton size="sm" variant="danger" aria-label={`Delete ${d.name}`} onClick={() => setDeleting(d)}>Delete</DSButton>
-                    </td>
-                  )}
+          <ScrollTable ariaLabel="Datasets">
+            <table style={table}>
+              <thead>
+                <tr>
+                  <th style={th}>Dataset</th><th style={th}>Workspace</th><th style={th}>Agent</th>
+                  <th style={th}>Cases</th><th style={th}>Version</th>
+                  {writable && <th style={th}><span style={{ position: 'absolute', left: -9999 }}>Actions</span></th>}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {datasets.map((d) => (
+                  <tr key={d.id}>
+                    <td style={td}>
+                      <Link to={datasetPath(d.id)} style={{ color: ds.accent, fontWeight: 600, textDecoration: 'none' }}>{d.name}</Link>
+                      {d.description && <div style={{ fontSize: 12, color: ds.textSecondary }}>{d.description}</div>}
+                    </td>
+                    <td style={td}>{d.namespace}</td>
+                    <td style={td}>{d.agent || '-'}</td>
+                    <td style={td}>{d.caseCount}</td>
+                    <td style={td}>{d.version}</td>
+                    {writable && (
+                      <td style={td}>
+                        <DSButton size="sm" variant="danger" aria-label={`Delete ${d.name}`} onClick={() => setDeleting(d)}>Delete</DSButton>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </ScrollTable>
         )}
       </div>
       {creating && <CreateDatasetDialog defaultNamespace={namespace} onClose={() => setCreating(false)} onCreated={() => { setCreating(false); load() }} />}
@@ -173,7 +202,20 @@ function DeleteDatasetDialog({ dataset, onClose, onDeleted }: { dataset: EvalDat
   )
 }
 
-export const actionsRow: CSSProperties = { display: 'flex', justifyContent: 'flex-end', gap: 8 }
+const cardList: CSSProperties = { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }
+const card: CSSProperties = {
+  background: ds.surface, border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.xl,
+  padding: 14, display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0,
+}
+const cardTop: CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, minWidth: 0 }
+const cardTitleLink: CSSProperties = {
+  color: ds.accent, fontWeight: 600, fontSize: 15, textDecoration: 'none', overflowWrap: 'anywhere',
+  minHeight: 44, display: 'inline-flex', alignItems: 'center', flex: 1, minWidth: 0,
+}
+const cardDesc: CSSProperties = { margin: 0, fontSize: 13, color: ds.textSecondary, overflowWrap: 'anywhere' }
+const cardMeta: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 12, color: ds.textMuted }
+
+export const actionsRow: CSSProperties = { display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }
 export const table: CSSProperties = { width: '100%', borderCollapse: 'collapse', fontSize: 13 }
-export const th: CSSProperties = { textAlign: 'left', padding: '8px 10px', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em', color: ds.textSecondary, borderBottom: '1px solid var(--ds-border)' }
+export const th: CSSProperties = { textAlign: 'left', padding: '8px 10px', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em', color: ds.textSecondary, borderBottom: '1px solid var(--ds-border)', whiteSpace: 'nowrap' }
 export const td: CSSProperties = { padding: '10px', borderBottom: '1px solid var(--ds-border)', verticalAlign: 'top', overflowWrap: 'anywhere' }

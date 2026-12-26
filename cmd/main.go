@@ -515,12 +515,23 @@ func main() {
 	if pgStore != nil {
 		approvals = pgStore.AsPlatform()
 	}
-	var approvalNotifier controller.ApprovalNotifier
-	var completionNotifier controller.TextNotifier
-	if u := os.Getenv("APPROVALS_NOTIFY_WEBHOOK_URL"); u != "" {
-		webhookNotifier := &controller.WebhookApprovalNotifier{URL: u, UIURL: os.Getenv("APPROVALS_UI_URL")}
-		approvalNotifier, completionNotifier = webhookNotifier, webhookNotifier
+	var noticeTargets controller.NotificationTargetStore
+	if pgStore != nil {
+		noticeTargets = pgStore.AsPlatform()
 	}
+	approvalDispatcher := &controller.ApprovalDispatcher{
+		Client:   mgr.GetClient(),
+		Targets:  noticeTargets,
+		Notifier: &notify.Sender{},
+		UIURL:    os.Getenv("APPROVALS_UI_URL"),
+	}
+	if u := strings.TrimSpace(os.Getenv("APPROVALS_NOTIFY_WEBHOOK_URL")); u != "" {
+		webhookNotifier := &controller.WebhookApprovalNotifier{URL: u, UIURL: os.Getenv("APPROVALS_UI_URL")}
+		approvalDispatcher.Fallback = webhookNotifier
+		approvalDispatcher.TextFallback = webhookNotifier
+	}
+	var approvalNotifier controller.ApprovalNotifier = approvalDispatcher
+	var completionNotifier controller.TextNotifier = approvalDispatcher
 	// A recommendation is applied only after an approver agrees, so applying needs
 	// the same PostgreSQL-backed approvals as the other approval flows.
 	if err := (&controller.RoutingRecommendationReconciler{
@@ -655,6 +666,19 @@ func main() {
 		setupLog.Error(err, "Failed to create controller", "controller", "AgentDeployment")
 		os.Exit(1)
 	}
+	if stateStore != nil && os.Getenv("HINDSIGHT_URL") != "" {
+		hindsightOutbox := controller.NewHindsightOutbox(
+			stateStore, os.Getenv("HINDSIGHT_URL"), os.Getenv("HINDSIGHT_API_KEY"),
+		)
+		if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+			return hindsightOutbox.Run(ctx, 30*time.Second)
+		})); err != nil {
+			setupLog.Error(err, "Unable to schedule Hindsight retry outbox drainer")
+			os.Exit(1)
+		}
+		setupLog.Info("Hindsight retry outbox drainer enabled")
+	}
+
 	// Register validating webhooks for CRD admission control.
 	allowedRegistries := strings.Split(os.Getenv("ALLOWED_REGISTRIES"), ",")
 	if len(allowedRegistries) == 1 && allowedRegistries[0] == "" {
@@ -801,11 +825,7 @@ func main() {
 	// Tool-call approvals (Tool.spec.sideEffect) need the PostgreSQL store; without
 	// it routers asking for one get 503 and the gated tool call is refused.
 	if pgStore != nil {
-		var notifier apiserver.ApprovalNotifier
-		if approvalNotifier != nil {
-			notifier = approvalNotifier
-		}
-		internalAPI.WithApprovals(pgStore.AsPlatform(), notifier)
+		internalAPI.WithApprovals(pgStore.AsPlatform(), approvalNotifier)
 		// Routing telemetry: one row per LLM call, posted by each run's router.
 		internalAPI.WithRoutingStore(pgStore.AsPlatform())
 		internalAPI.WithShadowStore(pgStore.AsPlatform())
@@ -997,6 +1017,7 @@ func main() {
 	if uiOIDC != nil {
 		uiAPI.SetOIDCLogin(uiOIDC)
 	}
+	uiAPI.SetNotificationDelivery(approvalDispatcher, os.Getenv("APPROVALS_UI_URL"))
 	if boardsRT != nil {
 		uiAPI.WithBoards(boardsRT)
 	}
@@ -1017,9 +1038,10 @@ func main() {
 			setupLog.Error(err, "Unable to start the inbound channels")
 			os.Exit(1)
 		}
-		// Schedules can post their reports through a shared chat app. Set before
-		// the manager starts, so no reconcile sees it change.
+		// Schedules and operational notices (approvals, workflow completions) can
+		// post through a tenant's shared chat app. Set before the manager starts.
 		schedules.Chat = chatPipe
+		approvalDispatcher.SetChat(chatPipe)
 	}
 	go func() {
 		srv := newHTTPServer(":8083", uiAPI.Handler())

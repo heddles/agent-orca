@@ -56,6 +56,12 @@ type Metrics struct {
 	// telemetryDropped counts routing events dropped because the operator could
 	// not be reached and the queue filled.
 	telemetryDropped prometheus.Counter
+	// hindsightOps counts hindsight memory operations by op, boundary, and outcome.
+	hindsightOps *prometheus.CounterVec
+	// hindsightDuration observes hindsight operation latency in seconds.
+	hindsightDuration *prometheus.HistogramVec
+	// hindsightErrors counts failed or timed-out hindsight operations by op, boundary, and reason.
+	hindsightErrors *prometheus.CounterVec
 }
 
 // Outcomes of an LLM call for the spend metric.
@@ -133,10 +139,24 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "agentorca_modelrouter_telemetry_events_dropped_total",
 			Help: "Routing telemetry events dropped because the operator was unreachable and the queue was full.",
 		}),
+		hindsightOps: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "agentorca_hindsight_ops_total",
+			Help: "Hindsight memory operations by operation, boundary, and outcome.",
+		}, []string{"op", "boundary", "outcome"}),
+		hindsightDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "agentorca_hindsight_op_duration_seconds",
+			Help:    "Duration of Hindsight memory operations in seconds, by operation and boundary.",
+			Buckets: []float64{0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10},
+		}, []string{"op", "boundary"}),
+		hindsightErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "agentorca_hindsight_errors_total",
+			Help: "Failed or timed-out Hindsight memory operations by operation, boundary, and reason.",
+		}, []string{"op", "boundary", "reason"}),
 	}
 	if reg != nil {
 		reg.MustRegister(m.tokens, m.toolCalls, m.streamDuration, m.spendUSD,
-			m.llmTokens, m.llmLatency, m.llmTTFT, m.llmErrors, m.routingDecisions, m.routingFallbacks, m.telemetryDropped)
+			m.llmTokens, m.llmLatency, m.llmTTFT, m.llmErrors, m.routingDecisions, m.routingFallbacks, m.telemetryDropped,
+			m.hindsightOps, m.hindsightDuration, m.hindsightErrors)
 	}
 	return m
 }
@@ -234,4 +254,18 @@ func (m *Metrics) AddTelemetryDropped(n int) {
 		return
 	}
 	m.telemetryDropped.Add(float64(n))
+}
+
+// RecordHindsightOp records one Hindsight memory operation's outcome and
+// duration. Non-"ok" outcomes also increment agentorca_hindsight_errors_total.
+// Nil-safe.
+func (m *Metrics) RecordHindsightOp(op, boundary, outcome string, duration time.Duration) {
+	if m == nil {
+		return
+	}
+	m.hindsightOps.WithLabelValues(op, boundary, outcome).Inc()
+	m.hindsightDuration.WithLabelValues(op, boundary).Observe(duration.Seconds())
+	if outcome != hindsightOutcomeOK {
+		m.hindsightErrors.WithLabelValues(op, boundary, outcome).Inc()
+	}
 }

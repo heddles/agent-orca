@@ -189,20 +189,26 @@ type ScheduleResult struct {
 }
 
 // ScheduleNotify says where messages about a schedule go and what to send.
-// +kubebuilder:validation:XValidation:rule="has(self.channel) != has(self.slack)",message="set exactly one of channel and slack"
+// +kubebuilder:validation:XValidation:rule="(has(self.channel) ? 1 : 0) + (has(self.chat) ? 1 : 0) + (has(self.slack) ? 1 : 0) == 1",message="set exactly one of channel, chat and slack"
 // +kubebuilder:validation:XValidation:rule="!has(self.includeOutput) || !self.includeOutput || !has(self.on) || self.on.exists(e, e == 'Succeeded' || e == 'Failed')",message="includeOutput needs Succeeded or Failed in on: only a finished run has output"
 type ScheduleNotify struct {
 	// Channel is the name of a channel in the tenant's TenantConfig
 	// (spec.notifications.channels). A name that is not there sets the
 	// NotifyReady condition to false; runs are never blocked.
-	// Set exactly one of channel and slack.
+	// Set exactly one of channel, chat and slack.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
 	// +optional
 	Channel string `json:"channel,omitempty"`
 
-	// Slack posts to a Slack channel through a connected chat app, instead of a
-	// channel of the TenantConfig.
+	// Chat posts to a chat channel or direct message through one of the
+	// tenant's shared chat apps (UI: Settings, Chat apps), instead of a channel
+	// of the TenantConfig. Set exactly one of channel, chat and slack.
+	// +optional
+	Chat *ScheduleChatTarget `json:"chat,omitempty"`
+
+	// Slack is a backward-compatible alias for chat with kind: slack. Prefer
+	// chat for new schedules. Set exactly one of channel, chat and slack.
 	// +optional
 	Slack *ScheduleSlackTarget `json:"slack,omitempty"`
 
@@ -217,15 +223,67 @@ type ScheduleNotify struct {
 	On []string `json:"on,omitempty"`
 
 	// IncludeOutput adds the run's output text to the message, with known secrets
-	// removed: all of it through a Slack chat app (slack), the first 2000
+	// removed: all of it through a chat app (chat/slack), the first 2000
 	// characters to a channel of the tenant. Default false: the message
 	// carries the outcome and a link to the run only.
 	// +optional
 	IncludeOutput bool `json:"includeOutput,omitempty"`
 }
 
-// ScheduleSlackTarget is a Slack channel reached through one of the tenant's
-// shared chat apps (UI: Settings, Chat apps).
+// ScheduleChatTarget is a chat channel or direct-message recipient reached
+// through one of the tenant's shared chat apps (UI: Settings, Chat apps).
+// +kubebuilder:validation:XValidation:rule="has(self.channelID) != has(self.userID)",message="set exactly one of channelID and userID"
+// +kubebuilder:validation:XValidation:rule="(has(self.kind) && self.kind != 'slack') || !has(self.channelID) || self.channelID.matches('^[CGD][A-Z0-9]{2,30}$')",message="slack channelID must be a Slack channel or conversation id, like C0123456789"
+// +kubebuilder:validation:XValidation:rule="(has(self.kind) && self.kind != 'slack') || !has(self.userID) || self.userID.matches('^[UW][A-Z0-9]{2,30}$')",message="slack userID must be a Slack member id, like U0123ABCD"
+type ScheduleChatTarget struct {
+	// Kind is the chat platform of the app, such as slack. Defaults to slack
+	// when omitted.
+	// +kubebuilder:default=slack
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=40
+	// +optional
+	Kind string `json:"kind,omitempty"`
+
+	// App is the name of a shared chat app of the schedule's tenant. A name
+	// that is not there, or an app that is turned off, sets the NotifyReady
+	// condition to false; runs are never blocked.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=80
+	App string `json:"app"`
+
+	// ChannelID is the platform's id of the channel or conversation (for Slack,
+	// C..., G..., or D...). The app must be a member of the channel. Set
+	// exactly one of channelID and userID.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	ChannelID string `json:"channelID,omitempty"`
+
+	// ChannelName is shown in the UI instead of channelID. It is a label only:
+	// the message goes to channelID.
+	// +kubebuilder:validation:MaxLength=100
+	// +optional
+	ChannelName string `json:"channelName,omitempty"`
+
+	// UserID is the platform's id of a person to receive a direct message (for
+	// Slack, U... or W..., opened via conversations.open which needs the
+	// im:write scope). Set exactly one of channelID and userID.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	UserID string `json:"userID,omitempty"`
+
+	// UserName is shown in the UI instead of userID. It is a label only: the
+	// message goes to userID.
+	// +kubebuilder:validation:MaxLength=100
+	// +optional
+	UserName string `json:"userName,omitempty"`
+}
+
+// ScheduleSlackTarget is a backward-compatible alias for a Slack
+// ScheduleChatTarget (chat with kind: slack). Prefer spec.result.notify.chat
+// for new schedules.
+// +kubebuilder:validation:XValidation:rule="has(self.channelID) != has(self.userID)",message="set exactly one of channelID and userID"
 type ScheduleSlackTarget struct {
 	// App is the name of a shared Slack app of the schedule's tenant. A name
 	// that is not there, or an app that is turned off, sets the NotifyReady
@@ -234,22 +292,66 @@ type ScheduleSlackTarget struct {
 	// +kubebuilder:validation:MaxLength=80
 	App string `json:"app"`
 
-	// ChannelID is Slack's id of the channel, such as C0123456789. The app must
-	// be a member of the channel.
-	// +kubebuilder:validation:Pattern=`^[CG][A-Z0-9]{2,30}$`
-	ChannelID string `json:"channelID"`
+	// ChannelID is Slack's id of the channel or conversation, such as
+	// C0123456789, G..., or D.... The app must be a member of the channel. Set
+	// exactly one of channelID and userID.
+	// +kubebuilder:validation:Pattern=`^[CGD][A-Z0-9]{2,30}$`
+	// +optional
+	ChannelID string `json:"channelID,omitempty"`
 
 	// ChannelName is shown in the UI instead of the id. It is a label only: the
 	// message goes to channelID.
 	// +kubebuilder:validation:MaxLength=100
 	// +optional
 	ChannelName string `json:"channelName,omitempty"`
+
+	// UserID is Slack's member id (U... or W...) to receive a direct message,
+	// opened via conversations.open (needs the im:write scope). Set exactly one
+	// of channelID and userID.
+	// +kubebuilder:validation:Pattern=`^[UW][A-Z0-9]{2,30}$`
+	// +optional
+	UserID string `json:"userID,omitempty"`
+
+	// UserName is shown in the UI instead of userID. It is a label only.
+	// +kubebuilder:validation:MaxLength=100
+	// +optional
+	UserName string `json:"userName,omitempty"`
+}
+
+// ChatTarget returns the normalized chat target of n (from chat, or from the
+// backward-compatible slack alias), or nil when n targets a TenantConfig
+// notification channel.
+func (n *ScheduleNotify) ChatTarget() *ScheduleChatTarget {
+	if n == nil {
+		return nil
+	}
+	if n.Chat != nil {
+		t := *n.Chat
+		if t.Kind == "" {
+			t.Kind = "slack"
+		}
+		return &t
+	}
+	if n.Slack != nil {
+		return &ScheduleChatTarget{
+			Kind:        "slack",
+			App:         n.Slack.App,
+			ChannelID:   n.Slack.ChannelID,
+			ChannelName: n.Slack.ChannelName,
+			UserID:      n.Slack.UserID,
+			UserName:    n.Slack.UserName,
+		}
+	}
+	return nil
 }
 
 // Destination identifies where the notifications go.
 func (n *ScheduleNotify) Destination() string {
-	if n.Slack != nil {
-		return "slack:" + n.Slack.App + "/" + n.Slack.ChannelID
+	if t := n.ChatTarget(); t != nil {
+		if t.UserID != "" {
+			return t.Kind + ":" + t.App + "/dm:" + t.UserID
+		}
+		return t.Kind + ":" + t.App + "/" + t.ChannelID
 	}
 	return n.Channel
 }

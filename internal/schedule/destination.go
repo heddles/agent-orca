@@ -18,10 +18,21 @@ package schedule
 
 import agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 
+// WithChatDestination is n with its destination replaced by a chat target
+// (channel or direct message). What is sent (on, includeOutput) stays n's.
+func WithChatDestination(n *agentorcav1alpha1.ScheduleNotify, to agentorcav1alpha1.ScheduleChatTarget) *agentorcav1alpha1.ScheduleNotify {
+	out := n.DeepCopy()
+	if to.Kind == "" {
+		to.Kind = "slack"
+	}
+	out.Channel, out.Slack, out.Chat = "", nil, &to
+	return out
+}
+
 // WithSlackDestination is n with its destination replaced by a Slack channel.
 // What is sent (on, includeOutput) stays n's.
 func WithSlackDestination(n *agentorcav1alpha1.ScheduleNotify, to agentorcav1alpha1.ScheduleSlackTarget) *agentorcav1alpha1.ScheduleNotify {
 	out := n.DeepCopy()
-	out.Channel, out.Slack = "", &to
+	out.Channel, out.Chat, out.Slack = "", nil, &to
 	return out
 }

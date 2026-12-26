@@ -75,6 +75,10 @@ type chatAppView struct {
 	AutoPlaces []string `json:"autoPlaces"`
 	// CanListPlaces: channels can be picked by name.
 	CanListPlaces bool `json:"canListPlaces"`
+	// CanPost: the platform can start proactive messages (inbound.Poster).
+	CanPost bool `json:"canPost"`
+	// CanDirect: the platform can open and post direct messages (inbound.DirectOpener).
+	CanDirect bool `json:"canDirect"`
 }
 
 func knownPeople(config json.RawMessage) []person {
@@ -137,8 +141,13 @@ func (s *UIServer) routeSource() routeStore {
 func (s *UIServer) chatAppViewOf(ctx context.Context, c postgresql.InboundConnection) (chatAppView, error) {
 	v := chatAppView{inboundView: s.inboundViewOf(c), Routes: []postgresql.InboundRoute{}, People: knownPeople(c.Config),
 		AutoPlaces: autoPlaces(c.Config)}
-	if a, ok := s.inboundPipe.Registry.Get(c.Kind); ok {
-		_, v.CanListPlaces = a.(inbound.Directory)
+	if s.inboundPipe != nil {
+		if a, ok := s.inboundPipe.Registry.Get(c.Kind); ok {
+			_, v.CanListPlaces = a.(inbound.Directory)
+			_, v.CanPost = a.(inbound.Poster)
+			_, canDirect := a.(inbound.DirectOpener)
+			v.CanDirect = v.CanPost && canDirect
+		}
 	}
 	routes, err := s.routeSource().ListInboundRoutes(pgScope(ctx), c.ID)
 	if err != nil {
@@ -263,6 +272,10 @@ func (s *UIServer) createChatApp(w http.ResponseWriter, r *http.Request) {
 	s.recordAudit(w, r, auditEventFor(postgresql.AuditCreate, kindInbound, "", "", c.ID, fmt.Sprintf("connected %s chat app %q", c.Kind, c.Name)))
 	v := chatAppView{inboundView: s.inboundViewOf(c), Routes: []postgresql.InboundRoute{}, People: []person{},
 		AutoPlaces: []string{}}
+	_, v.CanListPlaces = a.(inbound.Directory)
+	_, v.CanPost = a.(inbound.Poster)
+	_, canDirect := a.(inbound.DirectOpener)
+	v.CanDirect = v.CanPost && canDirect
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(v)

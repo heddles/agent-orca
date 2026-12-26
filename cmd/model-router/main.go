@@ -123,6 +123,7 @@ func main() { //nolint:gocyclo
 		slog.Error("failed to create router", "err", err)
 		os.Exit(1)
 	}
+	r.SetOutboxStore(rawStore)
 
 	bindExecutor := func(runName string) {
 		exec, execErr := executor.New(cfg.RunNamespace, runName, cfg.AgentSAName, cfg.OperatorAPIURL, cfg.SATokenFile)

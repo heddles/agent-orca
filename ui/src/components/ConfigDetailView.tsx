@@ -22,6 +22,7 @@ import {
 import type { ResourceSelection } from './ResourceList'
 import { DESIGN } from '../lib/designSystem'
 import { Icon, ICON } from '../lib/icons'
+import { useViewport } from '../lib/viewport'
 
 type ConfigSelection = Extract<ResourceSelection, { kind: 'agent' | 'tool' | 'mcpserver' | 'modelprovider' | 'knowledgebase' | 'modelselector' }>
 
@@ -238,6 +239,7 @@ function KnowledgeBaseDetail({ data }: { data: KnowledgeBaseSummary }) {
 }
 
 export function ConfigDetailView({ selection }: Props) {
+  const { isPhone } = useViewport()
   const [agent, setAgent] = useState<AgentSummary | null>(null)
   const [agentMCPServers, setAgentMCPServers] = useState<MCPServerSummary[]>([])
   const [tool, setTool] = useState<ToolSummary | null>(null)
@@ -308,7 +310,7 @@ export function ConfigDetailView({ selection }: Props) {
   }
 
   return (
-    <div style={s.root}>
+    <div style={isPhone ? { ...s.root, padding: 16 } : s.root}>
       <div style={s.header}>
         <span style={s.kindLabel}>{kindLabels[selection.kind]}</span>
         <h2 style={s.title}>{selection.name}</h2>
@@ -331,6 +333,7 @@ const s: Record<string, React.CSSProperties> = {
     flex: 1,
     overflow: 'auto',
     padding: DESIGN.space.xl,
+    minWidth: 0,
   },
   loading: {
     padding: DESIGN.space.xl,
@@ -339,6 +342,7 @@ const s: Record<string, React.CSSProperties> = {
   },
   header: {
     marginBottom: 20,
+    minWidth: 0,
   },
   kindLabel: {
     fontSize: 11,
@@ -354,6 +358,7 @@ const s: Record<string, React.CSSProperties> = {
     margin: '4px 0 2px',
     lineHeight: 1.1,
     textWrap: 'balance' as const,
+    overflowWrap: 'anywhere' as const,
   },
   namespace: {
     fontSize: 12,
@@ -412,6 +417,8 @@ const s: Record<string, React.CSSProperties> = {
     fontSize: 13,
     color: 'var(--ds-text-primary)',
     fontVariantNumeric: 'tabular-nums',
+    overflowWrap: 'anywhere' as const,
+    minWidth: 0,
   },
   errorField: {
     display: 'flex',
@@ -456,6 +463,7 @@ const s: Record<string, React.CSSProperties> = {
     display: 'flex',
     alignItems: 'center',
     gap: 8,
+    flexWrap: 'wrap' as const,
   },
   pre: {
     margin: 0,
@@ -468,6 +476,7 @@ const s: Record<string, React.CSSProperties> = {
     whiteSpace: 'pre-wrap',
     wordBreak: 'break-word',
     maxHeight: 500,
+    maxWidth: '100%',
     overflow: 'auto',
     fontVariantNumeric: 'tabular-nums',
   },
@@ -478,5 +487,6 @@ const s: Record<string, React.CSSProperties> = {
     background: 'rgba(59,130,246,.1)',
     padding: '1px 5px',
     borderRadius: 3,
+    wordBreak: 'break-all' as const,
   },
 }

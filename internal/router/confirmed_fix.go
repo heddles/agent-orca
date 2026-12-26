@@ -142,6 +142,7 @@ func (r *Router) executeConfirmFix(ctx context.Context, args string) string {
 		// Best-effort delete — if this fails, the TTL will clean it up.
 		_ = r.store.SaveKV(ctx, fixStagingScope, redisKey, nil, time.Millisecond)
 		slog.Info("Confirmed fix ingested into KnowledgeBase", "proposalId", p.ProposalID, "kb", fix.KnowledgeBase)
+		r.retainConfirmedFix(fix)
 	}
 
 	return result
