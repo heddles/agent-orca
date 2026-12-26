@@ -82,7 +82,7 @@ func TestMCPToolsCallTheirRoutes(t *testing.T) {
 		{"list_agents", mcpArgs{}, "GET /agents?limit=1000"},
 		{"get_agent", mcpArgs{Agent: "a"}, "GET /agents/a"},
 		{"start_run", mcpArgs{Agent: "a", Task: "t", SessionID: "s1"},
-			`POST /agents/a/run {"input":[{"role":"user","parts":[`+
+			`POST /agents/a/run {"input":[{"role":"user","parts":[` +
 				`{"content_type":"text/plain","content":"t"}]}],"session_id":"s1"}`},
 		{"get_run", mcpArgs{RunID: "r1"}, "GET /runs/r1"},
 		{"reply_run", mcpArgs{RunID: "r1", Answer: "yes"}, `POST /runs/r1 {"await_resume":{"answer":"yes"}}`},
