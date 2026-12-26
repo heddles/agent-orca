@@ -11,6 +11,7 @@ import {
 import { ds } from '../lib/designSystem'
 import { Dialog } from '../lib/dialog'
 import { DSButton } from '../lib/primitives'
+import { useViewport } from '../lib/viewport'
 import { Field, field } from './BuilderParts'
 import {
   ChatTargetPicker, SLACK_CHANNEL_ID, chatTargetProblem, describeChatTarget,
@@ -203,6 +204,8 @@ export function DestinationFields({ form, channels, editable, error, onChange }:
   error?: string
   onChange: (change: Partial<DestinationForm>) => void
 }) {
+  const { isPhone } = useViewport()
+  const selectStyle = isPhone ? { ...field.control, fontSize: 16, minHeight: 44 } : field.control
   const viaChat = form.notifyChannel === VIA_CHAT
   const stored = form.notifyChannel && !viaChat && !channels.some((c) => c.name === form.notifyChannel)
   const handleChatChange = useCallback((delta: Partial<ChatTargetChoice>) => {
@@ -221,7 +224,7 @@ export function DestinationFields({ form, channels, editable, error, onChange }:
     <>
       <Field label="Also send a message to">
         {(p) => (
-          <select {...p} style={field.control} value={form.notifyChannel} onChange={(e) => onChange({ notifyChannel: e.target.value })}>
+          <select {...p} style={selectStyle} value={form.notifyChannel} onChange={(e) => onChange({ notifyChannel: e.target.value })}>
             <option value="">No one: only keep it on the run</option>
             {(editable || viaChat) && <option value={VIA_CHAT}>A chat channel or direct message, through a connected app</option>}
             {stored && <option value={form.notifyChannel}>{form.notifyChannel}</option>}

@@ -15,19 +15,25 @@ limitations under the License.
 */
 
 // Package slack is the Slack adapter of the inbound channel core
-// (internal/inbound): the Events API over HTTPS (app mentions, direct messages,
-// and, for allow-listed channels only, plain channel messages) and slash
-// commands, answered in the thread with chat.postMessage.
+// (internal/inbound): the Events API over HTTPS or Socket Mode over an outbound
+// WebSocket (app mentions, direct messages, and, for allow-listed channels only,
+// plain channel messages) and slash commands, answered in the thread with
+// chat.postMessage.
 //
-// Every request is verified with the app's signing secret (v0 HMAC over
-// "v0:<timestamp>:<body>", five minute window, constant time). Slack retries a
-// request it did not get a 200 for, and sends a message that mentions the bot
-// twice when both app_mention and message.channels are subscribed; both are
-// de-duplicated by the message's own (workspace, channel, timestamp), not by the
-// event id, so the second delivery of the same message never starts a second run.
-// Bots, apps, edits and the connection's own bot are ignored. Replies are mrkdwn
-// with every mention neutralised (internal/inbound/chat). Socket Mode is not
-// built. Message text is never logged or stored by this package.
+// In Events API mode every HTTP request is verified with the app's signing
+// secret (v0 HMAC over "v0:<timestamp>:<body>", five minute window, constant
+// time). In Socket Mode the leader-elected Runner opens a WebSocket via
+// apps.connections.open using the app-level token (xapp-..., connections:write),
+// acknowledges envelopes, reconnects on refresh/disconnect, and deduplicates
+// redeliveries. Slack retries an unacknowledged delivery, and sends a message
+// that mentions the bot twice when both app_mention and message.channels are
+// subscribed; both are de-duplicated by the message's own (workspace, channel,
+// timestamp), not by the event or envelope id, so the second delivery of the
+// same message never starts a second run. Bots, apps, edits and the
+// connection's own bot are ignored. Interactive payloads (buttons/actions) are
+// not handled. Replies are mrkdwn with every mention neutralised
+// (internal/inbound/chat). Message text is never logged or stored by this
+// package.
 package slack
 
 import (
@@ -50,7 +56,8 @@ const Kind = "slack"
 // Keys of the connection's Secret.
 const (
 	KeyBotToken      = "botToken"      // xoxb-...: the bot user's token
-	KeySigningSecret = "signingSecret" // the app's signing secret
+	KeySigningSecret = "signingSecret" // the app's signing secret (Events API over HTTPS)
+	KeyAppToken      = "appToken"      // xapp-...: app-level token with connections:write (Socket Mode)
 )
 
 const (
@@ -78,6 +85,10 @@ type Config struct {
 	// WorkingReaction shows each request's progress as a reaction on its message
 	// (needs the reactions:write scope). On unless set to false.
 	WorkingReaction *bool `json:"workingReaction,omitempty"`
+	// SocketMode receives events and slash commands over Slack's outbound
+	// WebSocket (using appToken on the elected leader) instead of the HTTP
+	// Events API webhook.
+	SocketMode bool `json:"socketMode,omitempty"`
 }
 
 func (c Config) reactions() bool { return c.WorkingReaction == nil || *c.WorkingReaction }
@@ -111,11 +122,17 @@ type Adapter struct {
 	Now func() time.Time
 	// Pause waits between the messages of a report; nil sleeps (tests).
 	Pause func(ctx context.Context, d time.Duration) error
+	// PingEvery is the Socket Mode WebSocket keepalive ping interval (default 30s).
+	PingEvery time.Duration
+	// AckBudget bounds how long Socket Mode waits for Handle before sending an
+	// early envelope ack (default 2s).
+	AckBudget time.Duration
 
 	posting    sync.Map // connection id and channel -> *sync.Mutex
 	clientOnce sync.Once
 	client     *chat.Client
 	botIDs     sync.Map // connection id -> bot user id, learned from auth.test and events
+	envelopes  envelopeCache
 }
 
 func (a *Adapter) now() time.Time {
@@ -169,10 +186,13 @@ func (*Adapter) Describe() inbound.Descriptor {
 				Help: "Leave empty: it is looked up from the bot token. Events from other workspaces are ignored."},
 			{Key: "workingReaction", Label: "Show progress with reactions", Type: "bool", Default: true,
 				Help: "On the message: eyes while working, a raised hand when approval is needed, then a check mark or a cross. Needs the reactions:write scope."},
+			{Key: "socketMode", Label: "Use Socket Mode", Type: "bool", Default: false,
+				Help: "Connect outbound over WebSocket using an App-Level Token (xapp-...) on the leader instead of exposing a public HTTPS Events API URL."},
 		},
 		SecretKeys: []inbound.SecretKey{
 			{Key: KeyBotToken, Required: true, Help: "The Bot User OAuth Token (xoxb-...)."},
-			{Key: KeySigningSecret, Required: true, Help: "Signing Secret of the app (Basic Information)."},
+			{Key: KeySigningSecret, Required: false, Help: "Signing Secret of the app (Basic Information). Required for Events API over HTTPS; leave empty for Socket Mode."},
+			{Key: KeyAppToken, Required: false, Help: "App-Level Token (xapp-...) with the connections:write scope. Required for Socket Mode."},
 		},
 		Allow: inbound.AllowHelp{
 			Users:    "Slack member ids, like U0123ABCD (profile, three dots, Copy member ID).",
@@ -182,23 +202,25 @@ func (*Adapter) Describe() inbound.Descriptor {
 		Setup: []string{
 			"Create an app at api.slack.com/apps (from scratch) in your workspace.",
 			"OAuth & Permissions, Bot Token Scopes: app_mentions:read, chat:write, im:history (direct messages), im:write (opening direct messages for approval and workflow notices), commands (slash command), channels:history and groups:history only for the channel mode, reactions:write for the progress reactions. Install the app and copy the Bot User OAuth Token.",
-			"Basic Information: copy the Signing Secret.",
-			"Ask your administrator to create a Secret with the keys botToken and signingSecret, labelled agentorca.io/inbound-secret=true, and give its name to this channel.",
-			"Event Subscriptions: turn on, Request URL {{url}} (it must show Verified; save this channel first), subscribe the bot to app_mention, message.im and, for the channel mode, message.channels.",
+			"Choose delivery: for Events API over HTTPS, copy the Signing Secret from Basic Information; for Socket Mode (no public URL needed), enable Socket Mode in the app settings and generate an App-Level Token (xapp-...) with the connections:write scope.",
+			"Ask your administrator to create a Secret with botToken and either signingSecret (Events API) or appToken (Socket Mode), labelled agentorca.io/inbound-secret=true, and give its name to this channel.",
+			"Event Subscriptions: turn on; for Events API set Request URL {{url}} (it must show Verified; save this channel first). Subscribe the bot to app_mention, message.im and, for the channel mode, message.channels.",
 			"App Home: allow messages from the Messages tab, for direct messages.",
-			"Slash Commands, if wanted: create /agent with the Request URL {{url}}. The bot must be a member of the channel the command is used in.",
+			"Slash Commands, if wanted: create /agent (with Request URL {{url}} for Events API). The bot must be a member of the channel the command is used in.",
 			"Invite the bot to a channel (/invite @name), then press Test connection.",
 		},
 	}
 }
 
 var (
-	_ inbound.Receiver     = (*Adapter)(nil)
-	_ inbound.Tester       = (*Adapter)(nil)
-	_ inbound.Describer    = (*Adapter)(nil)
-	_ inbound.Acknowledger = (*Adapter)(nil)
-	_ inbound.Indicator    = (*Adapter)(nil)
-	_ inbound.Completer    = (*Adapter)(nil)
-	_ inbound.SetupLinker  = (*Adapter)(nil)
-	_ inbound.Directory    = (*Adapter)(nil)
+	_ inbound.Receiver       = (*Adapter)(nil)
+	_ inbound.Streamer       = (*Adapter)(nil)
+	_ inbound.StreamSelector = (*Adapter)(nil)
+	_ inbound.Tester         = (*Adapter)(nil)
+	_ inbound.Describer      = (*Adapter)(nil)
+	_ inbound.Acknowledger   = (*Adapter)(nil)
+	_ inbound.Indicator      = (*Adapter)(nil)
+	_ inbound.Completer      = (*Adapter)(nil)
+	_ inbound.SetupLinker    = (*Adapter)(nil)
+	_ inbound.Directory      = (*Adapter)(nil)
 )

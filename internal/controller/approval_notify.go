@@ -242,7 +242,7 @@ func (d *ApprovalDispatcher) NotifyApproval(ctx context.Context, a postgresql.Ap
 		return nil
 	case postgresql.NoticeModeChat:
 		return d.sendToChat(ctx, res, func(extra *redact.Registry) (string, string) {
-			return approvalMessage(a, d.UIURL, extra), ""
+			return approvalMessageFor(res.chatKind, a, d.UIURL, extra), ""
 		})
 	case postgresql.NoticeModeChannel:
 		msg := approvalMessage(a, d.UIURL, nil)
@@ -269,7 +269,7 @@ func (d *ApprovalDispatcher) NotifyText(ctx context.Context, tenantID, namespace
 		return nil
 	case postgresql.NoticeModeChat:
 		return d.sendToChat(ctx, res, func(extra *redact.Registry) (string, string) {
-			return renderNoticeText(text, extra)
+			return renderNoticeTextFor(res.chatKind, text, extra)
 		})
 	case postgresql.NoticeModeChannel:
 		header, body := renderNoticeText(text, nil)
@@ -641,12 +641,26 @@ func scrubApproval(a postgresql.Approval, extra *redact.Registry) postgresql.App
 // masked before truncation, escaped, and mention-neutralised; only the operator
 // UIURL is emitted as a Slack link to the approvals inbox.
 func approvalMessage(a postgresql.Approval, uiURL string, extra *redact.Registry) string {
+	return approvalMessageFor(chatKindSlack, a, uiURL, extra)
+}
+
+func approvalMessageFor(kind string, a postgresql.Approval, uiURL string, extra *redact.Registry) string {
+	if kind == "" {
+		kind = chatKindSlack
+	}
+	esc := func(s string) string {
+		s = chat.BreakMentions(s)
+		if kind == chatKindSlack {
+			return slackMrkdwnEsc.Replace(s)
+		}
+		return s
+	}
 	clean := func(s string) string {
-		return slackSafePlain(oneLineField(maskText(s, extra)))
+		return esc(oneLineField(maskText(s, extra)))
 	}
 	ns := clean(a.Namespace)
 	run := clean(a.RunName)
-	summary := slackSafePlain(oneLineField(truncateSummary(maskText(a.Summary, extra), maxApprovalSummary)))
+	summary := esc(oneLineField(truncateSummary(maskText(a.Summary, extra), maxApprovalSummary)))
 
 	var b strings.Builder
 	if run != "" {
@@ -663,7 +677,11 @@ func approvalMessage(a postgresql.Approval, uiURL string, extra *redact.Registry
 	}
 	fmt.Fprintf(&b, " Rejected automatically at %s if nobody decides.", a.ExpiresAt.UTC().Format("15:04 MST"))
 	if base := safeUIURL(uiURL); base != "" {
-		fmt.Fprintf(&b, " <%s/?tab=approvals|Review it>", base)
+		if kind == chatKindSlack || kind == "googlechat" {
+			fmt.Fprintf(&b, " <%s/?tab=approvals|Review it>", base)
+		} else {
+			fmt.Fprintf(&b, " [Review it](%s/?tab=approvals)", base)
+		}
 	}
 	return b.String()
 }
@@ -672,9 +690,17 @@ func approvalMessage(a postgresql.Approval, uiURL string, extra *redact.Registry
 // into a Slack-safe header line and an optional Markdown body (formatted and
 // mention-neutralised by the chat adapter), masking secrets before splitting.
 func renderNoticeText(text string, extra *redact.Registry) (header, body string) {
+	return renderNoticeTextFor(chatKindSlack, text, extra)
+}
+
+func renderNoticeTextFor(kind, text string, extra *redact.Registry) (header, body string) {
 	masked := maskText(text, extra)
 	first, rest, hasRest := strings.Cut(masked, "\n")
-	header = slackSafePlain(first)
+	if kind == "" || kind == chatKindSlack {
+		header = slackSafePlain(first)
+	} else {
+		header = chat.BreakMentions(first)
+	}
 	if hasRest {
 		body = rest
 	}

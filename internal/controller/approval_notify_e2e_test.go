@@ -29,7 +29,10 @@ import (
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/inbound"
 	"github.com/heddles/agent-orca/internal/inbound/chat"
+	inboundmm "github.com/heddles/agent-orca/internal/inbound/mattermost"
 	inboundslack "github.com/heddles/agent-orca/internal/inbound/slack"
+	inboundteams "github.com/heddles/agent-orca/internal/inbound/teams"
+	inboundwebex "github.com/heddles/agent-orca/internal/inbound/webex"
 	"github.com/heddles/agent-orca/internal/postgresql"
 )
 
@@ -184,5 +187,165 @@ func TestApprovalDispatcherEndToEndThroughSlackPipeline(t *testing.T) {
 	}
 	if !strings.Contains(wfText, "*PR #42*") {
 		t.Errorf("workflow DM text did not format markdown body: %q", wfText)
+	}
+}
+
+type memTargetStore struct {
+	row postgresql.TenantNotificationTarget
+}
+
+func (m *memTargetStore) GetTenantNotificationTarget(context.Context, string, string) (postgresql.TenantNotificationTarget, bool, error) {
+	return m.row, true, nil
+}
+
+// TestApprovalDispatcherEndToEndAcrossPlatforms verifies proactive channel & DM
+// approval notices through inbound.Pipeline for Mattermost and Webex (with
+// Markdown link rendering and secret redaction) and confirms Teams refuses
+// cleanly because it does not implement Poster or DirectOpener.
+func TestApprovalDispatcherEndToEndAcrossPlatforms(t *testing.T) {
+	const (
+		mmTok    = "mm-bot-secret-token"
+		mmBotID  = "botbotbotbotbotbotbotbot12"
+		mmUserID = "useruseruseruseruseruser12"
+		mmDMChan = "dmdmdmdmdmdmdmdmdmdmdmdm12"
+		wxTok    = "wx-bot-secret-token"
+		wxRoomID = "Y2lzY29zcGFyazovL3VzL1JPT00vZ3JvdXA"
+	)
+	var (
+		mu       sync.Mutex
+		mmPosted map[string]any
+		wxPosted map[string]any
+	)
+	mmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v4/users/me":
+			_, _ = w.Write([]byte(`{"id":"` + mmBotID + `","username":"orca","is_bot":true}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v4/channels/direct":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"` + mmDMChan + `","type":"D"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v4/posts":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			mmPosted = body
+			mu.Unlock()
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"post1"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mmSrv.Close()
+
+	wxSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/messages" {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			wxPosted = body
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"id":"msg1","roomId":"` + wxRoomID + `"}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer wxSrv.Close()
+
+	noWait := func(context.Context, time.Duration) error { return nil }
+	reg := inbound.NewRegistry()
+	reg.Register(&inboundmm.Adapter{Client: &chat.Client{AllowPrivate: true, Wait: noWait}, Pause: noWait})
+	reg.Register(&inboundwebex.Adapter{APIBase: wxSrv.URL, Client: &chat.Client{AllowPrivate: true, Wait: noWait}, Pause: noWait})
+	reg.Register(&inboundteams.Adapter{})
+
+	pipe := &inbound.Pipeline{
+		Registry: reg,
+		Store: &memInboundConnStore{
+			conns: []postgresql.InboundConnection{
+				{ID: "conn-mm", TenantID: dispTenantA, Kind: inboundmm.Kind, Name: "mm-app", Enabled: true, SecretRef: "sec-mm", Config: []byte(`{}`)},
+				{ID: "conn-wx", TenantID: dispTenantA, Kind: inboundwebex.Kind, Name: "wx-app", Enabled: true, SecretRef: "sec-wx", Config: []byte(`{}`)},
+				{ID: "conn-tm", TenantID: dispTenantA, Kind: inboundteams.Kind, Name: "tm-app", Enabled: true, SecretRef: "sec-tm", Config: []byte(`{}`)},
+			},
+		},
+		Secrets: func(_ context.Context, _, name string) (map[string][]byte, error) {
+			switch name {
+			case "sec-mm":
+				return map[string][]byte{
+					inboundmm.KeyBaseURL:  []byte(mmSrv.URL),
+					inboundmm.KeyBotToken: []byte(mmTok),
+					inboundmm.KeyTokens:   []byte("hook-tok"),
+					inboundmm.KeyInsecure: []byte("true"),
+				}, nil
+			case "sec-wx":
+				return map[string][]byte{
+					inboundwebex.KeyBotToken:      []byte(wxTok),
+					inboundwebex.KeyWebhookSecret: []byte("hook-sec"),
+				}, nil
+			case "sec-tm":
+				return map[string][]byte{
+					inboundteams.KeyAppID:       []byte("11111111-2222-3333-4444-555555555555"),
+					inboundteams.KeyAppPassword: []byte("pw"),
+				}, nil
+			default:
+				return nil, nil
+			}
+		},
+	}
+
+	tcA := tenantWithNotices("tenant-a", dispTenantA, []string{"team-a"}, nil, nil)
+	targets := &memTargetStore{}
+	d := &ApprovalDispatcher{
+		Client:  newDispatcherClient(t, tcA),
+		Targets: targets,
+		UIURL:   "https://orca.example.com/",
+	}
+	d.SetChat(pipe)
+
+	appr := postgresql.Approval{
+		ID:        "appr-multi",
+		TenantID:  dispTenantA,
+		Namespace: "team-a",
+		RunName:   "deploy-1",
+		Summary:   "deploy A & B with " + mmTok + " " + wxTok + " @all",
+		ExpiresAt: time.Date(2026, 12, 25, 23, 0, 0, 0, time.UTC),
+	}
+
+	// 1. Mattermost DM via OpenDirect + Post.
+	targets.row = postgresql.TenantNotificationTarget{
+		TenantID: dispTenantA, Event: postgresql.NoticeEventApprovals, Mode: postgresql.NoticeModeChat,
+		ChatKind: inboundmm.Kind, ChatApp: "mm-app", UserID: mmUserID,
+	}
+	if err := d.NotifyApproval(context.Background(), appr); err != nil {
+		t.Fatalf("Mattermost DM NotifyApproval: %v", err)
+	}
+	mu.Lock()
+	mmMsg, _ := mmPosted["message"].(string)
+	mmChan := mmPosted["channel_id"]
+	mu.Unlock()
+	if mmChan != mmDMChan || strings.Contains(mmMsg, mmTok) || strings.Contains(mmMsg, "&amp;") || !strings.Contains(mmMsg, "[Review it](https://orca.example.com/?tab=approvals)") {
+		t.Errorf("Mattermost DM post = channel:%v msg:%q", mmChan, mmMsg)
+	}
+
+	// 2. Webex DM by email via OpenDirect + Post.
+	targets.row = postgresql.TenantNotificationTarget{
+		TenantID: dispTenantA, Event: postgresql.NoticeEventApprovals, Mode: postgresql.NoticeModeChat,
+		ChatKind: inboundwebex.Kind, ChatApp: "wx-app", UserID: "ann@example.com",
+	}
+	if err := d.NotifyApproval(context.Background(), appr); err != nil {
+		t.Fatalf("Webex DM NotifyApproval: %v", err)
+	}
+	mu.Lock()
+	wxMD, _ := wxPosted["markdown"].(string)
+	wxTo := wxPosted["toPersonEmail"]
+	mu.Unlock()
+	if wxTo != "ann@example.com" || strings.Contains(wxMD, wxTok) || strings.Contains(wxMD, "@all") || !strings.Contains(wxMD, "[Review it](https://orca.example.com/?tab=approvals)") {
+		t.Errorf("Webex DM post = to:%v md:%q", wxTo, wxMD)
+	}
+
+	// 3. Teams refuses cleanly (neither Poster nor DirectOpener).
+	if err := pipe.CheckApp(context.Background(), dispTenantA, inboundteams.Kind, "tm-app"); err == nil || !strings.Contains(err.Error(), "cannot post on their own") {
+		t.Errorf("Teams CheckApp err = %v, want cannot post on their own", err)
+	}
+	if err := pipe.CheckDirectApp(context.Background(), dispTenantA, inboundteams.Kind, "tm-app"); err == nil || !strings.Contains(err.Error(), "cannot post on their own") {
+		t.Errorf("Teams CheckDirectApp err = %v, want refusal", err)
 	}
 }

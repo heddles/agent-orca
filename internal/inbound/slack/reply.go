@@ -80,11 +80,24 @@ func (a *Adapter) send(ctx context.Context, c inbound.Connection, method, conten
 	return resp.Header, nil
 }
 
-// CompleteConfig looks up the workspace of the bot token with auth.test.
+// CompleteConfig looks up the workspace of the bot token with auth.test and
+// verifies that the credentials match the delivery mode (Events API or Socket Mode).
 func (a *Adapter) CompleteConfig(ctx context.Context, c inbound.Connection) (json.RawMessage, error) {
 	cfg, err := ParseConfig(c.Config)
 	if err != nil {
 		return nil, err
+	}
+	appTok := strings.TrimSpace(c.Secret.Get(KeyAppToken))
+	sigSecret := strings.TrimSpace(c.Secret.Get(KeySigningSecret))
+	if !cfg.SocketMode && appTok != "" && sigSecret == "" {
+		cfg.SocketMode = true
+	}
+	if cfg.SocketMode {
+		if err := validateAppToken(appTok); err != nil {
+			return nil, err
+		}
+	} else if sigSecret == "" {
+		return nil, fmt.Errorf("the Secret needs %q (Events API) or %q (Socket Mode)", KeySigningSecret, KeyAppToken)
 	}
 	if cfg.TeamID == "" {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -172,16 +185,27 @@ func (a *Adapter) Show(ctx context.Context, c inbound.Connection, to inbound.Rep
 	return nil
 }
 
-// Test calls auth.test: it shows the bot and the workspace and sends nothing.
+// Test calls auth.test (and apps.connections.open for Socket Mode): it shows
+// the bot and the workspace and sends nothing.
 func (a *Adapter) Test(ctx context.Context, c inbound.Connection) inbound.TestReport {
 	cfg, err := ParseConfig(c.Config)
 	if err != nil {
 		return inbound.TestReport{Error: err.Error()}
 	}
-	details := map[string]string{"signingSecret": "configured"}
-	if c.Secret.Get(KeySigningSecret) == "" {
-		details["signingSecret"] = "missing"
-		return inbound.TestReport{Details: details, Error: fmt.Sprintf("the Secret has no %q key", KeySigningSecret)}
+	details := map[string]string{}
+	if cfg.SocketMode {
+		details["delivery"] = "socket_mode"
+		if err := validateAppToken(strings.TrimSpace(c.Secret.Get(KeyAppToken))); err != nil {
+			details["appToken"] = "missing"
+			return inbound.TestReport{Details: details, Error: err.Error()}
+		}
+		details["appToken"] = "configured"
+	} else {
+		details["signingSecret"] = "configured"
+		if c.Secret.Get(KeySigningSecret) == "" {
+			details["signingSecret"] = "missing"
+			return inbound.TestReport{Details: details, Error: fmt.Sprintf("the Secret has no %q key", KeySigningSecret)}
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -214,6 +238,12 @@ func (a *Adapter) Test(ctx context.Context, c inbound.Connection) inbound.TestRe
 	}
 	if who.TeamID != cfg.TeamID {
 		return inbound.TestReport{Details: details, Error: fmt.Sprintf("the token belongs to workspace %s, not %s", who.TeamID, cfg.TeamID)}
+	}
+	if cfg.SocketMode {
+		if _, err := a.openSocketURL(ctx, c); err != nil {
+			return inbound.TestReport{Details: details, Error: err.Error()}
+		}
+		details["socketMode"] = "ready"
 	}
 	return inbound.TestReport{OK: true, Details: details}
 }

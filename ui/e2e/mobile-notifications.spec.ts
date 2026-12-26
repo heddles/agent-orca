@@ -108,17 +108,10 @@ async function mockNotificationsBackend(page: Page) {
       ]),
     }),
   )
-  await page.route('**/api/notifications/targets/test', async (route) => {
-    const req = route.request().postDataJSON() as { event?: string; chat?: { userID?: string } }
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        ok: true,
-        message: `Test ${req.event ?? 'approvals'} notice sent to slack DM ${req.chat?.userID ?? 'U0OWNER'} via app "orca-bot".`,
-      }),
-    })
-  })
+  // Register routes from least specific to most specific (Playwright matches in LIFO order).
+  await page.route('**/api/notifications/targets', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(state) }),
+  )
   await page.route('**/api/notifications/targets/*', async (route) => {
     const method = route.request().method()
     const event = route.request().url().split('/').pop()
@@ -151,9 +144,17 @@ async function mockNotificationsBackend(page: Page) {
     }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(state) })
   })
-  await page.route('**/api/notifications/targets', (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(state) }),
-  )
+  await page.route('**/api/notifications/targets/test', async (route) => {
+    const req = route.request().postDataJSON() as { event?: string; chat?: { userID?: string } }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ok: true,
+        message: `Test ${req.event ?? 'approvals'} notice sent to slack DM ${req.chat?.userID ?? 'U0OWNER'} via app "orca-bot".`,
+      }),
+    })
+  })
 }
 
 test.describe('Settings -> Notifications on 390px phone', () => {
@@ -184,7 +185,7 @@ test.describe('Settings -> Notifications on 390px phone', () => {
     expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.innerWidth)
 
     // Verify 16px input/select font size and >=44px touch targets on phone.
-    const appSelect = approvalsForm.getByLabel('Chat app')
+    const appSelect = approvalsForm.getByLabel('Chat app', { exact: true })
     const appFontSize = await appSelect.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))
     expect(appFontSize).toBeGreaterThanOrEqual(16)
     const appBox = await appSelect.boundingBox()
@@ -193,7 +194,7 @@ test.describe('Settings -> Notifications on 390px phone', () => {
     // Switch to Direct message (person), pick Owner, send test, save override.
     const dmRadio = approvalsForm.getByRole('radio', { name: /Direct message/ })
     await dmRadio.check()
-    const personSelect = approvalsForm.getByLabel('Person')
+    const personSelect = approvalsForm.getByLabel('Person', { exact: true })
     await personSelect.selectOption('U0OWNER')
 
     const testBtn = approvalsForm.getByRole('button', { name: 'Send test notice' })

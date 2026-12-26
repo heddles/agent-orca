@@ -65,6 +65,9 @@ func (a *Adapter) Receive(_ context.Context, c inbound.Connection, r *http.Reque
 	if err != nil {
 		return inbound.Message{}, err
 	}
+	if cfg.SocketMode {
+		return inbound.Message{}, inbound.ErrNotReceiving
+	}
 	body, err := a.verified(r, c.Secret.Get(KeySigningSecret))
 	if err != nil {
 		return inbound.Message{}, err
@@ -185,16 +188,19 @@ func (a *Adapter) command(cfg Config, body []byte) (inbound.Message, error) {
 	if err != nil {
 		return inbound.Message{}, err
 	}
-	team, user, channel, trigger := f.Get("team_id"), f.Get("user_id"), f.Get("channel_id"), f.Get("trigger_id")
+	return a.commandFields(cfg, f.Get("team_id"), f.Get("user_id"), f.Get("user_name"), f.Get("channel_id"), f.Get("trigger_id"), f.Get("text"), len(body))
+}
+
+func (a *Adapter) commandFields(cfg Config, team, user, userName, channel, trigger, text string, size int) (inbound.Message, error) {
 	if cfg.TeamID == "" || team != cfg.TeamID {
-		return ignored("cmd:"+trigger, user, len(body), "workspace_mismatch")
+		return ignored("cmd:"+trigger, user, size, "workspace_mismatch")
 	}
 	if user == "" || channel == "" || trigger == "" {
 		return inbound.Message{}, &inbound.Rejection{Reason: "malformed", Ignore: true}
 	}
 	m := inbound.Message{
-		Sender: inbound.Sender{ID: user, Group: team, Display: f.Get("user_name")}, Channel: channel, Mode: inbound.ModeCommand, Size: len(body),
-		MessageID: "cmd:" + team + ":" + trigger, ThreadID: team + "/" + channel + "/cmd:" + user, Text: plainText(f.Get("text")),
+		Sender: inbound.Sender{ID: user, Group: team, Display: userName}, Channel: channel, Mode: inbound.ModeCommand, Size: size,
+		MessageID: "cmd:" + team + ":" + trigger, ThreadID: team + "/" + channel + "/cmd:" + user, Text: plainText(text),
 	}
 	m.Reply, _ = json.Marshal(target{Channel: channel})
 	if strings.TrimSpace(m.Text) == "" {

@@ -725,8 +725,12 @@ func (s *UIServer) deliverTestNotice(
 	row postgresql.TenantNotificationTarget,
 	useLegacy bool,
 ) error {
+	chatKind := noticeChatKindSlack
+	if row.Mode == postgresql.NoticeModeChat && row.ChatKind != "" {
+		chatKind = row.ChatKind
+	}
 	render := func(extra *redact.Registry) (string, string) {
-		return formatTestNoticeText(event, tenantLabel, actor, s.noticeUIURL, extra), ""
+		return formatTestNoticeTextFor(chatKind, event, tenantLabel, actor, s.noticeUIURL, extra), ""
 	}
 	if useLegacy {
 		if s.noticeDelivery == nil {
@@ -829,14 +833,21 @@ func describeNoticeTarget(row postgresql.TenantNotificationTarget) string {
 	}
 }
 
-func formatTestNoticeText(event, tenantLabel, actor, uiURL string, extra *redact.Registry) string {
+func formatTestNoticeTextFor(kind, event, tenantLabel, actor, uiURL string, extra *redact.Registry) string {
+	if kind == "" {
+		kind = noticeChatKindSlack
+	}
 	clean := func(s string) string {
 		s = redact.String(s)
 		if extra != nil {
 			s = extra.String(s)
 		}
 		s = strings.NewReplacer("\r", " ", "\n", " ").Replace(s)
-		return noticeMrkdwnEsc.Replace(chat.BreakMentions(s))
+		s = chat.BreakMentions(s)
+		if kind == noticeChatKindSlack {
+			return noticeMrkdwnEsc.Replace(s)
+		}
+		return s
 	}
 	who := clean(actor)
 	if who == "" {
@@ -852,7 +863,11 @@ func formatTestNoticeText(event, tenantLabel, actor, uiURL string, extra *redact
 		fmt.Fprintf(&b, " (sent by %s).", who)
 		b.WriteString(" Approvals limited to approver groups must still be decided in the Agent Orca console.")
 		if base := safeNoticeUIURL(uiURL); base != "" {
-			fmt.Fprintf(&b, " <%s/?tab=approvals|Open approvals>", base)
+			if kind == noticeChatKindSlack || kind == "googlechat" {
+				fmt.Fprintf(&b, " <%s/?tab=approvals|Open approvals>", base)
+			} else {
+				fmt.Fprintf(&b, " [Open approvals](%s/?tab=approvals)", base)
+			}
 		}
 		return b.String()
 	}
