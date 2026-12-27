@@ -98,7 +98,8 @@ func (s *settings) runMCPServe(ctx context.Context, in io.Reader, out io.Writer)
 	client := s.client()
 	s.keepTokenFresh(ctx, client)
 	if client.UI != "" {
-		_, _ = fmt.Fprintf(s.errw, "aoctl mcp serve: task API %s, ACP API %s, UI API %s\n", client.Endpoint, client.ACP, client.UI)
+		_, _ = fmt.Fprintf(s.errw, "aoctl mcp serve: task API %s, ACP API %s, UI API %s\n",
+			client.Endpoint, client.ACP, client.UI)
 	} else {
 		_, _ = fmt.Fprintf(s.errw, "aoctl mcp serve: task API %s, ACP API %s\n", client.Endpoint, client.ACP)
 	}

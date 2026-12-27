@@ -149,15 +149,18 @@ func mcpTools() []mcpTool {
 		newMCPTool("list_agents", "List the agents you may use.", mcpRead, nil, nil),
 		newMCPTool("get_agent", "One agent: full description, capabilities and tools.", mcpRead,
 			mcpProps{"agent": str}, nil),
-		newMCPTool("get_routing", "Check whether automatic agent routing (agent \"auto\") is enabled and which agents can be picked.", mcpRead, nil, nil),
+		newMCPTool("get_routing",
+			`Check whether automatic agent routing (agent "auto") is enabled and which agents can be picked.`,
+			mcpRead, nil, nil),
 		newMCPTool("start_run", "Give an agent a task. Returns a run_id; poll get_run for the answer. "+
 			`Agent "auto" lets agent-orca pick one, if the tenant allows it. `+
 			"Pass the same session_id again to continue a conversation. "+
 			`Optional content_type defaults to "text/plain" (use "application/json" for JSON-input agents).`, mcpWrite,
 			mcpProps{"agent": str, "task": str}, mcpProps{"session_id": str, "content_type": str}),
 		newMCPTool("get_run", "Status and, once finished, the answer of a run.", mcpRead, mcpProps{"run_id": str}, nil),
-		newMCPTool("get_run_events", "Trace and lifecycle events of a run (tool calls, guardrails, model routing, errors).", mcpRead,
-			mcpProps{"run_id": str}, nil),
+		newMCPTool("get_run_events",
+			"Trace and lifecycle events of a run (tool calls, guardrails, model routing, errors).",
+			mcpRead, mcpProps{"run_id": str}, nil),
 		newMCPTool("reply_run", "Answer the question a run is waiting on. Returns the run_id that carries on.",
 			mcpWrite, mcpProps{"run_id": str, "answer": str}, nil),
 		newMCPTool("cancel_run", "Stop a running run.", mcpDestructive, mcpProps{"run_id": str}, nil),
@@ -171,8 +174,10 @@ func mcpTools() []mcpTool {
 		newMCPTool("rate_run", "Rate how a run's models were chosen: 1 is thumbs up, -1 is thumbs down.", mcpWrite,
 			mcpProps{"run_id": str, "rating": map[string]any{"type": "integer", "enum": []int{1, -1}}},
 			mcpProps{"comment": str}),
-		newMCPTool("start_workflow", "Start a run of a workflow template. Pass the template name (use list_workflows with mode=template when UI API is configured).", mcpWrite,
-			mcpProps{"template": str},
+		newMCPTool("start_workflow",
+			"Start a run of a workflow template. Pass the template name "+
+				"(use list_workflows with mode=template when UI API is configured).",
+			mcpWrite, mcpProps{"template": str},
 			mcpProps{"parameters": map[string]any{"type": "object", "additionalProperties": str}}),
 		newMCPTool("get_workflow_run", "Status, output and spend of a workflow run.", mcpRead,
 			mcpProps{"template": str, "run_id": str}, nil),
@@ -371,6 +376,8 @@ func (c *Client) mcpListAgents(ctx context.Context) (string, error) {
 	return mcpJSON(list.Agents)
 }
 
+const mcpDefaultContentType = "text/plain"
+
 func (c *Client) mcpStartRun(ctx context.Context, a mcpArgs) (string, error) {
 	if err := mcpCheckText("task", a.Task); err != nil {
 		return "", err
@@ -380,7 +387,7 @@ func (c *Client) mcpStartRun(ctx context.Context, a mcpArgs) (string, error) {
 	}
 	ct := strings.TrimSpace(a.ContentType)
 	if ct == "" {
-		ct = "text/plain"
+		ct = mcpDefaultContentType
 	}
 	data, err := c.mcpSend(ctx, http.MethodPost, newMCPURL(c.ACP, "/agents").name("agent", a.Agent).add("/run"),
 		ACPRunRequest{

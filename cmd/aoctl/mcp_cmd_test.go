@@ -181,8 +181,9 @@ func TestMCPUIToolsCallTheirRoutes(t *testing.T) {
 			"GET /ui/api/resources/agents/eng/coder"},
 		{"create_resource", mcpArgs{Kind: "agents", Manifest: map[string]any{"kind": "Agent"}},
 			`POST /ui/api/resources/agents {"kind":"Agent"}`},
-		{"update_resource", mcpArgs{Kind: "agents", Namespace: "eng", Name: "coder", Manifest: map[string]any{"kind": "Agent"}},
-			`PUT /ui/api/resources/agents/eng/coder {"kind":"Agent"}`},
+		{"update_resource", mcpArgs{
+			Kind: "agents", Namespace: "eng", Name: "coder", Manifest: map[string]any{"kind": "Agent"},
+		}, `PUT /ui/api/resources/agents/eng/coder {"kind":"Agent"}`},
 		{"delete_resource", mcpArgs{Kind: "agents", Namespace: "eng", Name: "coder"},
 			"DELETE /ui/api/resources/agents/eng/coder"},
 		{"get_builder_options", mcpArgs{Namespace: "eng"}, "GET /ui/api/builder/options?namespace=eng"},
@@ -203,7 +204,8 @@ func TestMCPUIToolsCallTheirRoutes(t *testing.T) {
 		}
 	}
 	// Also test unpublish_agent (DELETE)
-	if _, err := client.callMCPTool(context.Background(), "publish_agent", mcpArgs{Namespace: "eng", Name: "coder", Unpublish: true}); err != nil {
+	unpub := mcpArgs{Namespace: "eng", Name: "coder", Unpublish: true}
+	if _, err := client.callMCPTool(context.Background(), "publish_agent", unpub); err != nil {
 		t.Errorf("publish_agent unpublish: %v", err)
 	}
 	if got := seen(); len(got) != 1 || got[0] != "DELETE /ui/api/agents/eng/coder/publish" {
@@ -216,7 +218,8 @@ func TestMCPUIToolsGating(t *testing.T) {
 	if got, want := len(client.mcpTools()), len(mcpTools()); got != want {
 		t.Fatalf("without UI endpoint: %d tools, want %d", got, want)
 	}
-	if _, err := client.callMCPTool(context.Background(), "list_approvals", mcpArgs{}); err == nil || !strings.Contains(err.Error(), "ui-endpoint") {
+	_, err := client.callMCPTool(context.Background(), "list_approvals", mcpArgs{})
+	if err == nil || !strings.Contains(err.Error(), "ui-endpoint") {
 		t.Fatalf("expected ui-endpoint error, got %v", err)
 	}
 	client.UI = client.ACP
