@@ -47,7 +47,7 @@ func newSecretsTestServer(t *testing.T, objs ...client.Object) (*UIServer, clien
 	return &UIServer{crdClient: cl}, cl
 }
 
-func withTenantRoles(r *http.Request, ns string, roles ...tenancy.Role) *http.Request {
+func withTenantRoles(r *http.Request, roles ...tenancy.Role) *http.Request {
 	rs := make([]string, len(roles))
 	for i, role := range roles {
 		rs[i] = string(role)
@@ -55,8 +55,8 @@ func withTenantRoles(r *http.Request, ns string, roles ...tenancy.Role) *http.Re
 	id := &TenantIdentity{
 		TenantID:   "tnt-1",
 		TenantName: "steiger",
-		Namespace:  ns,
-		Namespaces: []string{ns},
+		Namespace:  "tenant-steiger",
+		Namespaces: []string{"tenant-steiger"},
 		UserID:     "friend@example.com",
 		Roles:      rs,
 	}
@@ -72,7 +72,7 @@ func TestManagedSecretsCRUDAndIsolation(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "homelab-key",
 			Namespace: "agent-orca-system",
-			Labels:    map[string]string{labelManagedSecret: "true"},
+			Labels:    map[string]string{labelManagedSecret: claimTrue},
 		},
 		Data: map[string][]byte{"api-key": []byte("homelab-secret")},
 	}
@@ -89,7 +89,7 @@ func TestManagedSecretsCRUDAndIsolation(t *testing.T) {
 	body := `{"data":{"api-key":"sk-live-secret-123"}}`
 	req := withTenantRoles(
 		httptest.NewRequest(http.MethodPut, "/api/secrets/tenant-steiger/openai-key", strings.NewReader(body)),
-		"tenant-steiger", tenancy.RoleViewer, tenancy.RoleRunner, tenancy.RoleBuilder,
+		tenancy.RoleViewer, tenancy.RoleRunner, tenancy.RoleBuilder,
 	)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -103,7 +103,7 @@ func TestManagedSecretsCRUDAndIsolation(t *testing.T) {
 	// 2. GET lists only managed secrets in tenant's namespace (never unmanaged, never other NS, never values).
 	req = withTenantRoles(
 		httptest.NewRequest(http.MethodGet, "/api/secrets", nil),
-		"tenant-steiger", tenancy.RoleViewer,
+		tenancy.RoleViewer,
 	)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -131,7 +131,7 @@ func TestManagedSecretsCRUDAndIsolation(t *testing.T) {
 	req = withTenantRoles(
 		httptest.NewRequest(http.MethodPut, "/api/secrets/tenant-steiger/openai-key",
 			strings.NewReader(`{"data":{"org-id":"org-42"}}`)),
-		"tenant-steiger", tenancy.RoleViewer, tenancy.RoleRunner, tenancy.RoleBuilder,
+		tenancy.RoleViewer, tenancy.RoleRunner, tenancy.RoleBuilder,
 	)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -152,7 +152,7 @@ func TestManagedSecretsCRUDAndIsolation(t *testing.T) {
 		req = withTenantRoles(
 			httptest.NewRequest(method, "/api/secrets/tenant-steiger/system-secret",
 				strings.NewReader(`{"data":{"token":"hijack"}}`)),
-			"tenant-steiger", tenancy.RoleViewer, tenancy.RoleRunner, tenancy.RoleBuilder,
+			tenancy.RoleViewer, tenancy.RoleRunner, tenancy.RoleBuilder,
 		)
 		rec = httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -165,7 +165,7 @@ func TestManagedSecretsCRUDAndIsolation(t *testing.T) {
 	req = withTenantRoles(
 		httptest.NewRequest(http.MethodPut, "/api/secrets/tenant-steiger/new-key",
 			strings.NewReader(`{"data":{"api-key":"x"}}`)),
-		"tenant-steiger", tenancy.RoleViewer,
+		tenancy.RoleViewer,
 	)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -177,7 +177,7 @@ func TestManagedSecretsCRUDAndIsolation(t *testing.T) {
 	req = withTenantRoles(
 		httptest.NewRequest(http.MethodPut, "/api/secrets/agent-orca-system/evil-key",
 			strings.NewReader(`{"data":{"api-key":"x"}}`)),
-		"tenant-steiger", tenancy.RoleViewer, tenancy.RoleRunner, tenancy.RoleBuilder,
+		tenancy.RoleViewer, tenancy.RoleRunner, tenancy.RoleBuilder,
 	)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -188,7 +188,7 @@ func TestManagedSecretsCRUDAndIsolation(t *testing.T) {
 	// 7. DELETE removes managed secret (200).
 	req = withTenantRoles(
 		httptest.NewRequest(http.MethodDelete, "/api/secrets/tenant-steiger/openai-key", nil),
-		"tenant-steiger", tenancy.RoleViewer, tenancy.RoleRunner, tenancy.RoleBuilder,
+		tenancy.RoleViewer, tenancy.RoleRunner, tenancy.RoleBuilder,
 	)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

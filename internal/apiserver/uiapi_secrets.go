@@ -163,7 +163,7 @@ func (s *UIServer) putManagedSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if existing.Labels[labelManagedSecret] != "true" {
+	if existing.Labels[labelManagedSecret] != claimTrue {
 		writeConflict(w, fmt.Sprintf("secret %s/%s already exists and is not managed by agent-orca", ns, name), "")
 		return
 	}
@@ -206,7 +206,7 @@ func (s *UIServer) deleteManagedSecret(w http.ResponseWriter, r *http.Request) {
 		notFoundOr(w, err)
 		return
 	}
-	if existing.Labels[labelManagedSecret] != "true" {
+	if existing.Labels[labelManagedSecret] != claimTrue {
 		writeConflict(w, fmt.Sprintf("secret %s/%s is not managed by agent-orca", ns, name), "")
 		return
 	}
@@ -256,7 +256,7 @@ func buildManagedSecret(ns, name string, data map[string]string, actor string, n
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: ns,
-			Labels:    map[string]string{labelManagedSecret: "true"},
+			Labels:    map[string]string{labelManagedSecret: claimTrue},
 		},
 		Type: corev1.SecretTypeOpaque,
 		Data: make(map[string][]byte, len(data)),
@@ -272,7 +272,7 @@ func stampSecretMeta(sec *corev1.Secret, actor string, now time.Time) {
 	if sec.Labels == nil {
 		sec.Labels = map[string]string{}
 	}
-	sec.Labels[labelManagedSecret] = "true"
+	sec.Labels[labelManagedSecret] = claimTrue
 	if sec.Annotations == nil {
 		sec.Annotations = map[string]string{}
 	}
@@ -309,7 +309,7 @@ func (s *UIServer) listManagedSecrets(ctx context.Context, ns string) ([]corev1.
 	if namespaces == nil {
 		// Unscoped (no tenant identity and no namespace filter).
 		var list corev1.SecretList
-		if err := s.crdClient.List(ctx, &list, client.MatchingLabels{labelManagedSecret: "true"}); err != nil {
+		if err := s.crdClient.List(ctx, &list, client.MatchingLabels{labelManagedSecret: claimTrue}); err != nil {
 			return nil, err
 		}
 		sortSecrets(list.Items)
@@ -320,7 +320,7 @@ func (s *UIServer) listManagedSecrets(ctx context.Context, ns string) ([]corev1.
 		var list corev1.SecretList
 		opts := []client.ListOption{
 			client.InNamespace(targetNS),
-			client.MatchingLabels{labelManagedSecret: "true"},
+			client.MatchingLabels{labelManagedSecret: claimTrue},
 		}
 		if err := s.crdClient.List(ctx, &list, opts...); err != nil {
 			return nil, err

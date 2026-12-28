@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -68,14 +69,7 @@ func (c *Client) uiJSON(ctx context.Context, method, path string, body any, out 
 	if err != nil {
 		return err
 	}
-	ok := false
-	for _, code := range want {
-		if resp.StatusCode == code {
-			ok = true
-			break
-		}
-	}
-	if !ok {
+	if !slices.Contains(want, resp.StatusCode) {
 		return fmt.Errorf("server returned %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
 	}
 	if out != nil && len(data) > 0 {
