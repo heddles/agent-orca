@@ -123,6 +123,8 @@ func (inv *storedInvite) usable(now time.Time) (bool, string) {
 func (s *UIServer) registerInviteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/tenants/invites", s.handleTenantInvitesCollection)
 	mux.HandleFunc("/api/tenants/invites/{id}", s.handleTenantInviteItem)
+	mux.HandleFunc("/api/tenants/mine", s.handleMyTenants)
+	mux.HandleFunc("/api/tenants/switch", s.handleSwitchTenant)
 	mux.HandleFunc("/api/invites/{token}", s.handleInvitePreview)
 	mux.HandleFunc("/api/invites/{token}/accept", s.handleInviteAccept)
 }
@@ -572,7 +574,8 @@ func (s *UIServer) addMemberToTenant(ctx context.Context, inv storedInvite, subj
 }
 
 func slugForUser(subject string) string {
-	base := strings.ToLower(strings.TrimSpace(subject))
+	norm := strings.ToLower(strings.TrimSpace(subject))
+	base := norm
 	if at := strings.IndexByte(base, '@'); at > 0 {
 		base = base[:at]
 	}
@@ -581,10 +584,12 @@ func slugForUser(subject string) string {
 	if base == "" {
 		base = "workspace"
 	}
-	if len(base) > 36 {
-		base = strings.TrimRight(base[:36], "-")
+	if len(base) > 30 {
+		base = strings.TrimRight(base[:30], "-")
 	}
-	return "user-" + base
+	sum := sha256.Sum256([]byte(norm))
+	suffix := hex.EncodeToString(sum[:3]) // 6 hex chars of full subject
+	return "user-" + base + "-" + suffix
 }
 
 func (s *UIServer) provisionPersonalTenant(ctx context.Context, subject string, inv storedInvite, now time.Time) (*agentorcav1alpha1.TenantConfig, error) {
@@ -696,7 +701,147 @@ func (s *UIServer) provisionPersonalTenant(ctx context.Context, subject string, 
 		if getErr := s.crdClient.Get(ctx, client.ObjectKey{Namespace: nsName, Name: nsName}, &existing); getErr != nil {
 			return nil, getErr
 		}
+		if _, owned := tenancy.MemberRoleFor(existing.Spec.Members, subject); !owned {
+			return nil, fmt.Errorf("workspace %q belongs to another user", nsName)
+		}
 		return &existing, nil
 	}
 	return tc, nil
+}
+
+type accessibleTenant struct {
+	Name      string `json:"name"`
+	Namespace string `json:"namespace"`
+	Role      string `json:"role"`
+}
+
+func (s *UIServer) accessibleTenantsFor(ctx context.Context, caller *TenantIdentity) ([]accessibleTenant, error) {
+	if s.crdClient == nil || caller == nil {
+		return nil, nil
+	}
+	var list agentorcav1alpha1.TenantConfigList
+	if err := s.crdClient.List(ctx, &list); err != nil {
+		return nil, err
+	}
+	out := make([]accessibleTenant, 0, len(list.Items))
+	for i := range list.Items {
+		tc := &list.Items[i]
+		roles := tenancy.RolesFor(tc.Spec.Roles, caller.Groups)
+		if r, ok := tenancy.MemberRoleFor(tc.Spec.Members, caller.UserID); ok {
+			roles = tenancy.MergeRoles(roles, r.Expand())
+		}
+		// Require either active tenant match, explicit member match, or non-empty group role
+		// when spec.roles is configured.
+		_, isMember := tenancy.MemberRoleFor(tc.Spec.Members, caller.UserID)
+		isCurrent := tc.Name == caller.TenantName
+		hasGroupRole := tc.Spec.Roles != nil && len(roles) > 0
+		if !isCurrent && !isMember && !hasGroupRole {
+			continue
+		}
+		topRole := string(tenancy.RoleViewer)
+		if len(roles) > 0 {
+			topRole = roles[len(roles)-1]
+		}
+		out = append(out, accessibleTenant{
+			Name:      tc.Name,
+			Namespace: firstNamespace(tc.Spec.AllowedNamespaces),
+			Role:      topRole,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (s *UIServer) handleMyTenants(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !requireRole(w, r, tenancy.RoleViewer) {
+		return
+	}
+	caller, _ := TenantFromContext(r.Context())
+	tenants, err := s.accessibleTenantsFor(r.Context(), caller)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	current := ""
+	if caller != nil {
+		current = caller.TenantName
+	}
+	jsonResponse(w, map[string]any{"current": current, "tenants": tenants})
+}
+
+func (s *UIServer) handleSwitchTenant(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !requireRole(w, r, tenancy.RoleViewer) {
+		return
+	}
+	caller, _ := TenantFromContext(r.Context())
+	if caller == nil || caller.UserID == "" {
+		jsonError(w, "authenticated user session required", http.StatusUnauthorized)
+		return
+	}
+	var req struct {
+		Tenant string `json:"tenant"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<14)).Decode(&req); err != nil {
+		jsonError(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	target := strings.TrimSpace(req.Tenant)
+	if target == "" {
+		jsonError(w, "tenant is required", http.StatusBadRequest)
+		return
+	}
+	allowed, err := s.accessibleTenantsFor(r.Context(), caller)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	permitted := false
+	for _, t := range allowed {
+		if t.Name == target {
+			permitted = true
+			break
+		}
+	}
+	if !permitted {
+		jsonError(w, "access to tenant denied", http.StatusForbidden)
+		return
+	}
+	tc, err := s.findTenantConfigByName(r.Context(), target)
+	if err != nil || tc == nil {
+		jsonError(w, "tenant not found", http.StatusNotFound)
+		return
+	}
+	if s.externalAuth != nil && s.oidcLogin != nil {
+		newIdent := s.externalAuth.withRoles(attachQuotaFields(&TenantIdentity{
+			TenantID:      tc.Status.TenantID,
+			TenantName:    tc.Name,
+			Namespace:     firstNamespace(tc.Spec.AllowedNamespaces),
+			Namespaces:    tc.Spec.AllowedNamespaces,
+			AllowedAgents: tc.Spec.AllowedAgents,
+			UserID:        caller.UserID,
+			Groups:        caller.Groups,
+		}, tc), tc)
+		signed, err := s.externalAuth.MintSessionForIdentity(newIdent)
+		if err != nil {
+			jsonError(w, "failed to mint session", http.StatusInternalServerError)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{
+			Name: oidcSessionCookie, Value: signed, Path: "/",
+			MaxAge: int(jwtDefaultExpiry.Seconds()), HttpOnly: true,
+			SameSite: http.SameSiteLaxMode, Secure: s.oidcLogin.cookieSecure,
+		})
+	}
+	jsonResponse(w, map[string]any{
+		"tenant":    tc.Name,
+		"namespace": firstNamespace(tc.Spec.AllowedNamespaces),
+	})
 }

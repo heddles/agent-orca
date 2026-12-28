@@ -199,7 +199,13 @@ func TestInviteProvisionPersonalTenantAndRevoke(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 on personal accept, got %d: %s", rec.Code, rec.Body.String())
 	}
-	nsName := "user-alice-dev"
+	nsName := slugForUser("alice.dev@example.com")
+	if !strings.HasPrefix(nsName, "user-alice-dev-") || len(nsName) != len("user-alice-dev-")+6 {
+		t.Fatalf("expected hashed user slug, got %q", nsName)
+	}
+	if slugForUser("alice.dev@example.com") == slugForUser("alice.dev@other.org") {
+		t.Fatalf("different domains with same local-part must not collide")
+	}
 	if _, err := k8s.CoreV1().Namespaces().Get(context.Background(), nsName, metav1.GetOptions{}); err != nil {
 		t.Fatalf("expected namespace %s to be created: %v", nsName, err)
 	}
@@ -242,5 +248,77 @@ func TestInviteProvisionPersonalTenantAndRevoke(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusGone {
 		t.Fatalf("expected 410 on revoked invite, got %d", rec.Code)
+	}
+}
+
+func TestTenantListAndSwitch(t *testing.T) {
+	tc1 := &agentorcav1alpha1.TenantConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "homelab", Namespace: "agent-orca-system"},
+		Spec: agentorcav1alpha1.TenantConfigSpec{
+			AuthMode:          "federated",
+			AllowedNamespaces: []string{"agent-orca-system"},
+			Roles:             &agentorcav1alpha1.TenantRoles{Admin: []string{"admins"}},
+		},
+	}
+	tc2 := &agentorcav1alpha1.TenantConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "user-alice-123456", Namespace: "user-alice-123456"},
+		Spec: agentorcav1alpha1.TenantConfigSpec{
+			AuthMode:          "federated",
+			AllowedNamespaces: []string{"user-alice-123456"},
+			Members:           []agentorcav1alpha1.TenantMember{{Subject: "alice@example.com", Role: "admin"}},
+		},
+	}
+	tcOther := &agentorcav1alpha1.TenantConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "secret-tenant", Namespace: "secret-tenant"},
+		Spec: agentorcav1alpha1.TenantConfigSpec{
+			AuthMode:          "federated",
+			AllowedNamespaces: []string{"secret-tenant"},
+			Members:           []agentorcav1alpha1.TenantMember{{Subject: "bob@example.com", Role: "admin"}},
+		},
+	}
+	s, _ := newTestInviteServer(t, tc1, tc2, tcOther)
+	handler := s.Handler()
+	caller := &TenantIdentity{
+		TenantName: "homelab",
+		Namespace:  "agent-orca-system",
+		UserID:     "alice@example.com",
+		Groups:     []string{"admins"},
+		Roles:      tenancy.RoleAdmin.Expand(),
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/tenants/mine", nil)
+	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, caller))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/tenants/mine, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var mine struct {
+		Current string             `json:"current"`
+		Tenants []accessibleTenant `json:"tenants"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &mine); err != nil {
+		t.Fatalf("decode mine: %v", err)
+	}
+	if mine.Current != "homelab" || len(mine.Tenants) != 2 {
+		t.Fatalf("expected 2 accessible tenants, got %+v", mine)
+	}
+
+	// Switching to allowed tenant succeeds.
+	req = httptest.NewRequest(http.MethodPost, "/api/tenants/switch", bytes.NewBufferString(`{"tenant":"user-alice-123456"}`))
+	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, caller))
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 switching to personal tenant, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Switching to unauthorized tenant returns 403.
+	req = httptest.NewRequest(http.MethodPost, "/api/tenants/switch", bytes.NewBufferString(`{"tenant":"secret-tenant"}`))
+	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, caller))
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 switching to unauthorized tenant, got %d", rec.Code)
 	}
 }

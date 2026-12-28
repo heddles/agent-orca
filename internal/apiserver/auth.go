@@ -811,6 +811,7 @@ func (a *ExternalAuth) findFederatedTenant(issuer string, claims map[string]any)
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	var claimMatch *agentorcav1alpha1.TenantConfig
+	var memberMatch *agentorcav1alpha1.TenantConfig
 	var issuerOnly *agentorcav1alpha1.TenantConfig
 	email, _ := claims["email"].(string)
 	sub, _ := claims["sub"].(string)
@@ -822,28 +823,30 @@ func (a *ExternalAuth) findFederatedTenant(issuer string, claims map[string]any)
 		if fed == nil || fed.IssuerURL != issuer {
 			continue
 		}
-		if len(tc.Spec.Members) > 0 {
+		if fed.MatchClaim != "" {
+			if claimValue, _ := claims[fed.MatchClaim].(string); claimValue == fed.MatchValue && claimMatch == nil {
+				claimMatch = tc
+			}
+		}
+		if len(tc.Spec.Members) > 0 && memberMatch == nil {
 			userClaim := fed.ClaimMappings.UserID
 			var mapped string
 			if userClaim != "" {
 				mapped, _ = claims[userClaim].(string)
 			}
 			if _, ok := tenancy.MemberRoleFor(tc.Spec.Members, mapped, email, sub); ok {
-				return tc
+				memberMatch = tc
 			}
 		}
-		if fed.MatchClaim == "" {
-			if issuerOnly == nil {
-				issuerOnly = tc
-			}
-			continue
-		}
-		if claimValue, _ := claims[fed.MatchClaim].(string); claimValue == fed.MatchValue && claimMatch == nil {
-			claimMatch = tc
+		if fed.MatchClaim == "" && len(tc.Spec.Members) == 0 && issuerOnly == nil {
+			issuerOnly = tc
 		}
 	}
 	if claimMatch != nil {
 		return claimMatch
+	}
+	if memberMatch != nil {
+		return memberMatch
 	}
 	return issuerOnly
 }
