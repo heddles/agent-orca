@@ -161,7 +161,13 @@ func (h *OIDCLoginHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	state, nonce := randomState(), randomState()
 	authURL, codeVerifier := provider.AuthCodeURL(state, nonce)
-	pending := loginState{Tenant: tenant, Nonce: nonce, CodeVerifier: codeVerifier, State: state}
+	pending := loginState{
+		Tenant:       tenant,
+		Nonce:        nonce,
+		CodeVerifier: codeVerifier,
+		State:        state,
+		Next:         safeInviteNext(r.URL.Query().Get("next")),
+	}
 	if h.sealer != nil {
 		sealed, err := h.sealer.seal(pending)
 		if err != nil {
@@ -205,13 +211,18 @@ func (h *OIDCLoginHandler) renderPicker(w http.ResponseWriter, r *http.Request) 
 
 	logos := h.resolveLogos(r.Context(), tenants)
 
+	nextPath := safeInviteNext(r.URL.Query().Get("next"))
 	rows := make([]pickerTenant, 0, len(tenants))
 	for _, tc := range tenants {
+		loginURL := "/oauth/login?tenant=" + url.QueryEscape(tc.Name)
+		if nextPath != "" {
+			loginURL += "&next=" + url.QueryEscape(nextPath)
+		}
 		rows = append(rows, pickerTenant{
 			Name:     tc.Name,
 			Issuer:   tc.Spec.Federated.IssuerURL,
 			LogoURL:  logos[tc.Name],
-			LoginURL: "/oauth/login?tenant=" + url.QueryEscape(tc.Name),
+			LoginURL: loginURL,
 		})
 	}
 
@@ -604,7 +615,19 @@ func (h *OIDCLoginHandler) handleCallback(w http.ResponseWriter, r *http.Request
 		MaxAge: int(jwtDefaultExpiry.Seconds()), HttpOnly: true,
 		SameSite: http.SameSiteLaxMode, Secure: h.cookieSecure,
 	})
-	http.Redirect(w, r, h.redirectURI, http.StatusFound)
+	redirectTo := h.redirectURI
+	if next := safeInviteNext(st.Next); next != "" {
+		redirectTo = next
+	}
+	http.Redirect(w, r, redirectTo, http.StatusFound)
+}
+
+// safeInviteNext allows only relative /invite/<token> return paths (preventing open redirects).
+func safeInviteNext(raw string) string {
+	if !strings.HasPrefix(raw, "/invite/") || strings.Contains(raw, "//") || strings.ContainsAny(raw, "\\\r\n") {
+		return ""
+	}
+	return raw
 }
 
 // takePendingLogin returns the pending login for state: from the sealed cookie
