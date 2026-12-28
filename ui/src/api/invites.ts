@@ -82,3 +82,26 @@ export async function acceptInvite(token: string): Promise<{ tenant: string; nam
   if (!res.ok) throw await failure(res)
   return (await res.json()) as { tenant: string; namespace: string; role: string }
 }
+
+export interface AccessibleTenant {
+  name: string
+  namespace: string
+  role: string
+}
+
+export async function listMyTenants(): Promise<{ current: string; tenants: AccessibleTenant[] }> {
+  const res = await apiFetch('/api/tenants/mine', { method: 'GET' })
+  if (!res.ok) throw await failure(res)
+  const body = (await res.json()) as { current?: string; tenants?: AccessibleTenant[] }
+  return { current: body.current ?? '', tenants: body.tenants ?? [] }
+}
+
+export async function switchTenant(tenant: string): Promise<{ tenant: string; namespace: string }> {
+  const res = await apiFetch('/api/tenants/switch', {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ tenant }),
+  })
+  if (!res.ok) throw await failure(res)
+  return (await res.json()) as { tenant: string; namespace: string }
+}
