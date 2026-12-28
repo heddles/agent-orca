@@ -1046,44 +1046,50 @@ func (s *settings) loginOAuth() error {
 // loginOIDCInteractive drives the interactive OIDC authorization-code flow,
 // prompting for any missing parameters, then runs the browser + loopback
 // callback exchange.
-func (s *settings) loginOIDCInteractive() error {
-	interactive := s.isTerminal == nil || s.isTerminal()
-	autoDiscovered := false
-	if s.issuerURL == "" || s.clientID == "" {
-		discoveryBase := s.ui
-		if discoveryBase == "" && s.endpoint != "" && s.endpoint != defaultEndpoint {
-			discoveryBase = s.endpoint
+func (s *settings) tryAutoDiscoverOIDC(interactive bool) bool {
+	if s.issuerURL != "" && s.clientID != "" {
+		return false
+	}
+	discoveryBase := s.ui
+	if discoveryBase == "" && s.endpoint != "" && s.endpoint != defaultEndpoint {
+		discoveryBase = s.endpoint
+	}
+	if discoveryBase == "" {
+		return false
+	}
+	dCtx, dCancel := context.WithTimeout(context.Background(), oidcHTTPTimeout)
+	providers, err := discoverCLIOIDCConfig(dCtx, nil, discoveryBase, s.loginTenant)
+	dCancel()
+	if err != nil || len(providers) == 0 {
+		return false
+	}
+	chosen := providers[0]
+	if len(providers) > 1 && interactive {
+		opts := make([]promptOption, 0, len(providers))
+		for _, p := range providers {
+			opts = append(opts, promptOption{Value: p.Tenant, Label: fmt.Sprintf("%s (%s)", p.Tenant, p.IssuerURL)})
 		}
-		if discoveryBase != "" {
-			dCtx, dCancel := context.WithTimeout(context.Background(), oidcHTTPTimeout)
-			providers, err := discoverCLIOIDCConfig(dCtx, nil, discoveryBase, s.loginTenant)
-			dCancel()
-			if err == nil && len(providers) > 0 {
-				chosen := providers[0]
-				if len(providers) > 1 && interactive {
-					opts := make([]promptOption, 0, len(providers))
-					for _, p := range providers {
-						opts = append(opts, promptOption{Value: p.Tenant, Label: fmt.Sprintf("%s (%s)", p.Tenant, p.IssuerURL)})
-					}
-					if picked, perr := promptSelection(s.out, s.stdin, "Select tenant to sign in:", opts); perr == nil {
-						for _, p := range providers {
-							if p.Tenant == picked {
-								chosen = p
-								break
-							}
-						}
-					}
+		if picked, perr := promptSelection(s.out, s.stdin, "Select tenant to sign in:", opts); perr == nil {
+			for _, p := range providers {
+				if p.Tenant == picked {
+					chosen = p
+					break
 				}
-				if s.issuerURL == "" {
-					s.issuerURL = chosen.IssuerURL
-				}
-				if s.clientID == "" {
-					s.clientID = chosen.ClientID
-				}
-				autoDiscovered = true
 			}
 		}
 	}
+	if s.issuerURL == "" {
+		s.issuerURL = chosen.IssuerURL
+	}
+	if s.clientID == "" {
+		s.clientID = chosen.ClientID
+	}
+	return true
+}
+
+func (s *settings) loginOIDCInteractive() error {
+	interactive := s.isTerminal == nil || s.isTerminal()
+	autoDiscovered := s.tryAutoDiscoverOIDC(interactive)
 	if s.issuerURL == "" {
 		if !interactive {
 			return errors.New("--issuer-url is required for --auth-method=oidc (or pass --ui-endpoint for auto-discovery)")
@@ -1500,7 +1506,7 @@ selection menu — the CLI analogue of the UI's /oauth/login tenant picker.
 	login.Flags().StringVar(&s.redirectURI, "redirect-uri", defaultOIDCRedirectURI, "OIDC loopback callback URL the CLI listens on") //nolint:lll
 	login.Flags().BoolVar(&s.noBrowser, "no-browser", false, "print the authorization URL instead of opening a browser")
 	login.Flags().BoolVar(&s.browser, "browser", false, "sign in via browser OIDC PKCE (shorthand for --auth-method=oidc; auto-discovers issuer/client-id from --ui-endpoint)") //nolint:lll
-	login.Flags().StringVar(&s.ui, "ui-endpoint", "", "UI API base URL used for OIDC auto-discovery (default: $AOCTL_UI_ENDPOINT)")                                          //nolint:lll
+	login.Flags().StringVar(&s.ui, "ui-endpoint", "", "UI API base URL used for OIDC auto-discovery (default: $AOCTL_UI_ENDPOINT)")                                             //nolint:lll
 	login.Flags().StringVar(&s.loginTenant, "tenant", "", "tenant name to select during OIDC auto-discovery")
 
 	// tasks

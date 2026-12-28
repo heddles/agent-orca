@@ -382,7 +382,11 @@ type cliOIDCProvider struct {
 // discoverCLIOIDCConfig fetches non-secret OIDC issuer/clientID metadata from
 // the UI API's public GET /api/auth/cli-config endpoint so `aoctl login --browser`
 // works without requiring --issuer-url and --client-id flags.
-func discoverCLIOIDCConfig(ctx context.Context, httpClient *http.Client, uiBase, tenant string) ([]cliOIDCProvider, error) {
+func discoverCLIOIDCConfig(
+	ctx context.Context,
+	httpClient *http.Client,
+	uiBase, tenant string,
+) ([]cliOIDCProvider, error) {
 	base := strings.TrimRight(strings.TrimSpace(uiBase), "/")
 	if base == "" {
 		return nil, errors.New("no UI endpoint configured for OIDC discovery")
@@ -418,4 +422,3 @@ func discoverCLIOIDCConfig(ctx context.Context, httpClient *http.Client, uiBase,
 	}
 	return out.Providers, nil
 }
-
