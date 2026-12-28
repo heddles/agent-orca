@@ -628,6 +628,32 @@ func (s *UIServer) provisionPersonalTenant(ctx context.Context, subject string, 
 		return nil, fmt.Errorf("creating ResourceQuota in %q: %w", nsName, err)
 	}
 
+	// Apply a default LimitRange so containers without explicit requests/limits
+	// satisfy the namespace ResourceQuota automatically.
+	limitRange := &corev1.LimitRange{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "agent-orca-workspace-limits",
+			Namespace: nsName,
+		},
+		Spec: corev1.LimitRangeSpec{
+			Limits: []corev1.LimitRangeItem{{
+				Type: corev1.LimitTypeContainer,
+				Default: corev1.ResourceList{
+					corev1.ResourceCPU:    resource.MustParse("500m"),
+					corev1.ResourceMemory: resource.MustParse("512Mi"),
+				},
+				DefaultRequest: corev1.ResourceList{
+					corev1.ResourceCPU:    resource.MustParse("100m"),
+					corev1.ResourceMemory: resource.MustParse("128Mi"),
+				},
+			}},
+		},
+	}
+	_, err = s.k8s.CoreV1().LimitRanges(nsName).Create(ctx, limitRange, metav1.CreateOptions{})
+	if err != nil && !k8serrors.IsAlreadyExists(err) {
+		return nil, fmt.Errorf("creating LimitRange in %q: %w", nsName, err)
+	}
+
 	// Copy federated IdP config from an existing federated TenantConfig if present.
 	var fedCfg *agentorcav1alpha1.FederatedAuthConfig
 	if s.externalAuth != nil {

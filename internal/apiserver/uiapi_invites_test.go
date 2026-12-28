@@ -206,6 +206,9 @@ func TestInviteProvisionPersonalTenantAndRevoke(t *testing.T) {
 	if _, err := k8s.CoreV1().ResourceQuotas(nsName).Get(context.Background(), "agent-orca-workspace-quota", metav1.GetOptions{}); err != nil {
 		t.Fatalf("expected ResourceQuota in %s: %v", nsName, err)
 	}
+	if _, err := k8s.CoreV1().LimitRanges(nsName).Get(context.Background(), "agent-orca-workspace-limits", metav1.GetOptions{}); err != nil {
+		t.Fatalf("expected LimitRange in %s: %v", nsName, err)
+	}
 	tc, err := s.findTenantConfigByName(context.Background(), nsName)
 	if err != nil || tc == nil {
 		t.Fatalf("expected TenantConfig %s: %v", nsName, err)
