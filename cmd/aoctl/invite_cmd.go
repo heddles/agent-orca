@@ -85,12 +85,16 @@ func newInviteCreateCmd(s *settings) *cobra.Command {
 				Token  string            `json:"token"`
 				URL    string            `json:"url"`
 			}
-			if err := s.client().uiJSON(context.Background(), http.MethodPost, invitesPath, payload, &resp, http.StatusCreated); err != nil {
+			err := s.client().uiJSON(
+				context.Background(), http.MethodPost, invitesPath, payload, &resp, http.StatusCreated,
+			)
+			if err != nil {
 				return err
 			}
 			fullURL := strings.TrimRight(s.client().uiBase(), "/") + resp.URL
 			return s.render(resp, func(w io.Writer) error {
-				_, _ = fmt.Fprintf(w, "Invite %s created (role: %s, expires: %s)\n", resp.Invite.ID, resp.Invite.Role, resp.Invite.ExpiresAt)
+				_, _ = fmt.Fprintf(w, "Invite %s created (role: %s, expires: %s)\n",
+					resp.Invite.ID, resp.Invite.Role, resp.Invite.ExpiresAt)
 				_, _ = fmt.Fprintf(w, "Share this one-time link:\n  %s\n", fullURL)
 				return nil
 			})
