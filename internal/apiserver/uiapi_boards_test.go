@@ -252,7 +252,7 @@ func (m *uiMemBoardStore) ListActiveBoardWakes(_ context.Context, boardID string
 	defer m.mu.Unlock()
 	var out []postgresql.BoardWake
 	for _, w := range m.wakes[boardID] {
-		if w.Status == "pending" || w.Status == "running" {
+		if w.Status == fleetPendingStatus || w.Status == "running" {
 			out = append(out, w)
 		}
 	}
