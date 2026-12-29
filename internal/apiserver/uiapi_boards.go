@@ -178,6 +178,7 @@ type uiBoardSummary struct {
 	IdleSandboxTTLSec int32      `json:"idleSandboxTtlSec"`
 	NextSeq           int64      `json:"nextSeq"`
 	MemberCount       int        `json:"memberCount"`
+	ActiveRunCount    int        `json:"activeRunCount"`
 	CreatedAt         time.Time  `json:"createdAt"`
 	UpdatedAt         time.Time  `json:"updatedAt"`
 	ClosedAt          *time.Time `json:"closedAt,omitempty"`
@@ -257,12 +258,21 @@ type uiDecryptedArtifact struct {
 	CreatedAt       time.Time `json:"createdAt"`
 }
 
-func toUIBoardSummary(b postgresql.Board, memberCount int) uiBoardSummary {
+// toUIBoardSummary builds the list/detail summary. ActiveRunCount counts members
+// with a board-wake run in flight, so the UI can tell working from idle.
+func toUIBoardSummary(b postgresql.Board, members []postgresql.BoardMember) uiBoardSummary {
+	memberCount := len(members)
+	active := 0
+	for _, m := range members {
+		if m.ActiveWakeRunID != "" {
+			active++
+		}
+	}
 	return uiBoardSummary{
 		ID: b.ID, TenantID: b.TenantID, Namespace: b.Namespace, Name: b.Name, Topic: b.Topic, Kind: b.Kind,
 		RootRunID: b.RootRunID, WorkflowName: b.WorkflowName, CreatedByType: b.CreatedByType, CreatedByID: b.CreatedByID,
 		Status: b.Status, MaxWakes: b.MaxWakes, WakeCount: b.WakeCount, BudgetMaxUSD: b.BudgetMaxUSD, SpentUSD: b.SpentUSD,
-		IdleSandboxTTLSec: b.IdleSandboxTTLSec, NextSeq: b.NextSeq, MemberCount: memberCount,
+		IdleSandboxTTLSec: b.IdleSandboxTTLSec, NextSeq: b.NextSeq, MemberCount: memberCount, ActiveRunCount: active,
 		CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt, ClosedAt: b.ClosedAt,
 	}
 }
@@ -657,7 +667,7 @@ func (s *UIServer) handleUIListBoards(w http.ResponseWriter, r *http.Request) {
 		if merr != nil {
 			slog.Warn("listing board members for summary", "board", b.ID, "err", merr)
 		}
-		out = append(out, toUIBoardSummary(b, len(members)))
+		out = append(out, toUIBoardSummary(b, members))
 	}
 	writeBoardJSON(w, http.StatusOK, map[string]any{"boards": out})
 }
@@ -715,7 +725,7 @@ func (s *UIServer) handleUIGetBoard(w http.ResponseWriter, r *http.Request, ns, 
 	}
 
 	writeBoardJSON(w, http.StatusOK, uiBoardDetail{
-		Board:     toUIBoardSummary(*b, len(members)),
+		Board:     toUIBoardSummary(*b, members),
 		Members:   toUIBoardMembers(members),
 		Messages:  messages,
 		Artifacts: toUIArtifactMetas(artifacts),
