@@ -78,6 +78,7 @@ type uiBoardStore interface {
 	GetReadableArtifact(ctx context.Context, boardID, name string, version int32, recipientID string) (*postgresql.ReadableArtifact, error)
 	ArtifactKeys(ctx context.Context, boardID, name string, version int32) ([]postgresql.BoardWrappedKey, error)
 	ListBoardWakes(ctx context.Context, boardID string, limit int) ([]postgresql.BoardWake, error)
+	ListActiveBoardWakes(ctx context.Context, boardID string) ([]postgresql.BoardWake, error)
 }
 
 var _ uiBoardStore = (*postgresql.Store)(nil)
@@ -256,6 +257,20 @@ type uiDecryptedArtifact struct {
 	SignatureAlg    string    `json:"signatureAlg"`
 	ProvenanceLabel string    `json:"provenanceLabel"`
 	CreatedAt       time.Time `json:"createdAt"`
+}
+
+// appendMissingWakes adds the wakes in extra that are not already in wakes.
+func appendMissingWakes(wakes, extra []postgresql.BoardWake) []postgresql.BoardWake {
+	seen := make(map[string]bool, len(wakes))
+	for _, w := range wakes {
+		seen[w.ID] = true
+	}
+	for _, w := range extra {
+		if !seen[w.ID] {
+			wakes = append(wakes, w)
+		}
+	}
+	return wakes
 }
 
 // toUIBoardSummary builds the list/detail summary. ActiveRunCount counts members
@@ -709,6 +724,14 @@ func (s *UIServer) handleUIGetBoard(w http.ResponseWriter, r *http.Request, ns, 
 		writeUIBoardError(w, http.StatusInternalServerError, "failed to load board wakes")
 		return
 	}
+	// A long run's wake can be older than the recent rows above.
+	activeWakes, err := store.ListActiveBoardWakes(storeCtx, b.ID)
+	if err != nil {
+		slog.Error("listing active board wakes for UI", "board", b.ID, "err", err)
+		writeUIBoardError(w, http.StatusInternalServerError, "failed to load board wakes")
+		return
+	}
+	wakes = appendMissingWakes(wakes, activeWakes)
 	artifacts, err := store.ListReadableArtifacts(storeCtx, b.ID, auditRecipientBase(b.TenantID))
 	if err != nil {
 		slog.Error("listing board artifacts for UI", "board", b.ID, "err", err)

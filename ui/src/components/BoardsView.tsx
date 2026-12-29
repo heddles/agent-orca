@@ -511,8 +511,8 @@ export function BoardsView() {
                     </div>
                     <div style={styles.boardRowStats}>
                       {(item.activeRunCount ?? 0) > 0 && (
-                        <span style={styles.runningBadge} title="Runs in flight on this board">
-                          {item.activeRunCount} running
+                        <span style={styles.runningBadge} title="Members with a run starting or in progress">
+                          {item.activeRunCount} active
                         </span>
                       )}
                       <span>{item.wakeCount}/{item.maxWakes} wakes</span>

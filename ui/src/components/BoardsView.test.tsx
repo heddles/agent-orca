@@ -203,8 +203,8 @@ describe('BoardsView', () => {
     ])
     renderBoards('/boards')
     expect(await screen.findByText('Investigate checkout latency')).toBeInTheDocument()
-    expect(screen.getByText('2 running')).toBeInTheDocument()
-    expect(screen.getAllByText(/running$/)).toHaveLength(1)
+    expect(screen.getByText('2 active')).toBeInTheDocument()
+    expect(screen.getAllByText(/active$/)).toHaveLength(1)
   })
 
   it('shows runs in progress on the board, linked to the live run', async () => {
