@@ -790,8 +790,8 @@ func (s *UIServer) accessibleTenantsFor(ctx context.Context, caller *TenantIdent
 		// The current tenant, or another of the same issuer that lists the
 		// caller as a member or names one of their groups in a role.
 		sameIssuer := issuer != "" && tenantIssuer(tc) == issuer
-		if tc.Name != caller.TenantName &&
-			!(sameIssuer && (isMember || tenancy.GroupListed(tc.Spec.Roles, caller.Groups))) {
+		belongs := sameIssuer && (isMember || tenancy.GroupListed(tc.Spec.Roles, caller.Groups))
+		if tc.Name != caller.TenantName && !belongs {
 			continue
 		}
 		topRole := string(tenancy.RoleViewer)
