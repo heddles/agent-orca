@@ -217,6 +217,27 @@ func findInviteByToken(invites map[string]storedInvite, token string) (string, s
 	return "", storedInvite{}, false
 }
 
+// inviteTargetAllowed reports whether caller may create an invite for tenant.
+// A caller with a tenant identity may only target the tenant it is acting in.
+// A request with no identity (authentication disabled) is not tenant-scoped.
+// This is the single place to widen the rule later (for example a configured
+// allowlist of operator-level callers).
+func inviteTargetAllowed(caller *TenantIdentity, tenant string) bool {
+	if caller == nil {
+		return true
+	}
+	return caller.TenantName != "" && caller.TenantName == tenant
+}
+
+// inviteVisibleTo reports whether caller may list or revoke inv. Invites that
+// provision new tenants are not visible to tenant-scoped callers.
+func inviteVisibleTo(caller *TenantIdentity, inv storedInvite) bool {
+	if caller == nil {
+		return true
+	}
+	return !inv.NewTenant && caller.TenantName != "" && inv.Tenant == caller.TenantName
+}
+
 func (s *UIServer) handleTenantInvitesCollection(w http.ResponseWriter, r *http.Request) {
 	if !requireRole(w, r, tenancy.RoleAdmin) {
 		return
@@ -241,8 +262,8 @@ func (s *UIServer) listTenantInvites(w http.ResponseWriter, r *http.Request) {
 	id, _ := TenantFromContext(r.Context())
 	out := make([]inviteSummary, 0, len(invites))
 	for _, inv := range invites {
-		// Tenant-scoped admins see invites for their own tenant or invites they created.
-		if id != nil && id.TenantName != "" && !inv.NewTenant && inv.Tenant != id.TenantName {
+		// Tenant-scoped admins only see invites for their own tenant.
+		if !inviteVisibleTo(id, inv) {
 			continue
 		}
 		out = append(out, inv.summary(now))
@@ -301,27 +322,33 @@ func (s *UIServer) createTenantInvite(w http.ResponseWriter, r *http.Request) {
 	}
 
 	caller, _ := TenantFromContext(r.Context())
+	if req.NewTenant {
+		jsonError(w, "creating invites that provision new tenants is not supported through this API", http.StatusForbidden)
+		return
+	}
 	var targetTenantNS string
 	targetTenant := strings.TrimSpace(req.Tenant)
-	if !req.NewTenant {
-		if targetTenant == "" && caller != nil {
-			targetTenant = caller.TenantName
-		}
-		if targetTenant == "" {
-			jsonError(w, "tenant is required unless newTenant is true", http.StatusBadRequest)
-			return
-		}
-		tc, err := s.findTenantConfigByName(r.Context(), targetTenant)
-		if err != nil {
-			jsonError(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if tc == nil {
-			jsonError(w, fmt.Sprintf("tenant %q not found", targetTenant), http.StatusNotFound)
-			return
-		}
-		targetTenantNS = tc.Namespace
+	if targetTenant == "" && caller != nil {
+		targetTenant = caller.TenantName
 	}
+	if targetTenant == "" {
+		jsonError(w, "tenant is required", http.StatusBadRequest)
+		return
+	}
+	if !inviteTargetAllowed(caller, targetTenant) {
+		jsonError(w, "invites can only be created for your own tenant", http.StatusForbidden)
+		return
+	}
+	tc, err := s.findTenantConfigByName(r.Context(), targetTenant)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if tc == nil {
+		jsonError(w, fmt.Sprintf("tenant %q not found", targetTenant), http.StatusNotFound)
+		return
+	}
+	targetTenantNS = tc.Namespace
 
 	invID, rawToken, err := generateInviteToken()
 	if err != nil {
@@ -382,7 +409,8 @@ func (s *UIServer) handleTenantInviteItem(w http.ResponseWriter, r *http.Request
 		return
 	}
 	inv, ok := invites[invID]
-	if !ok {
+	id, _ := TenantFromContext(r.Context())
+	if !ok || !inviteVisibleTo(id, inv) {
 		jsonError(w, "invite not found", http.StatusNotFound)
 		return
 	}

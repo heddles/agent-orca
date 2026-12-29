@@ -24,6 +24,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -174,27 +175,16 @@ func TestInviteJoinExistingTenantLifecycle(t *testing.T) {
 func TestInviteProvisionPersonalTenantAndRevoke(t *testing.T) {
 	s, k8s := newTestInviteServer(t)
 	handler := s.Handler()
-	adminID := &TenantIdentity{UserID: "admin@example.com", Roles: tenancy.RoleAdmin.Expand()}
 	newUserID := &TenantIdentity{UserID: "alice.dev@example.com"}
 
-	// Create personal workspace invite.
-	req := httptest.NewRequest(http.MethodPost, "/api/tenants/invites", bytes.NewBufferString(`{"newTenant":true,"budgetPerDayUSD":"5.00"}`))
-	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, adminID))
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
-	}
-	var created struct {
-		Invite inviteSummary `json:"invite"`
-		Token  string        `json:"token"`
-	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	// A provisioning invite already present in the store (for example created
+	// before the create path was restricted) is still redeemable.
+	created := seedInvite(t, s, storedInvite{NewTenant: true, BudgetPerDayUSD: "5.00", Role: "admin"})
 
 	// Accept provisions Namespace + ResourceQuota + TenantConfig.
-	req = httptest.NewRequest(http.MethodPost, "/api/invites/"+created.Token+"/accept", nil)
+	req := httptest.NewRequest(http.MethodPost, "/api/invites/"+created.Token+"/accept", nil)
 	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, newUserID))
-	rec = httptest.NewRecorder()
+	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 on personal accept, got %d: %s", rec.Code, rec.Body.String())
@@ -223,19 +213,9 @@ func TestInviteProvisionPersonalTenantAndRevoke(t *testing.T) {
 		t.Fatalf("unexpected provisioned TenantConfig: %+v", tc.Spec)
 	}
 
-	// Create another invite and revoke it before use.
-	req = httptest.NewRequest(http.MethodPost, "/api/tenants/invites", bytes.NewBufferString(`{"newTenant":true}`))
-	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, adminID))
-	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	var inv2 struct {
-		Invite inviteSummary `json:"invite"`
-		Token  string        `json:"token"`
-	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &inv2)
-
+	// Revoke another stored invite before use (store-level revoke, no tenant scope).
+	inv2 := seedInvite(t, s, storedInvite{NewTenant: true, Role: "admin"})
 	req = httptest.NewRequest(http.MethodDelete, "/api/tenants/invites/"+inv2.Invite.ID, nil)
-	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, adminID))
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -320,5 +300,94 @@ func TestTenantListAndSwitch(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 switching to unauthorized tenant, got %d", rec.Code)
+	}
+}
+
+type seededInvite struct {
+	Invite inviteSummary
+	Token  string
+}
+
+// seedInvite writes inv straight into the invite store and returns its token.
+func seedInvite(t *testing.T, s *UIServer, inv storedInvite) seededInvite {
+	t.Helper()
+	id, tok, err := generateInviteToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv.ID, inv.TokenHash = id, hashInviteToken(tok)
+	if inv.MaxUses == 0 {
+		inv.MaxUses = 1
+	}
+	now := time.Now().UTC()
+	inv.CreatedAt = now.Format(time.RFC3339)
+	inv.ExpiresAt = now.Add(time.Hour).Format(time.RFC3339)
+	sec, invites, err := s.loadInvitesSecret(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	invites[id] = inv
+	if err := s.saveInvitesSecret(context.Background(), sec, invites); err != nil {
+		t.Fatal(err)
+	}
+	return seededInvite{Invite: inv.summary(now), Token: tok}
+}
+
+func inviteReq(t *testing.T, s *UIServer, method, path, body string, id *TenantIdentity) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, id))
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	return rec
+}
+
+func TestInvitesAreScopedToCallerTenant(t *testing.T) {
+	mk := func(n string) *agentorcav1alpha1.TenantConfig {
+		return &agentorcav1alpha1.TenantConfig{
+			ObjectMeta: metav1.ObjectMeta{Name: n, Namespace: n},
+			Spec:       agentorcav1alpha1.TenantConfigSpec{AuthMode: "federated", AllowedNamespaces: []string{n}},
+		}
+	}
+	s, _ := newTestInviteServer(t, mk("team-a"), mk("team-b"))
+	adminA := &TenantIdentity{TenantName: "team-a", Namespace: "team-a", UserID: "a@example.com", Roles: tenancy.RoleAdmin.Expand()}
+
+	// POST: another tenant, and new-tenant provisioning, are refused.
+	if rec := inviteReq(t, s, http.MethodPost, "/api/tenants/invites", `{"tenant":"team-b","role":"admin"}`, adminA); rec.Code != http.StatusForbidden {
+		t.Fatalf("cross-tenant create: want 403, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := inviteReq(t, s, http.MethodPost, "/api/tenants/invites", `{"newTenant":true}`, adminA); rec.Code != http.StatusForbidden {
+		t.Fatalf("newTenant create: want 403, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := inviteReq(t, s, http.MethodPost, "/api/tenants/invites", `{"tenant":"team-a","role":"builder"}`, adminA); rec.Code != http.StatusCreated {
+		t.Fatalf("own-tenant create: want 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	_, invites, _ := s.loadInvitesSecret(context.Background())
+	if len(invites) != 1 {
+		t.Fatalf("refused requests must not store invites, have %d", len(invites))
+	}
+
+	// GET and DELETE only reach the caller's tenant's invites.
+	other := seedInvite(t, s, storedInvite{Tenant: "team-b", TenantNamespace: "team-b", Role: "builder"})
+	prov := seedInvite(t, s, storedInvite{NewTenant: true, Role: "admin"})
+	rec := inviteReq(t, s, http.MethodGet, "/api/tenants/invites", "", adminA)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list: %d", rec.Code)
+	}
+	var list struct {
+		Invites []inviteSummary `json:"invites"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &list)
+	if len(list.Invites) != 1 {
+		t.Fatalf("list must only show own-tenant invites, got %+v", list.Invites)
+	}
+	for _, id := range []string{other.Invite.ID, prov.Invite.ID} {
+		if rec := inviteReq(t, s, http.MethodDelete, "/api/tenants/invites/"+id, "", adminA); rec.Code != http.StatusNotFound {
+			t.Fatalf("foreign delete: want 404, got %d", rec.Code)
+		}
+	}
+	_, invites, _ = s.loadInvitesSecret(context.Background())
+	if invites[other.Invite.ID].Revoked || invites[prov.Invite.ID].Revoked {
+		t.Fatal("foreign invites must not be revoked")
 	}
 }
