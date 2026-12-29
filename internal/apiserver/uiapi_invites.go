@@ -617,19 +617,7 @@ func slugForUser(subject string) string {
 	return "user-" + base + "-" + suffix
 }
 
-const (
-	personalTenantOwnerLabel = "agentorca.io/owner"
-	personalTenantOwnerUI    = "ui"
-)
-
-// isPersonalTenantConfig reports whether tc is a personal workspace created
-// through an invite, by structure rather than by name: its namespace is its own
-// name, that is its only allowed namespace, and it carries the UI owner label.
-func isPersonalTenantConfig(tc *agentorcav1alpha1.TenantConfig) bool {
-	return tc.Namespace == tc.Name &&
-		len(tc.Spec.AllowedNamespaces) == 1 && tc.Spec.AllowedNamespaces[0] == tc.Name &&
-		tc.Labels[personalTenantOwnerLabel] == personalTenantOwnerUI
-}
+func isPersonalTenantConfig(tc *agentorcav1alpha1.TenantConfig) bool { return tenancy.IsPersonal(tc) }
 
 func (s *UIServer) provisionPersonalTenant(ctx context.Context, subject string, inv storedInvite, now time.Time) (*agentorcav1alpha1.TenantConfig, error) {
 	nsName := slugForUser(subject)
@@ -723,7 +711,7 @@ func (s *UIServer) provisionPersonalTenant(ctx context.Context, subject string, 
 			Name:      nsName,
 			Namespace: nsName,
 			Labels: map[string]string{
-				personalTenantOwnerLabel: personalTenantOwnerUI,
+				tenancy.PersonalOwnerLabel: tenancy.PersonalOwnerUI,
 			},
 		},
 		Spec: agentorcav1alpha1.TenantConfigSpec{

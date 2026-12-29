@@ -957,6 +957,8 @@ func main() {
 		Scheme:            mgr.GetScheme(),
 		Registry:          tenantRegistry,
 		OperatorNamespace: os.Getenv("POD_NAMESPACE"),
+		// apply (default), dry-run or off: closes existing personal workspaces.
+		PersonalBackfill: os.Getenv("AGENTORCA_PERSONAL_TENANT_BACKFILL"),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "TenantConfig")
 		os.Exit(1)

@@ -47,6 +47,9 @@ type TenantConfigReconciler struct {
 	// OperatorNamespace is the namespace the operator runs in, which tenant
 	// workload ingress policies admit. Empty omits that peer.
 	OperatorNamespace string
+	// PersonalBackfill is how existing personal workspaces are closed to their
+	// owner: "apply" (the default), "dry-run" (only count them) or "off".
+	PersonalBackfill string
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 }
@@ -74,6 +77,10 @@ func (r *TenantConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 
 	if !tc.DeletionTimestamp.IsZero() {
 		return ctrl.Result{}, r.finalize(ctx, &tc)
+	}
+
+	if err := r.closePersonalTenant(ctx, &tc); err != nil {
+		return ctrl.Result{}, err
 	}
 
 	// Register before anything else so a Ready tenant always has an ID. Existing
