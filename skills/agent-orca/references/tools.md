@@ -21,7 +21,7 @@ All 56 tools served by `aoctl mcp serve` ([mcp_tools.go](../../../cmd/aoctl/mcp_
 | `get_agent` | `readOnly` | `agent` | — | Full agent manifest: `description`, `input_content_types`, `output_content_types`, `input_schema`, `output_schema`, `allowed_tools`, `knowledge_bases`, `guardrail_policy`, `clarify_available`. |
 | `get_routing` | `readOnly` | — | — | Returns `{auto, reason?, agents}` showing whether `agent: "auto"` is enabled and which agents can be picked. |
 | `start_run` | `write` | `agent`, `task` | `session_id`, `content_type` | Launches an async run. `content_type` defaults to `"text/plain"` (use `"application/json"` for JSON-input agents). `agent: "auto"` invokes automatic routing. |
-| `get_run` | `readOnly` | `run_id` | — | Returns `{run_id, status, answer, error?, note?}`. While running, returns `{"status":"in-progress"}` (or HTTP `503` if streaming is disabled — fall back to `get_task`). When `status == "awaiting"`, `answer` is the agent's question. |
+| `get_run` | `readOnly` | `run_id` | `wait_seconds` (default and max 25) | Returns `{run_id, status, answer, error?, note?}`. Waits for the run; if it is still going when the wait ends, returns `"status":"in-progress"` (or HTTP `503` if streaming is disabled — fall back to `get_task`). When `status == "awaiting"`, `answer` is the agent's question. |
 | `get_run_events` | `readOnly` | `run_id` | — | Trace and lifecycle events of a run (tool calls, guardrails, model routing, errors). |
 | `reply_run` | `write` | `run_id`, `answer` | — | Resumes an `awaiting` run. Returns the continuation run object (including the **new `run_id`** to poll). |
 | `cancel_run` | `destructive` | `run_id` | — | Cancels a running run. Returns `{"ok":true}`. |

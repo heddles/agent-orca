@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -39,6 +40,11 @@ const (
 	mcpTaskPreview    = 200
 	mcpAgentSummary   = 300
 	mcpRunStatusAwait = "awaiting"
+
+	// mcpMaxWait is how long one get_run call may wait for a run. It stays under
+	// the 30s that proxies in front of the HTTP transport commonly allow.
+	mcpMaxWait      = 25 * time.Second
+	mcpPollInterval = 2 * time.Second
 )
 
 // mcpName matches the names and ids that go into URL paths.
@@ -51,6 +57,7 @@ type mcpArgs struct {
 	ContentType    string            `json:"content_type"`
 	SessionID      string            `json:"session_id"`
 	RunID          string            `json:"run_id"`
+	WaitSeconds    *int              `json:"wait_seconds"`
 	Answer         string            `json:"answer"`
 	Status         string            `json:"status"`
 	Rating         int               `json:"rating"`
@@ -152,12 +159,15 @@ func mcpTools() []mcpTool {
 		newMCPTool("get_routing",
 			`Check whether automatic agent routing (agent "auto") is enabled and which agents can be picked.`,
 			mcpRead, nil, nil),
-		newMCPTool("start_run", "Give an agent a task. Returns a run_id; poll get_run for the answer. "+
+		newMCPTool("start_run", "Give an agent a task. Returns a run_id; call get_run for the answer. "+
 			`Agent "auto" lets agent-orca pick one, if the tenant allows it. `+
 			"Pass the same session_id again to continue a conversation. "+
 			`Optional content_type defaults to "text/plain" (use "application/json" for JSON-input agents).`, mcpWrite,
 			mcpProps{"agent": str, "task": str}, mcpProps{"session_id": str, "content_type": str}),
-		newMCPTool("get_run", "Status and, once finished, the answer of a run.", mcpRead, mcpProps{"run_id": str}, nil),
+		newMCPTool("get_run", fmt.Sprintf("Status and, once finished, the answer of a run. Waits up to %d seconds "+
+			"for the run to finish or ask a question. If status is still created or in-progress, call get_run again "+
+			"at once: do not end your turn to wait. wait_seconds=0 only checks the status.",
+			int(mcpMaxWait.Seconds())), mcpRead, mcpProps{"run_id": str}, mcpProps{"wait_seconds": integer}),
 		newMCPTool("get_run_events",
 			"Trace and lifecycle events of a run (tool calls, guardrails, model routing, errors).",
 			mcpRead, mcpProps{"run_id": str}, nil),
@@ -292,7 +302,7 @@ func (c *Client) callMCPTool(ctx context.Context, name string, a mcpArgs) (strin
 	case "start_run":
 		return c.mcpStartRun(ctx, a)
 	case "get_run":
-		return c.mcpGetRun(ctx, a.RunID)
+		return c.mcpWaitRun(ctx, a.RunID, a.WaitSeconds)
 	case "get_run_events":
 		return pass(http.MethodGet, acp("/runs").name("run_id", a.RunID).add("/events"), nil)
 	case "reply_run":
@@ -397,10 +407,32 @@ func (c *Client) mcpStartRun(ctx context.Context, a mcpArgs) (string, error) {
 	return string(data), err
 }
 
-func (c *Client) mcpGetRun(ctx context.Context, id string) (string, error) {
+// mcpWaitRun reads a run until it stops moving on its own or the wait is over.
+func (c *Client) mcpWaitRun(ctx context.Context, id string, waitSeconds *int) (string, error) {
+	wait := mcpMaxWait
+	if waitSeconds != nil {
+		wait = time.Duration(max(0, min(*waitSeconds, int(mcpMaxWait/time.Second)))) * time.Second
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		out, status, err := c.mcpGetRun(ctx, id)
+		left := time.Until(deadline)
+		if err != nil || (status != "created" && status != "in-progress") || left <= 0 {
+			return out, err
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(min(mcpPollInterval, left)):
+		}
+	}
+}
+
+// mcpGetRun returns the run as the tool reports it, and its status.
+func (c *Client) mcpGetRun(ctx context.Context, id string) (string, string, error) {
 	data, err := c.mcpSend(ctx, http.MethodGet, newMCPURL(c.ACP, "/runs").name("run_id", id), nil)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	var run struct {
 		Status string       `json:"status"`
@@ -410,7 +442,7 @@ func (c *Client) mcpGetRun(ctx context.Context, id string) (string, error) {
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(data, &run); err != nil {
-		return "", err
+		return "", "", err
 	}
 	var answer strings.Builder
 	for _, m := range run.Output {
@@ -428,7 +460,8 @@ func (c *Client) mcpGetRun(ctx context.Context, id string) (string, error) {
 	if run.Status == mcpRunStatusAwait {
 		out["note"] = "The answer field is the agent's question. Reply with reply_run."
 	}
-	return mcpJSON(out)
+	text, err := mcpJSON(out)
+	return text, run.Status, err
 }
 
 func (c *Client) mcpListTasks(ctx context.Context, u *mcpURL) (string, error) {
