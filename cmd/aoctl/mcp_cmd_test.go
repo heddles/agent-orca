@@ -25,6 +25,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -260,7 +261,7 @@ func TestMCPBadArgumentsNeverReachTheServer(t *testing.T) {
 func TestMCPRunAnswers(t *testing.T) {
 	client, _ := fakeOrca(t)
 	for id, want := range map[string]string{"live": `"status":"in-progress"`, "asking": "reply_run"} {
-		got, err := client.callMCPTool(context.Background(), "get_run", mcpArgs{RunID: id})
+		got, err := client.callMCPTool(context.Background(), "get_run", mcpArgs{RunID: id, WaitSeconds: new(int)})
 		if err != nil || !strings.Contains(got, want) {
 			t.Errorf("get_run %s = %q, %v; want %q", id, got, err, want)
 		}
@@ -268,6 +269,25 @@ func TestMCPRunAnswers(t *testing.T) {
 	got, err := client.callMCPTool(context.Background(), "list_agents", mcpArgs{})
 	if err != nil || strings.Count(got, "x") != mcpAgentSummary {
 		t.Errorf("list_agents did not cut the description: %d, %v", strings.Count(got, "x"), err)
+	}
+}
+
+// A get_run call holds until the run finishes, so the caller need not be told to check again.
+func TestMCPGetRunWaitsForTheRun(t *testing.T) {
+	var reads atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if reads.Add(1) == 1 {
+			w.Header().Set("Content-Type", "text/event-stream")
+			return
+		}
+		_, _ = io.WriteString(w, `{"status":"completed","output":[{"role":"agent","parts":[{"content":"done"}]}]}`)
+	}))
+	t.Cleanup(srv.Close)
+	client := newClient(srv.URL, srv.URL, testToken, defaultTimeout, false)
+
+	got, err := client.callMCPTool(context.Background(), "get_run", mcpArgs{RunID: "r1"})
+	if err != nil || !strings.Contains(got, `"answer":"done"`) || reads.Load() != 2 {
+		t.Errorf("get_run = %q, %v after %d reads; want the answer after 2", got, err, reads.Load())
 	}
 }
 

@@ -57,7 +57,7 @@ If tools are missing or return auth/endpoint errors, see [references/setup.md](.
 
 1. Call `start_run(agent, task, session_id?, content_type?)`.
    - `task` must be 1 to 8,000 characters. Pass `content_type: "application/json"` if `get_agent` shows the agent expects JSON.
-2. `start_run` is asynchronous and returns a `run_id`. Poll `get_run(run_id)` with backoff (2s -> 5s -> 10s) until it leaves `created` / `in-progress`.
+2. `start_run` is asynchronous and returns a `run_id`. Call `get_run(run_id)`: it waits up to 25s for the run. While it returns `created` / `in-progress`, call it again at once; do not end your turn to wait. Pass `wait_seconds: 0` to only check the status.
    - **503 fallback**: If `get_run` returns `503` (`streaming not available`), poll `get_task(run_id)` until `status` is `Succeeded`, `Failed`, or `WaitingForInput`.
    - **Check approvals**: If a run appears stalled, call `list_approvals(status: "pending", run_id)` (when UI API is enabled) to see if a tool call is waiting for human approval.
    - **Debug**: Call `get_run_events(run_id)` to inspect tool calls, guardrails, and routing decisions.
