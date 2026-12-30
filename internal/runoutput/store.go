@@ -6,7 +6,6 @@ import (
 	"time"
 
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
-	"github.com/heddles/agent-orca/internal/redact"
 	"github.com/heddles/agent-orca/internal/state"
 )
 
@@ -35,7 +34,7 @@ func key(namespace, name string) string { return namespace + "/" + name }
 // Save stores a run's answer. st must be the run's tenant view of the state
 // store. An error means the answer was not stored.
 func Save(ctx context.Context, st state.Store, namespace, name, text string) error {
-	return st.SaveKV(ctx, Scope, key(namespace, name), []byte(Clip(redact.ScrubField(text))), TTL)
+	return st.SaveKV(ctx, Scope, key(namespace, name), []byte(Clip(text)), TTL)
 }
 
 // Load returns a run's stored answer; ok is false when none is stored.
@@ -70,10 +69,8 @@ func Of(ctx context.Context, st state.Store, run *agentorcav1alpha1.AgentRun) st
 
 // Finish stores out for a run that just completed and returns what belongs in
 // status.output: nothing when the answer was stored, a clipped copy when it
-// could not be, so an answer is never lost. Either copy has credentials masked,
-// as the execution trace does.
+// could not be, so an answer is never lost.
 func Finish(ctx context.Context, st state.Store, namespace, name, out string) string {
-	out = redact.ScrubField(out)
 	if st == nil {
 		return ClipTo(out, StatusMaxBytes)
 	}

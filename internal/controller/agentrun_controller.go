@@ -62,7 +62,6 @@ import (
 	"github.com/heddles/agent-orca/internal/mcp"
 	"github.com/heddles/agent-orca/internal/openshell"
 	"github.com/heddles/agent-orca/internal/podbuilder"
-	"github.com/heddles/agent-orca/internal/redact"
 	"github.com/heddles/agent-orca/internal/router"
 	"github.com/heddles/agent-orca/internal/runoutput"
 	"github.com/heddles/agent-orca/internal/security"
@@ -782,7 +781,7 @@ func (r *AgentRunReconciler) handleRunSuccess(ctx context.Context, run *agentorc
 	run.Status.Phase = agentorcav1alpha1.AgentRunPhaseSucceeded
 	run.Status.Output = statusOutput
 	if statusOutput != "" {
-		run.Status.RawOutput = truncate(redact.ScrubField(raw), 4096)
+		run.Status.RawOutput = truncate(raw, 4096)
 	}
 	// Spend is persisted by the model-router on each LLM call.
 	r.stampSpend(ctx, run)
