@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Credential patterns are now masked in a run's stored answer and raw output, as they already were in the execution trace. This also applies where the answer is passed on, such as to a later workflow step, a callback or an egress sink. Tokens streamed while a run is in progress are not masked.
+- The execution trace shows when each event happened. Before, many rows showed the time the page was opened.
 - An Agent that was deleted after something it refers to (such as its SandboxClass) was removed stayed in Terminating: the admission webhook refused the finalizer removal. It now allows updates of a deleted Agent that leave the spec unchanged.
 - The Runs screen fetches only the page it shows. Before, every refresh listed every AgentRun in the cluster and read as many archived runs again. New `GET /api/runs/page` merges, filters and pages live and archived runs on the server.
 

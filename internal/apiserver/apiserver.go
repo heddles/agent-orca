@@ -54,6 +54,7 @@ import (
 	"github.com/heddles/agent-orca/internal/acpfs"
 	"github.com/heddles/agent-orca/internal/execution"
 	"github.com/heddles/agent-orca/internal/rag"
+	"github.com/heddles/agent-orca/internal/redact"
 	"github.com/heddles/agent-orca/internal/runoutput"
 	"github.com/heddles/agent-orca/internal/security"
 	"github.com/heddles/agent-orca/internal/shellsandbox"
@@ -509,7 +510,7 @@ func (s *Server) doneAgentRun(w http.ResponseWriter, r *http.Request, namespace,
 	var run agentorcav1alpha1.AgentRun
 	if err := s.crdClient.Get(r.Context(), client.ObjectKey{Name: name, Namespace: namespace}, &run); err != nil {
 		if apierrors.IsNotFound(err) {
-			if handled, execErr := s.transitionExecutionRun(r.Context(), namespace, name, execution.RunStatusSucceeded, "", []byte(runoutput.Clip(req.Output))); execErr != nil {
+			if handled, execErr := s.transitionExecutionRun(r.Context(), namespace, name, execution.RunStatusSucceeded, "", []byte(runoutput.Clip(redact.ScrubField(req.Output)))); execErr != nil {
 				http.Error(w, fmt.Sprintf("updating execution run: %v", execErr), http.StatusInternalServerError)
 				return
 			} else if handled {
