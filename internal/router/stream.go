@@ -149,15 +149,7 @@ func (r *Router) forwardToProviderStream(ctx context.Context, provider *Provider
 		return resp, nil
 	}
 
-	modelName := provider.LiteLLMModel
-	// Keep full model identifier when custom BaseURL is set
-	// since the proxy expects the complete identifier including provider prefix.
-	if provider.BaseURL == "" {
-		if idx := strings.Index(modelName, "/"); idx != -1 {
-			modelName = modelName[idx+1:]
-		}
-	}
-	chatReq.Model = modelName
+	chatReq.Model = provider.wireModel()
 	chatReq.Messages = adaptToolCallsForProvider(provider, chatReq.Messages)
 	chatReq.Stream = true
 
@@ -243,7 +235,7 @@ func (r *Router) forwardToAnthropicStream(ctx context.Context, provider *Provide
 	// follows any RAG or Hindsight context regardless of agent configuration.
 	systemParts = appendAnthropicTrustBoundary(systemParts)
 
-	modelName := strings.TrimPrefix(provider.LiteLLMModel, "anthropic/")
+	modelName := provider.wireModel()
 	reqBody := map[string]any{
 		"model":      modelName,
 		"messages":   anthropicMessages,

@@ -12,6 +12,7 @@ func providerConfigFromSpec(name string, mp *agentorcav1alpha1.ModelProvider, we
 	return router.ProviderConfig{
 		Name:               name,
 		LiteLLMModel:       mp.Spec.LiteLLMModel,
+		Model:              mp.Spec.Model,
 		APIKeyFile:         apiKeyFile,
 		Weight:             weight,
 		Capabilities:       mp.Spec.Capabilities,

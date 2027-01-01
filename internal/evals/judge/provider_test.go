@@ -49,10 +49,17 @@ func TestRouterProviderCallsTheProviderPathAndPricesTheUsage(t *testing.T) {
 
 	mp := providerObj("team-a", tnt, nil)
 	mp.Spec.BaseURL = srv.URL
+	mp.Spec.Model = "judge-wire-model"
 	p := RouterProvider{Config: ProviderConfigFrom(mp, "sk-test")}
+	if p.Config.Model != "judge-wire-model" {
+		t.Fatalf("Config.Model = %q, want judge-wire-model", p.Config.Model)
+	}
 	rep, err := p.Complete(context.Background(), Request{System: "sys", User: "usr", MaxTokens: 64})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if gotBody["model"] != "judge-wire-model" {
+		t.Errorf("wire model = %v, want judge-wire-model", gotBody["model"])
 	}
 	if gotAuth != "Bearer sk-test" {
 		t.Errorf("authorization = %q", gotAuth)

@@ -271,6 +271,9 @@ type ProviderConfig struct {
 	Name string
 	// LiteLLMModel is the LiteLLM model identifier (e.g. "anthropic/claude-sonnet-4-6").
 	LiteLLMModel string
+	// Model is an optional explicit wire model identifier (from ModelProvider.spec.model).
+	// When set, it is sent verbatim as the "model" field in upstream requests.
+	Model string `json:",omitempty"`
 	// APIKeyFile is the path to the mounted secret file containing the API key.
 	APIKeyFile string
 	// APIKey is the key itself, for a caller that has read it from the Secret
@@ -309,6 +312,32 @@ type ProviderConfig struct {
 	// TokenEncoding is the tiktoken encoding name for this provider (e.g. "cl100k_base", "o200k_base").
 	// Defaults to "cl100k_base" when empty.
 	TokenEncoding string
+}
+
+// wireModel returns the model identifier sent on the wire to the upstream provider.
+// Precedence:
+//  1. Explicit Model override (from ModelProvider.spec.model), sent verbatim.
+//  2. When BaseURL is empty (direct provider endpoint), strip the "<provider>/"
+//     prefix from LiteLLMModel (e.g. "openai/gpt-4o" -> "gpt-4o").
+//  3. When BaseURL is set (custom OpenAI-compatible proxy/server), strip only
+//     the synthetic "openai/" routing prefix (matching LiteLLM's convention)
+//     while preserving vendor-namespaced IDs such as "z-ai/glm-5.3-flash" or
+//     "minimax/minimax-m4" expected by multi-vendor proxies like OpenRouter.
+func (p *ProviderConfig) wireModel() string {
+	if m := strings.TrimSpace(p.Model); m != "" {
+		return m
+	}
+	modelName := p.LiteLLMModel
+	if p.BaseURL == "" {
+		if idx := strings.Index(modelName, "/"); idx != -1 {
+			return modelName[idx+1:]
+		}
+		return modelName
+	}
+	if after, ok := strings.CutPrefix(modelName, "openai/"); ok && after != "" {
+		return after
+	}
+	return modelName
 }
 
 // UserConnectionConfig names the MCPServer whose per-user connection a tool server uses.

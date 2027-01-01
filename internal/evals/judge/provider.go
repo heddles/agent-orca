@@ -127,6 +127,7 @@ func ProviderConfigFrom(mp *agentorcav1alpha1.ModelProvider, apiKey string) rout
 	return router.ProviderConfig{
 		Name:               mp.Name,
 		LiteLLMModel:       mp.Spec.LiteLLMModel,
+		Model:              mp.Spec.Model,
 		APIKey:             apiKey,
 		ContextWindow:      mp.Spec.Constraints.ContextWindow,
 		MaxOutputTokens:    mp.Spec.Constraints.MaxOutputTokens,
