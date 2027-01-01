@@ -502,6 +502,8 @@ type acpRun struct {
 	CreatedAt          string           `json:"created_at"`
 	FinishedAt         string           `json:"finished_at,omitempty"`
 	ContinuationRunRef string           `json:"continuationRunRef,omitempty"`
+	HandoffTarget      string           `json:"handoff_target,omitempty"`
+	SuccessorRunID     string           `json:"successor_run_id,omitempty"`
 }
 
 type acpErr struct {

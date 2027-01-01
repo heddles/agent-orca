@@ -215,6 +215,12 @@ components:
         namespace:
           type: string
           description: Where the run is. Set by the agent run endpoint.
+        handoff_target:
+          type: string
+          description: Target agent name when this run handed off via _handoff.
+        successor_run_id:
+          type: string
+          description: Run ID of the successor AgentRun spawned by _handoff.
     ACPRunCreateRequest:
       type: object
       required: [agent_name, input]

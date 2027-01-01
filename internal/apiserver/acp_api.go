@@ -203,6 +203,8 @@ const (
 	ACPRunCancelled  ACPRunStatus = "cancelled"
 	ACPRunCompleted  ACPRunStatus = "completed"
 	ACPRunFailed     ACPRunStatus = "failed"
+
+	acpEventRunCompleted = "run.completed"
 )
 
 // ACPRunMode matches ACP RunMode enum.
@@ -285,6 +287,11 @@ type ACPRun struct {
 	// waiting run is resumed with a clarify answer (see resumeACPRun). Clients
 	// should poll this run instead of the original.
 	ContinuationRunRef string `json:"continuationRunRef,omitempty"`
+	// HandoffTarget is the target agent name when this run handed off via _handoff.
+	HandoffTarget string `json:"handoff_target,omitempty"`
+	// SuccessorRunID is the ID of the successor AgentRun spawned by _handoff.
+	// Clients can poll GET /runs/{successor_run_id} for the handed-off run's progress and output.
+	SuccessorRunID string `json:"successor_run_id,omitempty"`
 }
 
 // ACPAgentStatus represents agent status metrics per spec.
@@ -1257,7 +1264,7 @@ func (s *ACPServer) handleListRunEvents(w http.ResponseWriter, r *http.Request, 
 			},
 		})
 		events = append(events, ACPRunCompletedEvent{
-			Type: "run.completed",
+			Type: acpEventRunCompleted,
 			Run: ACPRun{
 				AgentName: run.Spec.AgentRef,
 				RunID:     run.Name,
@@ -1280,6 +1287,38 @@ func (s *ACPServer) handleListRunEvents(w http.ResponseWriter, r *http.Request, 
 				Status:    ACPRunFailed,
 				CreatedAt: run.CreationTimestamp.Format(time.RFC3339),
 			},
+		})
+	} else if run.Status.Phase == agentorcav1alpha1.AgentRunPhaseHandedOff {
+		successorID := s.resolveHandoffSuccessor(r.Context(), run)
+		if run.Status.HandoffTarget != "" || successorID != "" {
+			handoffPayload := map[string]string{
+				"event": "handoff",
+			}
+			if run.Status.HandoffTarget != "" {
+				handoffPayload["handoff_target"] = run.Status.HandoffTarget
+			}
+			if successorID != "" {
+				handoffPayload["successor_run_id"] = successorID
+			}
+			events = append(events, ACPGenericEvent{
+				Type:    "generic",
+				Generic: handoffPayload,
+			})
+		}
+		handedOffRun := ACPRun{
+			AgentName:      run.Spec.AgentRef,
+			RunID:          run.Name,
+			Status:         ACPRunCompleted,
+			CreatedAt:      run.CreationTimestamp.Format(time.RFC3339),
+			HandoffTarget:  run.Status.HandoffTarget,
+			SuccessorRunID: successorID,
+		}
+		if run.Status.CompletionTime != nil {
+			handedOffRun.FinishedAt = run.Status.CompletionTime.Format(time.RFC3339)
+		}
+		events = append(events, ACPRunCompletedEvent{
+			Type: acpEventRunCompleted,
+			Run:  handedOffRun,
 		})
 	} else if run.Status.Phase == agentorcav1alpha1.AgentRunPhaseWaitingForInput {
 		awaitingRun := ACPRun{
@@ -1395,6 +1434,24 @@ func (s *ACPServer) getACPRun(w http.ResponseWriter, r *http.Request, run *agent
 	if run.Status.Phase == agentorcav1alpha1.AgentRunPhaseFailed {
 		resp.Status = ACPRunFailed
 		resp.FinishedAt = time.Now().Format(time.RFC3339)
+	}
+
+	if run.Status.Phase == agentorcav1alpha1.AgentRunPhaseHandedOff {
+		resp.Status = ACPRunCompleted
+		resp.HandoffTarget = run.Status.HandoffTarget
+		resp.SuccessorRunID = s.resolveHandoffSuccessor(r.Context(), run)
+		if run.Status.CompletionTime != nil {
+			resp.FinishedAt = run.Status.CompletionTime.Format(time.RFC3339)
+		}
+		if runOutput != "" {
+			resp.Output = []ACPMessage{{
+				Role: "agent",
+				Parts: []ACPMessagePart{{
+					ContentType: "text/plain",
+					Content:     runOutput,
+				}},
+			}}
+		}
 	}
 
 	if run.Status.Phase == agentorcav1alpha1.AgentRunPhaseWaitingForInput {
@@ -1520,7 +1577,7 @@ func (s *ACPServer) streamACPRun(w http.ResponseWriter, r *http.Request, run *ag
 	}}
 
 	_, _ = fmt.Fprintf(w, "event: run.completed\ndata: %s\n\n", mustJSON(ACPRunCompletedEvent{
-		Type: "run.completed",
+		Type: acpEventRunCompleted,
 		Run:  acpRun,
 	}))
 	flusher.Flush()
@@ -1607,6 +1664,41 @@ func (s *ACPServer) resumeACPRun(w http.ResponseWriter, r *http.Request, run *ag
 	jsonResponse(w, resp)
 }
 
+// resolveHandoffSuccessor finds the successor AgentRun spawned when run handed off.
+// It prefers the explicit agentorca.io/handoff-from label set by the router, and falls
+// back to matching Status.ChildRunRefs against Status.HandoffTarget when needed.
+func (s *ACPServer) resolveHandoffSuccessor(ctx context.Context, run *agentorcav1alpha1.AgentRun) string {
+	const handoffFromLabel = "agentorca.io/handoff-from"
+	if s.crdClient != nil {
+		var list agentorcav1alpha1.AgentRunList
+		if err := s.crdClient.List(ctx, &list,
+			client.InNamespace(run.Namespace),
+			client.MatchingLabels{handoffFromLabel: run.Name},
+		); err == nil && len(list.Items) > 0 {
+			for i := range list.Items {
+				if run.Status.HandoffTarget != "" && list.Items[i].Spec.AgentRef == run.Status.HandoffTarget {
+					return list.Items[i].Name
+				}
+			}
+			return list.Items[0].Name
+		}
+		for i := len(run.Status.ChildRunRefs) - 1; i >= 0; i-- {
+			childName := run.Status.ChildRunRefs[i]
+			var child agentorcav1alpha1.AgentRun
+			if err := s.crdClient.Get(ctx, client.ObjectKey{Namespace: run.Namespace, Name: childName}, &child); err == nil {
+				if child.Labels[handoffFromLabel] == run.Name ||
+					(run.Status.HandoffTarget != "" && child.Spec.AgentRef == run.Status.HandoffTarget) {
+					return child.Name
+				}
+			}
+		}
+	}
+	if len(run.Status.ChildRunRefs) == 1 {
+		return run.Status.ChildRunRefs[0]
+	}
+	return ""
+}
+
 // mapAgentRunPhaseToACPStatus converts agent-orca phase to ACP status.
 func mapAgentRunPhaseToACPStatus(phase agentorcav1alpha1.AgentRunPhase) ACPRunStatus {
 	switch phase {
@@ -1616,7 +1708,7 @@ func mapAgentRunPhaseToACPStatus(phase agentorcav1alpha1.AgentRunPhase) ACPRunSt
 		return ACPRunInProgress
 	case agentorcav1alpha1.AgentRunPhaseWaitingForInput:
 		return ACPRunAwaiting
-	case agentorcav1alpha1.AgentRunPhaseSucceeded:
+	case agentorcav1alpha1.AgentRunPhaseSucceeded, agentorcav1alpha1.AgentRunPhaseHandedOff:
 		return ACPRunCompleted
 	case agentorcav1alpha1.AgentRunPhaseFailed:
 		return ACPRunFailed
