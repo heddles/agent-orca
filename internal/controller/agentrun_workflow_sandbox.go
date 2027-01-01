@@ -117,16 +117,31 @@ func (r *AgentRunReconciler) ensureWorkflowAgentJob(
 		return nil, err
 	}
 	command := slices.Concat(agent.Spec.Runtime.Command, agent.Spec.Runtime.Args)
+	routerHost := r.sandboxRouterHost(run)
+	wireHarness := false
 	if run.Spec.Board != nil && run.Spec.Board.BoardID != "" {
 		dec, berr := r.authorizeBoardSandbox(ctx, run, agent)
 		if berr != nil {
 			return nil, berr
 		}
 		if dec.Enabled {
-			maps.Copy(env, openshell.BoardEnv(r.sandboxRouterHost(run)))
-			if agent.Spec.Runtime.Harness != "" {
-				command = openshell.WireHarnessCommand(agent.Spec.Runtime.Harness, command)
-			}
+			maps.Copy(env, openshell.BoardEnv(routerHost))
+			wireHarness = true
+		}
+	}
+	if !wireHarness && agentUsesRouterMCP(agent, run, r.HindsightURL) {
+		maps.Copy(env, openshell.MCPEnv(routerHost))
+		wireHarness = true
+	}
+	if wireHarness {
+		// Agent sandboxes run with automountServiceAccountToken: false, so the
+		// harness MCP config must authenticate to router /mcp with the run's
+		// bound model-router token from tokenSecret.
+		if env[openshell.RouterTokenEnvVar] == "" && env[openshell.OpenAIAPIKeyEnvVar] != "" {
+			env[openshell.RouterTokenEnvVar] = env[openshell.OpenAIAPIKeyEnvVar]
+		}
+		if agent.Spec.Runtime.Harness != "" {
+			command = openshell.WireHarnessCommand(agent.Spec.Runtime.Harness, command)
 		}
 	}
 	if err := openshell.StartCommandJob(ctx, r.Sandboxes, ref.Name, openshell.WorkflowJobName(run.Namespace, run.Name), command, nil, env, workflowCheckoutDir); err != nil {
