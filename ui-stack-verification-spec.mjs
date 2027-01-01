@@ -555,7 +555,7 @@ async function runSuite401(context, page, vp, report, expectedStatuses, me) {
 
         expectedStatuses.add(409)
         await dialog.getByRole('button', { name: 'Save changes' }).click()
-        await dialog.getByText(/changed since you opened it/i).waitFor({ state: 'visible', timeout: 10000 })
+        await dialog.getByText(/changed since you opened it/i).first().waitFor({ state: 'visible', timeout: 10000 })
         await dialog.getByRole('button', { name: 'Reload latest' }).waitFor({ state: 'visible', timeout: 5000 })
         await checkLayoutGeometry(page, `${prefix}-06-conflict-409`, isMobile)
         await saveShot(page, `${prefix}-06-conflict-409.png`, report)
