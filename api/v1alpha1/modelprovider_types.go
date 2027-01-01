@@ -74,9 +74,12 @@ type ModelProviderSpec struct {
 	// +optional
 	LiteLLMModel string `json:"litellmModel,omitempty"`
 
-	// Model is the provider-native model identifier sent on the wire for non-chat
-	// protocols (such as "jev-latest" or "typesafe/jev-1.14" for protocol: decisions).
-	// When omitted on a decisions provider, LiteLLMModel is used as fallback.
+	// Model is the provider-native model identifier sent on the wire.
+	// For protocol: decisions, this is the model name sent to the decision endpoint
+	// (such as "jev-latest" or "typesafe/jev-1.14"), falling back to LiteLLMModel
+	// when omitted. For protocol: chat, when set it overrides the model field sent
+	// to the upstream chat API verbatim (useful for custom baseURL servers expecting
+	// a specific bare or vendor-prefixed model ID).
 	// +optional
 	Model string `json:"model,omitempty"`
 

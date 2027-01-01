@@ -1602,17 +1602,7 @@ func (r *Router) forwardToProviderWithin(parent context.Context, provider *Provi
 		return r.forwardToAnthropic(llmCtx, provider, chatReq, []byte(key))
 	}
 
-	// Strip the "<provider>/" prefix so the downstream API receives a bare model name.
-	// e.g. "openai/gpt-4o" → "gpt-4o", "gemini/gemini-2.0-flash" → "gemini-2.0-flash"
-	// Exception: when a custom BaseURL is set keep the full model name
-	// since the proxy expects the complete identifier including provider prefix.
-	modelName := provider.LiteLLMModel
-	if provider.BaseURL == "" {
-		if idx := strings.Index(modelName, "/"); idx != -1 {
-			modelName = modelName[idx+1:]
-		}
-	}
-	chatReq.Model = modelName
+	chatReq.Model = provider.wireModel()
 	chatReq.Messages = adaptToolCallsForProvider(provider, chatReq.Messages)
 
 	// Inject trust-boundary hint for any <rag-context> content present in the messages.
@@ -1670,8 +1660,8 @@ func (r *Router) forwardToAnthropic(ctx context.Context, provider *ProviderConfi
 	// follows any RAG or Hindsight context regardless of agent configuration.
 	systemParts = appendAnthropicTrustBoundary(systemParts)
 
-	// Extract model name after "anthropic/".
-	modelName := strings.TrimPrefix(provider.LiteLLMModel, "anthropic/")
+	// Resolve wire model name (explicit Model override or stripped "anthropic/" prefix).
+	modelName := provider.wireModel()
 
 	maxTokens := 4096
 	if chatReq.MaxTokens > 0 {

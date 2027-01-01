@@ -9,6 +9,7 @@ import (
 func TestProviderConfigFromSpec(t *testing.T) {
 	mp := &agentorcav1alpha1.ModelProvider{Spec: agentorcav1alpha1.ModelProviderSpec{
 		LiteLLMModel:   "anthropic/claude-sonnet-5-5",
+		Model:          "claude-sonnet-5-5-wire",
 		BaseURL:        "http://proxy",
 		WorkspaceID:    "wrkspc_123",
 		Capabilities:   []string{"code"},
@@ -30,7 +31,7 @@ func TestProviderConfigFromSpec(t *testing.T) {
 	if got.WorkspaceID != "wrkspc_123" {
 		t.Errorf("WorkspaceID = %q, want wrkspc_123", got.WorkspaceID)
 	}
-	if got.LiteLLMModel != "anthropic/claude-sonnet-5-5" || got.BaseURL != "http://proxy" ||
+	if got.LiteLLMModel != "anthropic/claude-sonnet-5-5" || got.Model != "claude-sonnet-5-5-wire" || got.BaseURL != "http://proxy" ||
 		got.LatencyProfile != "fast" || got.ContextWindow != 1000000 ||
 		got.MaxOutputTokens != 128000 || got.MaxRequestTokens != 5 {
 		t.Errorf("spec fields wrong: %+v", got)
