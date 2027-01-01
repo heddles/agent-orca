@@ -404,6 +404,10 @@ func (s *Server) handoffAgentRun(w http.ResponseWriter, r *http.Request, namespa
 
 	run.Status.Phase = agentorcav1alpha1.AgentRunPhaseHandedOff
 	run.Status.HandoffTarget = req.HandoffTarget
+	if run.Status.CompletionTime == nil {
+		now := metav1.Now()
+		run.Status.CompletionTime = &now
+	}
 	if err := s.crdClient.Status().Update(r.Context(), &run); err != nil {
 		http.Error(w, fmt.Sprintf("updating AgentRun status: %v", err), http.StatusInternalServerError)
 		return
