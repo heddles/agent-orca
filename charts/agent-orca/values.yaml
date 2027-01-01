@@ -233,8 +233,10 @@ mcpIngester:
 qdrant:
   image:
     repository: qdrant/qdrant
-    # tag defaults to the version of the compiled Qdrant Go client, ensuring
-    # the operator and new KnowledgeBase instances are always compatible.
+    # tag defaults to the operator's pinned Qdrant server release (currently
+    # v1.19.0, matching the compiled Qdrant Go client's minor version). The
+    # Qdrant server and Go client are released independently, so the server tag
+    # is pinned explicitly rather than derived from the Go client patch version.
     # Only newly created KnowledgeBases use this tag; existing instances keep
     # the Qdrant version they were created with. This means incremental
     # operator upgrades are safe — upgrading agent-orca will never force-roll
@@ -244,7 +246,7 @@ qdrant:
     # minor release sequentially (e.g. v1.12 → v1.13 → v1.14 → ...).
     # Override only if you manage Qdrant versions independently; doing so may
     # cause client/server incompatibilities that are your responsibility.
-    # tag: "v1.17.1"
+    # tag: "v1.19.0"
 
 # Cloud provider detection override. Auto-detected from node labels if empty.
 # Valid values: gcp, aws, azure, none
