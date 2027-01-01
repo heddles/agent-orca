@@ -289,8 +289,17 @@ func (s *UIServer) handleInboundReceive(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	status := http.StatusAccepted
-	if a.Capabilities().AckFirst {
-		status = http.StatusOK // platforms that retry on silence look for a plain 200
+	switch {
+	case a.Capabilities().AckFirst:
+		// Chat platforms (e.g. Slack) redeliver or disable webhooks on non-2xx;
+		// keep 200 and surface throttling via the outcome header/body, log, and channel reply.
+		status = http.StatusOK
+	case outcome == inbound.OutcomeThrottled:
+		status = http.StatusTooManyRequests
+		w.Header().Set("Retry-After", strconv.Itoa(60))
+	}
+	if outcome == inbound.OutcomeThrottled {
+		w.Header().Set("X-AgentOrca-Outcome", string(outcome))
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
