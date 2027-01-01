@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"strings"
 	"time"
 
@@ -55,24 +54,18 @@ const (
 	qdrantHTTPPort   = 6333
 	qdrantNamePrefix = "kb-qdrant-"
 
-	qdrantImageRepo   = "qdrant/qdrant"
-	qdrantGoClientMod = "github.com/qdrant/go-client"
+	qdrantImageRepo  = "qdrant/qdrant"
+	defaultQdrantTag = "v1.19.0"
 )
 
-// defaultQdrantImage derives the Qdrant image tag from the compiled-in
-// go-client module version so the two can never silently drift apart.
-// Falls back to "latest" only if build info is unavailable (e.g. `go run`
-// without module support).
+// defaultQdrantImage returns the operator's explicitly pinned Qdrant server
+// image. The Qdrant server and github.com/qdrant/go-client are released
+// independently (a client patch release like v1.19.4 may have no matching
+// server image), so the server tag is pinned explicitly and kept on the same
+// minor release as go-client (enforced by TestDefaultQdrantImagePinnedAndCompatibleWithGoClient
+// and CI tag-existence verification).
 func defaultQdrantImage() string {
-	if bi, ok := debug.ReadBuildInfo(); ok {
-		for _, dep := range bi.Deps {
-			if dep.Path == qdrantGoClientMod {
-				// Module version is e.g. "v1.17.1"; use as image tag directly.
-				return qdrantImageRepo + ":" + dep.Version
-			}
-		}
-	}
-	return qdrantImageRepo + ":latest"
+	return qdrantImageRepo + ":" + defaultQdrantTag
 }
 
 // KnowledgeBaseReconciler reconciles KnowledgeBase objects.
