@@ -126,11 +126,13 @@ type Router struct {
 	// mcpClient manages connections to MCP servers declared in cfg.MCPServers.
 	// Tool discoveries from MCP servers are merged into cfg.ToolDefinitions at startup.
 	mcpClient *mcp.Client
-	// mcpInitDone closes when InitMCPServers finishes; userMCPDone records the
-	// per-user servers a warm pod has discovered; userMCPMu serialises discovery.
-	mcpInitDone chan struct{}
-	userMCPDone map[string]bool
-	userMCPMu   sync.Mutex
+	// mcpInitStarted records that InitMCPServers has been invoked; mcpInitDone
+	// closes when InitMCPServers finishes; userMCPDone records the per-user
+	// servers a warm pod has discovered; userMCPMu serialises discovery.
+	mcpInitStarted bool
+	mcpInitDone    chan struct{}
+	userMCPDone    map[string]bool
+	userMCPMu      sync.Mutex
 
 	// metrics exposes model-router Prometheus counters on the :9091/metrics
 	// endpoint (tokens streamed, tool calls, stream latency). May be nil when
@@ -749,6 +751,12 @@ const (
 // goroutine after the HTTP server is already listening so MCP subprocess startup
 // does not delay the startup probe.
 func (r *Router) InitMCPServers() {
+	r.mu.Lock()
+	r.mcpInitStarted = true
+	if r.mcpInitDone == nil {
+		r.mcpInitDone = make(chan struct{})
+	}
+	r.mu.Unlock()
 	defer r.markMCPInitDone()
 	if len(r.cfg.MCPServers) == 0 {
 		// Always set mcpClient so callMCPTool never hits the nil guard.
@@ -2830,12 +2838,40 @@ func (r *Router) classifyTool(toolName, args string) (backendType, backendRef st
 	}
 }
 
+// mcpToolInitWait bounds how long callMCPTool waits for in-flight pod-start
+// InitMCPServers before surfacing an actionable initializing/unreachable error.
+var mcpToolInitWait = 5 * time.Second
+
 // It also fetches and caches the MCP App HTML resource if allowApps is set,
 // returning an appUrl that the UI can use to render a sandboxed iframe.
 func (r *Router) callMCPTool(ctx context.Context, td ToolDefinition, args string) (result, appUrl string) {
+	r.mu.Lock()
 	mc := r.mcpClient
+	initStarted := r.mcpInitStarted
+	r.mu.Unlock()
+
+	if mc == nil && initStarted {
+		timer := time.NewTimer(mcpToolInitWait)
+		select {
+		case <-r.mcpInitDoneCh():
+			timer.Stop()
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+		}
+		r.mu.Lock()
+		mc = r.mcpClient
+		r.mu.Unlock()
+	}
 	if mc == nil {
-		return `{"error": "MCP client not initialized"}`, ""
+		server := td.BackendRef
+		if server == "" {
+			server = td.Name
+		}
+		if initStarted {
+			return fmt.Sprintf(`{"error": %q}`, fmt.Sprintf("MCP server %q is still initializing or unreachable; retry shortly or check server readiness and NetworkPolicy/tenant pod labels", server)), ""
+		}
+		return fmt.Sprintf(`{"error": %q}`, fmt.Sprintf("MCP server %q is not initialized", server)), ""
 	}
 	res, err := mc.Call(ctx, td.BackendRef+":"+td.Name, args)
 	if err != nil {
@@ -4886,8 +4922,11 @@ func (r *Router) CloseTokenBroadcaster() {
 
 // CloseMCPClient disconnects from all MCP servers and terminates any stdio subprocesses.
 func (r *Router) CloseMCPClient() {
-	if r.mcpClient != nil {
-		r.mcpClient.Close()
+	r.mu.Lock()
+	mc := r.mcpClient
+	r.mu.Unlock()
+	if mc != nil {
+		mc.Close()
 	}
 }
 
