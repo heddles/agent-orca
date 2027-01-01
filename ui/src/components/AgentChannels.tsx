@@ -7,10 +7,11 @@
  * set up. Chat channels then have a guided setup (ChannelSetup); a Secret an administrator
  * prepared works too.
  */
-import { useCallback, useEffect, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import {
+  DEFAULT_SENDER_PER_HOUR, MAX_SENDER_PER_HOUR,
   createInbound, deleteInbound, describeInboundError, inboundUrl, listInbound, listInboundKinds, parseList, refusalText,
-  setInboundEnabled, setInboundSecret, setupSteps, testInbound,
+  setInboundEnabled, setInboundSecret, setupSteps, testInbound, updateInboundConfig, validateSenderPerHour,
   type EmailAdapterConfig, type InboundConnection, type InboundKind, type InboundTestReport,
 } from '../api/inbound'
 import { canWriteEvals, useRoles } from '../lib/access'
@@ -68,7 +69,7 @@ export function AgentChannels({ namespace, name }: { namespace: string; name: st
   return (
     <>
     <AgentChatApps namespace={namespace} name={name} kinds={kinds} />
-    <section aria-label="Channels" style={isPhone ? { ...s.wrap, padding: '12px 16px' } : s.wrap}>
+    <section aria-label="Channels" style={isPhone ? { ...s.wrap, padding: '12px 16px 24px' } : s.wrap}>
       <p style={s.lead}>
         A channel lets people write to this agent where they already are. For email, people write to an address and the agent
         answers in the same conversation. Only the senders you list can start a run, and a message is only ever the agent’s
@@ -131,9 +132,13 @@ function ChannelCard({ c, kind, builder, report, onToggle, onTest, onDelete, onC
   // Without credentials a channel cannot check or answer anything.
   const draft = !c.credentials && !c.secretRef
   const [guided, setGuided] = useState(openSetup)
+  const [editingLimit, setEditingLimit] = useState(false)
+  const [limitNotice, setLimitNotice] = useState('')
   // Until someone is allowed, nothing the channel receives is answered.
   const nobody = chat && !c.config.allowSenders?.length && !c.config.allowGroups?.length && !c.config.allowChannels?.length
   const refused = Object.entries(c.refused ?? {}).sort((a, b) => b[1] - a[1])
+  const effectiveLimit = c.config.senderPerHour || DEFAULT_SENDER_PER_HOUR
+  const defaultLimit = !c.config.senderPerHour
   return (
     <li style={s.card} aria-label={`Channel ${c.name}`}>
       <div style={s.row}>
@@ -152,6 +157,9 @@ function ChannelCard({ c, kind, builder, report, onToggle, onTest, onDelete, onC
         May write: {[...(c.config.allowSenders ?? []), ...(c.config.allowGroups ?? []).map((g) => (chat ? `anyone in ${g}` : `anyone at ${g}`))].join(', ') || (c.config.allowChannels?.length ? 'anyone in the listed channels' : 'nobody')}
         {chat && c.config.allowChannels?.length ? `. Only in: ${c.config.allowChannels.join(', ')}` : ''}
         {chat && c.config.modes?.length ? `. Answers: ${c.config.modes.join(', ')}` : ''}
+      </p>
+      <p style={s.muted}>
+        Rate limit: {effectiveLimit} {effectiveLimit === 1 ? 'run' : 'runs'} per sender / hour{defaultLimit ? ' (default)' : ''}.
       </p>
       {(mode === 'webhook' || chat) && (
         <div style={s.row}>
@@ -206,14 +214,103 @@ function ChannelCard({ c, kind, builder, report, onToggle, onTest, onDelete, onC
           )}
         </div>
       )}
+      {limitNotice && !editingLimit && <p role="status" style={s.ok}>{limitNotice}</p>}
+      {editingLimit && builder && (
+        <SenderLimitEditor
+          c={c}
+          onClose={() => setEditingLimit(false)}
+          onSaved={(nextLimit) => {
+            setEditingLimit(false)
+            setLimitNotice(`Saved rate limit: ${nextLimit} ${nextLimit === 1 ? 'run' : 'runs'} per sender / hour.`)
+            onChanged()
+          }}
+        />
+      )}
       {builder && (
         <div style={s.row}>
+          {!editingLimit && (
+            <DSButton size="sm" variant="secondary" onClick={() => { setLimitNotice(''); setEditingLimit(true) }}>
+              Edit limit
+            </DSButton>
+          )}
           <DSButton size="sm" variant="secondary" onClick={() => onToggle(c)}>{c.enabled ? 'Disable' : 'Enable'}</DSButton>
           {!draft && <DSButton size="sm" variant="secondary" onClick={() => onTest(c)}>Test connection</DSButton>}
           <DSButton size="sm" variant="ghost" onClick={() => onDelete(c)}>Delete</DSButton>
         </div>
       )}
     </li>
+  )
+}
+
+function SenderLimitEditor({ c, onClose, onSaved }: {
+  c: InboundConnection; onClose: () => void; onSaved: (limit: number) => void
+}) {
+  const { isPhone } = useViewport()
+  const [raw, setRaw] = useState(String(c.config.senderPerHour || DEFAULT_SENDER_PER_HOUR))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const alertRef = useRef<HTMLParagraphElement | null>(null)
+
+  useEffect(() => {
+    if (error && alertRef.current?.scrollIntoView) {
+      alertRef.current.scrollIntoView({ block: 'nearest' })
+    }
+  }, [error])
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const parsed = validateSenderPerHour(raw)
+    if (parsed.error || parsed.value === undefined) {
+      setError(parsed.error ?? `Runs per sender per hour must be a whole number between 1 and ${MAX_SENDER_PER_HOUR}.`)
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      await updateInboundConfig(c.id, { ...c.config, senderPerHour: parsed.value })
+      onSaved(parsed.value)
+    } catch (err) {
+      setError(describeInboundError(err))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form
+      onSubmit={submit}
+      noValidate
+      aria-label={`Rate limit for ${c.name}`}
+      style={s.limitEditor}
+    >
+      <Field
+        label="Runs per sender per hour"
+        help={`Caps how many runs one sender can start per hour (1–${MAX_SENDER_PER_HOUR}, default ${DEFAULT_SENDER_PER_HOUR}). The first message over the limit gets a reply; further ones in the same hour are quiet.`}
+      >
+        {(p) => (
+          <input
+            {...p}
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={MAX_SENDER_PER_HOUR}
+            step={1}
+            style={{ ...field.control, maxWidth: isPhone ? '100%' : 180, ...(isPhone ? { fontSize: 16, minHeight: 44 } : {}) }}
+            value={raw}
+            onChange={(e) => { setRaw(e.target.value); if (error) setError('') }}
+          />
+        )}
+      </Field>
+      {error && <p ref={alertRef} role="alert" style={field.error}>{error}</p>}
+      <div style={s.row}>
+        <DSButton type="submit" size="sm" variant="primary" disabled={busy}>{busy ? 'Saving…' : 'Save limit'}</DSButton>
+        {raw.trim() !== String(DEFAULT_SENDER_PER_HOUR) && (
+          <DSButton type="button" size="sm" variant="ghost" disabled={busy} onClick={() => { setRaw(String(DEFAULT_SENDER_PER_HOUR)); setError('') }}>
+            Reset to default ({DEFAULT_SENDER_PER_HOUR})
+          </DSButton>
+        )}
+        <DSButton type="button" size="sm" variant="ghost" disabled={busy} onClick={onClose}>Cancel</DSButton>
+      </div>
+    </form>
   )
 }
 
@@ -255,11 +352,13 @@ function secretHelp(kind: InboundKind | undefined): string {
 function CreateDialog({ namespace, agent, onClose, onCreated }: {
   namespace: string; agent: string; onClose: () => void; onCreated: () => void
 }) {
+  const { isPhone } = useViewport()
   const [name, setName] = useState('')
   const [mode, setMode] = useState<'imap' | 'webhook'>('imap')
   const [secretRef, setSecretRef] = useState('')
   const [senders, setSenders] = useState('')
   const [domains, setDomains] = useState('')
+  const [senderPerHour, setSenderPerHour] = useState('')
   const [requireAuth, setRequireAuth] = useState(true)
   const [authserv, setAuthserv] = useState('')
   const [folder, setFolder] = useState('')
@@ -275,6 +374,8 @@ function CreateDialog({ namespace, agent, onClose, onCreated }: {
     if (!name.trim()) { setError('Give the channel a name.'); return }
     if (!secretRef.trim()) { setError('Name the Secret your administrator prepared for this mailbox.'); return }
     if (allowSenders.length + allowGroups.length === 0) { setError('List who may write in: addresses, or domains. Nobody is allowed by default.'); return }
+    const limit = validateSenderPerHour(senderPerHour, { allowBlank: true })
+    if (limit.error) { setError(limit.error); return }
     const adapter: EmailAdapterConfig = { mode, requireAuthResults: requireAuth, acceptTextAttachments: textFiles }
     if (authserv.trim()) adapter.trustedAuthservId = authserv.trim()
     if (mode === 'imap') {
@@ -286,7 +387,11 @@ function CreateDialog({ namespace, agent, onClose, onCreated }: {
     try {
       await createInbound({
         namespace, agent, name: name.trim(), kind: 'email', secretRef: secretRef.trim(),
-        config: { allowSenders, allowGroups, adapter },
+        config: {
+          allowSenders, allowGroups,
+          ...(limit.value !== undefined ? { senderPerHour: limit.value } : {}),
+          adapter,
+        },
       })
       onCreated()
     } catch (err) {
@@ -339,6 +444,25 @@ function CreateDialog({ namespace, agent, onClose, onCreated }: {
           <input type="checkbox" checked={textFiles} onChange={(e) => setTextFiles(e.target.checked)} />
           Pass small text attachments (.txt, .csv, .md) to the agent
         </label>
+        <Field
+          label="Runs per sender per hour (optional)"
+          help={`Caps how many runs one sender can start per hour (1–${MAX_SENDER_PER_HOUR}). Leave blank for the default of ${DEFAULT_SENDER_PER_HOUR}.`}
+        >
+          {(p) => (
+            <input
+              {...p}
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={MAX_SENDER_PER_HOUR}
+              step={1}
+              placeholder={String(DEFAULT_SENDER_PER_HOUR)}
+              style={{ ...field.control, maxWidth: isPhone ? '100%' : 180, ...(isPhone ? { fontSize: 16, minHeight: 44 } : {}) }}
+              value={senderPerHour}
+              onChange={(e) => setSenderPerHour(e.target.value)}
+            />
+          )}
+        </Field>
         {error && <p role="alert" style={field.error}>{error}</p>}
         <div style={s.row}>
           <DSButton type="submit" variant="primary" disabled={busy}>{busy ? 'Creating…' : 'Create channel'}</DSButton>
@@ -352,6 +476,7 @@ function CreateDialog({ namespace, agent, onClose, onCreated }: {
 function GenericCreateDialog({ namespace, agent, kind, onClose, onCreated }: {
   namespace: string; agent: string; kind: InboundKind; onClose: () => void; onCreated: (id: string) => void
 }) {
+  const { isPhone } = useViewport()
   const d = kind.descriptor
   const offered = kind.capabilities.modes ?? []
   const [name, setName] = useState('')
@@ -359,6 +484,7 @@ function GenericCreateDialog({ namespace, agent, kind, onClose, onCreated }: {
   const [users, setUsers] = useState('')
   const [groups, setGroups] = useState('')
   const [channels, setChannels] = useState('')
+  const [senderPerHour, setSenderPerHour] = useState('')
   const [modes, setModes] = useState<string[]>(offered.filter((m) => m !== 'channel'))
   const [values, setValues] = useState<Record<string, string | boolean>>(() =>
     Object.fromEntries((d.fields ?? []).filter((f) => f.default !== undefined).map((f) => [f.key, f.default as string | boolean])))
@@ -374,6 +500,8 @@ function GenericCreateDialog({ namespace, agent, kind, onClose, onCreated }: {
     if (!name.trim()) { setError('Give the channel a name.'); return }
     if (offered.length > 0 && modes.length === 0) { setError('Choose at least one way of addressing the agent.'); return }
     if (modes.includes('channel') && allowChannels.length === 0) { setError('Answering every message of a channel needs that channel on the list.'); return }
+    const limit = validateSenderPerHour(senderPerHour, { allowBlank: true })
+    if (limit.error) { setError(limit.error); return }
     const adapter: Record<string, string | number | boolean> = {}
     for (const f of d.fields ?? []) {
       const v = values[f.key]
@@ -390,7 +518,12 @@ function GenericCreateDialog({ namespace, agent, kind, onClose, onCreated }: {
     try {
       const made = await createInbound({
         namespace, agent, name: name.trim(), kind: kind.kind, secretRef: secretRef.trim(),
-        config: { allowSenders, allowGroups, allowChannels, ...(offered.length ? { modes } : {}), adapter },
+        config: {
+          allowSenders, allowGroups, allowChannels,
+          ...(offered.length ? { modes } : {}),
+          ...(limit.value !== undefined ? { senderPerHour: limit.value } : {}),
+          adapter,
+        },
       })
       onCreated(made?.id ?? '')
     } catch (err) {
@@ -471,6 +604,25 @@ function GenericCreateDialog({ namespace, agent, kind, onClose, onCreated }: {
             ))}
           </fieldset>
         )}
+        <Field
+          label="Runs per sender per hour (optional)"
+          help={`Caps how many runs one sender can start per hour (1–${MAX_SENDER_PER_HOUR}). Leave blank for the default of ${DEFAULT_SENDER_PER_HOUR}.`}
+        >
+          {(p) => (
+            <input
+              {...p}
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={MAX_SENDER_PER_HOUR}
+              step={1}
+              placeholder={String(DEFAULT_SENDER_PER_HOUR)}
+              style={{ ...field.control, maxWidth: isPhone ? '100%' : 180, ...(isPhone ? { fontSize: 16, minHeight: 44 } : {}) }}
+              value={senderPerHour}
+              onChange={(e) => setSenderPerHour(e.target.value)}
+            />
+          )}
+        </Field>
         {error && <p role="alert" style={field.error}>{error}</p>}
         <div style={s.row}>
           <DSButton type="submit" variant="primary" disabled={busy}>{busy ? 'Creating…' : 'Create channel'}</DSButton>
@@ -492,8 +644,10 @@ const s: Record<string, CSSProperties> = {
   wrap: { padding: '12px 24px', display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 760 },
   lead: { margin: 0, fontSize: 13, color: ds.textSecondary },
   muted: { margin: 0, fontSize: 12, color: ds.textMuted },
+  ok: { margin: 0, fontSize: 12, color: ds.success },
   list: { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 },
-  card: { border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.md, padding: 12, display: 'flex', flexDirection: 'column', gap: 8 },
+  card: { border: '1px solid var(--ds-border)', borderRadius: DESIGN.radii.md, padding: 12, display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 },
+  limitEditor: { borderTop: '1px solid var(--ds-border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 },
   row: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' },
   code: { fontFamily: DESIGN.font.mono, fontSize: 12, background: 'var(--ds-muted-bg)', padding: '4px 8px', borderRadius: DESIGN.radii.md, wordBreak: 'break-all' },
 }

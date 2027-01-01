@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { createChatApp, listChatApps, type ChatApp } from '../api/chatApps'
 import {
-  deleteInbound, describeInboundError, listInboundKinds, refusalText, setInboundEnabled, testInbound,
+  DEFAULT_SENDER_PER_HOUR, deleteInbound, describeInboundError, listInboundKinds, refusalText, setInboundEnabled, testInbound,
   type InboundKind, type InboundTestReport,
 } from '../api/inbound'
 import { DESIGN, ds } from '../lib/designSystem'
@@ -113,7 +113,10 @@ function AppCard({ app, kind, openSetup, onChanged }: { app: ChatApp; kind?: Inb
         <DSChip size="sm">{title}</DSChip>
         <DSChip size="sm" dot variant={state === 'On' ? 'success' : state === 'Off' ? 'neutral' : 'warning'}>{state}</DSChip>
       </div>
-      <p style={s.quiet}>{app.receivedCount} received, {app.repliedCount} answered, {app.rejectedCount} refused.</p>
+      <p style={s.quiet}>
+        {app.receivedCount} received, {app.repliedCount} answered, {app.rejectedCount} refused.
+        {' '}Rate limit: {app.config?.senderPerHour || DEFAULT_SENDER_PER_HOUR} {(app.config?.senderPerHour || DEFAULT_SENDER_PER_HOUR) === 1 ? 'run' : 'runs'} per sender / hour{app.config?.senderPerHour ? '' : ' (default)'}.
+      </p>
       {app.lastAuthError && <p role="alert" style={s.warn}>The last request refused: {app.lastAuthError}</p>}
       {refused.length > 0 && (
         <div style={s.quiet}>

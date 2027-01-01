@@ -68,17 +68,45 @@ export interface EmailAdapterConfig {
   acceptTextAttachments?: boolean
 }
 
+/** Default and maximum per-sender hourly run cap (matches internal/inbound/settings.go). */
+export const DEFAULT_SENDER_PER_HOUR = 10
+export const MAX_SENDER_PER_HOUR = 120
+
 export interface InboundConfig {
   allowSenders?: string[]
   allowGroups?: string[]
   /** Chat: the exact ids of the spaces a message may come from. */
   allowChannels?: string[]
+  /** Chat: exact sender ids that may approve or deny tool calls in thread. */
+  approvers?: string[]
   /** Chat: how the agent may be addressed (direct, mention, command, channel). */
   modes?: string[]
   ratePerMin?: number
   senderPerHour?: number
   pollSeconds?: number
+  newThreadPerMessage?: boolean
+  autoPlaces?: string[]
   adapter?: Partial<EmailAdapterConfig> | Record<string, string | number | boolean>
+}
+
+/** Validates a user-entered senderPerHour string against the backend 1..MAX_SENDER_PER_HOUR range. */
+export function validateSenderPerHour(
+  raw: string,
+  options?: { allowBlank?: boolean },
+): { value?: number; error?: string } {
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    if (options?.allowBlank) return {}
+    return { error: `Runs per sender per hour must be a whole number between 1 and ${MAX_SENDER_PER_HOUR}.` }
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    return { error: `Runs per sender per hour must be a whole number between 1 and ${MAX_SENDER_PER_HOUR}.` }
+  }
+  const n = Number(trimmed)
+  if (!Number.isSafeInteger(n) || n < 1 || n > MAX_SENDER_PER_HOUR) {
+    return { error: `Runs per sender per hour must be a whole number between 1 and ${MAX_SENDER_PER_HOUR}.` }
+  }
+  return { value: n }
 }
 
 /** One setting of an adapter, as the adapter describes it. */
@@ -146,6 +174,8 @@ export async function listInboundKinds(): Promise<InboundKind[]> {
 export const createInbound = (input: InboundInput) => send<InboundConnection>('/api/inbound-connections', 'POST', input)
 export const setInboundEnabled = (id: string, enabled: boolean) =>
   send<InboundConnection>(`/api/inbound-connections/${enc(id)}`, 'PATCH', { enabled })
+export const updateInboundConfig = (id: string, config: InboundConfig) =>
+  send<InboundConnection>(`/api/inbound-connections/${enc(id)}`, 'PATCH', { config })
 export const setInboundSecret = (id: string, secretRef: string) =>
   send<InboundConnection>(`/api/inbound-connections/${enc(id)}`, 'PATCH', { secretRef })
 export const setInboundCredentials = (id: string, values: Record<string, string>) =>
