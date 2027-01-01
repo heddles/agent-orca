@@ -3,7 +3,9 @@
  * Displays key-value metadata for the selected Agent, Tool, MCPServer, or ModelProvider.
  */
 import { useEffect, useState } from 'react'
+import { Link, useInRouterContext } from 'react-router'
 import { McpOAuthAdmin } from './McpOAuthAdmin'
+import { ResourceOwnershipBar, type ResourceApiKind } from './ResourceEditor'
 import {
   listAgents,
   listTools,
@@ -22,9 +24,19 @@ import {
 import type { ResourceSelection } from './ResourceList'
 import { DESIGN } from '../lib/designSystem'
 import { Icon, ICON } from '../lib/icons'
+import { buildPath } from '../lib/routes'
 import { useViewport } from '../lib/viewport'
 
 type ConfigSelection = Extract<ResourceSelection, { kind: 'agent' | 'tool' | 'mcpserver' | 'modelprovider' | 'knowledgebase' | 'modelselector' }>
+
+const API_KIND_MAP: Record<ConfigSelection['kind'], ResourceApiKind> = {
+  agent: 'agents',
+  tool: 'tools',
+  mcpserver: 'mcpservers',
+  modelprovider: 'modelproviders',
+  knowledgebase: 'knowledgebases',
+  modelselector: 'modelselectors',
+}
 
 interface Props {
   selection: ConfigSelection
@@ -240,6 +252,7 @@ function KnowledgeBaseDetail({ data }: { data: KnowledgeBaseSummary }) {
 
 export function ConfigDetailView({ selection }: Props) {
   const { isPhone } = useViewport()
+  const inRouter = useInRouterContext()
   const [agent, setAgent] = useState<AgentSummary | null>(null)
   const [agentMCPServers, setAgentMCPServers] = useState<MCPServerSummary[]>([])
   const [tool, setTool] = useState<ToolSummary | null>(null)
@@ -248,9 +261,13 @@ export function ConfigDetailView({ selection }: Props) {
   const [kb, setKB] = useState<KnowledgeBaseSummary | null>(null)
   const [selector, setSelector] = useState<ModelSelectorSummary | null>(null)
   const [loading, setLoading] = useState(true)
+  const [reloadTick, setReloadTick] = useState(0)
 
   useEffect(() => {
     setLoading(true)
+  }, [selection.kind, selection.name, selection.namespace])
+
+  useEffect(() => {
     const load = async () => {
       try {
         switch (selection.kind) {
@@ -294,7 +311,7 @@ export function ConfigDetailView({ selection }: Props) {
       }
     }
     load()
-  }, [selection.kind, selection.name, selection.namespace])
+  }, [selection.kind, selection.name, selection.namespace, reloadTick])
 
   if (loading) {
     return <div style={s.loading}>Loading…</div>
@@ -316,6 +333,19 @@ export function ConfigDetailView({ selection }: Props) {
         <h2 style={s.title}>{selection.name}</h2>
         <span style={s.namespace}>{selection.namespace}</span>
       </div>
+      <ResourceOwnershipBar
+        kind={API_KIND_MAP[selection.kind]}
+        namespace={selection.namespace}
+        name={selection.name}
+        onSaved={() => setReloadTick((n) => n + 1)}
+        extraAction={
+          selection.kind === 'agent' && inRouter ? (
+            <Link to={buildPath(selection.namespace, selection.name)} style={s.builderLink}>
+              Open in Builder
+            </Link>
+          ) : undefined
+        }
+      />
       <div style={s.card}>
         {selection.kind === 'agent' && agent && <AgentDetail data={agent} mcpServers={agentMCPServers} />}
         {selection.kind === 'tool' && tool && <ToolDetail data={tool} />}
@@ -363,6 +393,15 @@ const s: Record<string, React.CSSProperties> = {
   namespace: {
     fontSize: 12,
     color: 'var(--ds-text-muted)',
+  },
+  builderLink: {
+    fontSize: 12,
+    fontWeight: 500,
+    color: 'var(--ds-accent)',
+    textDecoration: 'none',
+    padding: '4px 8px',
+    display: 'inline-flex',
+    alignItems: 'center',
   },
   editBtn: {
     marginTop: 8,

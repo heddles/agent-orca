@@ -28,7 +28,11 @@ import {
   Copy,
   Database,
   DollarSign,
+  Download,
+  GitBranch,
   Hash,
+  Lock,
+  Pencil,
   ThumbsDown,
   ThumbsUp,
   Headphones,
@@ -132,6 +136,10 @@ export const ICON = {
 
   // Actions
   create: Plus,
+  edit: Pencil,
+  export: Download,
+  gitBranch: GitBranch,
+  lock: Lock,
   close: X,
   copy: Copy,
   send: Send,

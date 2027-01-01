@@ -25,6 +25,7 @@ import { STREAM_EVENT_TYPE } from '../contracts/events'
 import { StatusBadge } from './StatusBadge'
 import { PHASE_COLOR } from '../lib/phaseColors'
 import { MCPAppFrame } from './MCPAppFrame'
+import { ResourceOwnershipBar } from './ResourceEditor'
 import { DESIGN } from '../lib/designSystem'
 import { Icon, ICON } from '../lib/icons'
 import { useViewport } from '../lib/viewport'
@@ -584,6 +585,14 @@ export function DeploymentView({ namespace, name, onNavigateToRun, examplePrompt
           </button>
         )}
       </div>
+
+      <ResourceOwnershipBar
+        kind="agentdeployments"
+        namespace={namespace}
+        name={name}
+        compact
+        onSaved={() => { getDeployment(namespace, name).then(setDeployment).catch(() => {}) }}
+      />
 
       {/* Tab bar */}
       <div role="tablist" className="ao-scroll-x" style={isPhone ? { ...s.tabBar, ...s.tabBarPhone } : s.tabBar}>
