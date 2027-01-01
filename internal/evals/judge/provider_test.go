@@ -47,19 +47,20 @@ func TestRouterProviderCallsTheProviderPathAndPricesTheUsage(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	const wantWireModel = "judge-wire-model"
 	mp := providerObj("team-a", tnt, nil)
 	mp.Spec.BaseURL = srv.URL
-	mp.Spec.Model = "judge-wire-model"
+	mp.Spec.Model = wantWireModel
 	p := RouterProvider{Config: ProviderConfigFrom(mp, "sk-test")}
-	if p.Config.Model != "judge-wire-model" {
-		t.Fatalf("Config.Model = %q, want judge-wire-model", p.Config.Model)
+	if p.Config.Model != wantWireModel {
+		t.Fatalf("Config.Model = %q, want %s", p.Config.Model, wantWireModel)
 	}
 	rep, err := p.Complete(context.Background(), Request{System: "sys", User: "usr", MaxTokens: 64})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotBody["model"] != "judge-wire-model" {
-		t.Errorf("wire model = %v, want judge-wire-model", gotBody["model"])
+	if gotBody["model"] != wantWireModel {
+		t.Errorf("wire model = %v, want %s", gotBody["model"], wantWireModel)
 	}
 	if gotAuth != "Bearer sk-test" {
 		t.Errorf("authorization = %q", gotAuth)

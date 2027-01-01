@@ -17,7 +17,6 @@ limitations under the License.
 package router
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -176,8 +175,7 @@ func TestForwardToProvider_WireModel_NonStreamingAndStreaming(t *testing.T) {
 				BaseURL:      srv.URL + "/v1",
 				APIKeyFile:   keyFile,
 			}
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
+			ctx := t.Context()
 			r := &Router{
 				cfg:       &Config{Providers: []ProviderConfig{provider}, LLMRequestTimeout: 5 * time.Second},
 				cancelCtx: ctx,

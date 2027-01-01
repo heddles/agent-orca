@@ -329,8 +329,8 @@ func (p *ProviderConfig) wireModel() string {
 	}
 	modelName := p.LiteLLMModel
 	if p.BaseURL == "" {
-		if idx := strings.Index(modelName, "/"); idx != -1 {
-			return modelName[idx+1:]
+		if _, after, ok := strings.Cut(modelName, "/"); ok {
+			return after
 		}
 		return modelName
 	}
