@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { getDeployment, type AgentDeploymentDetail } from '../api/sse'
 import { useViewport } from '../lib/viewport'
+import { ResourceOwnershipBar } from './ResourceEditor'
 
 interface Props {
   namespace: string
@@ -19,15 +20,17 @@ export function DeploymentDetail({ namespace, name }: Props) {
   const [detail, setDetail] = useState<AgentDeploymentDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  const load = useCallback(() => {
+    getDeployment(namespace, name)
+      .then(setDetail)
+      .catch((e: Error) => setError(e.message))
+  }, [namespace, name])
+
   useEffect(() => {
-    const load = () =>
-      getDeployment(namespace, name)
-        .then(setDetail)
-        .catch((e: Error) => setError(e.message))
     load()
     const id = setInterval(load, 5_000)
     return () => clearInterval(id)
-  }, [namespace, name])
+  }, [load])
 
   if (error) return <div style={styles.error}>{error}</div>
   if (!detail) return <div style={styles.loading}>Loading...</div>
@@ -43,6 +46,13 @@ export function DeploymentDetail({ namespace, name }: Props) {
           {detail.phase}
         </span>
       </div>
+
+      <ResourceOwnershipBar
+        kind="agentdeployments"
+        namespace={namespace}
+        name={name}
+        onSaved={() => load()}
+      />
 
       <div style={styles.grid}>
         <div style={styles.card}>

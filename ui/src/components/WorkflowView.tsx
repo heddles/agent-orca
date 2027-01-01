@@ -14,6 +14,7 @@ import { DecisionCard } from './DecisionCard'
 import { DatasetReplayForm, DatasetRunsSection } from './DatasetReplay'
 import { EventSources } from './EventSources'
 import { WorkflowRunForm } from './WorkflowRunForm'
+import { ResourceOwnershipBar } from './ResourceEditor'
 import { DESIGN } from '../lib/designSystem'
 import { Icon, ICON } from '../lib/icons'
 import { useViewport } from '../lib/viewport'
@@ -268,6 +269,13 @@ export function WorkflowView({ name, namespace }: Props) {
           <div style={s.chip}><Icon icon={ICON.cost} size={12} ariaHidden={true} /> <span style={s.chipVal}>${detail.totalSpendUSD || '0.0000'}</span></div>
         </div>
       </div>
+
+      <ResourceOwnershipBar
+        kind="agentworkflows"
+        namespace={namespace}
+        name={name}
+        onSaved={() => { getWorkflow(namespace, name).then(setDetail).catch(() => {}) }}
+      />
 
       {/* Template: run it manually or connect event sources */}
       {detail.mode === 'template' && (

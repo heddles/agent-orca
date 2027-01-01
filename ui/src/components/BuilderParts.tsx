@@ -242,8 +242,8 @@ export function DuplicateDialog({ kind, namespace, name, onClose }: { kind: stri
 // ── Export to Git ────────────────────────────────────────────────────────────
 
 /** Fetches the manifest on open and offers Copy and Download. */
-export function ExportDialog({ kind, namespace, name, onClose, onExported }: {
-  kind: string; namespace: string; name: string; onClose: () => void; onExported?: () => void
+export function ExportDialog({ kind, namespace, name, kindLabel = 'agent', onClose, onExported }: {
+  kind: string; namespace: string; name: string; kindLabel?: string; onClose: () => void; onExported?: () => void
 }) {
   const [manifest, setManifest] = useState<string | null>(null)
   const [failure, setFailure] = useState('')
@@ -277,11 +277,11 @@ export function ExportDialog({ kind, namespace, name, onClose, onExported }: {
     <Dialog title="Export to Git" onClose={onClose} width={640}>
       <p style={field.help}>
         Commit this file to the repository your platform team deploys from. Until it is deployed from Git,
-        this agent can still be edited here, for a limited time.
+        this {kindLabel} can still be edited here, for a limited time.
       </p>
       <p style={field.help}>
-        Once Git manages the agent, it becomes read-only here, and changes are made in Git. If you change
-        your mind before then, cancel the handoff from the agent&apos;s page.
+        Once Git manages the {kindLabel}, it becomes read-only here, and changes are made in Git. If you change
+        your mind before then, cancel the handoff from the {kindLabel}&apos;s page.
       </p>
       {failure && <p role="alert" style={field.error}>Could not export: {failure}</p>}
       {manifest === null && !failure && <p role="status" style={field.help}>Preparing the file…</p>}

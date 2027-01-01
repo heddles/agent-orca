@@ -9,7 +9,7 @@ import { Link } from 'react-router'
 import { useNamespace } from '../lib/namespace'
 import { liveRunPath, workflowPath } from '../lib/routes'
 import {
-  createResource, updateResource, duplicateResource, writeBody, type KubeObject,
+  cancelHandoff, createResource, updateResource, duplicateResource, writeBody, type KubeObject,
 } from '../api/builder'
 import { getCatalog, type CatalogEntry } from '../api/catalog'
 import {
@@ -21,14 +21,14 @@ import { ds, DESIGN } from '../lib/designSystem'
 import { Dialog } from '../lib/dialog'
 import { ICON } from '../lib/icons'
 import { EmptyState, DefinitionList, ScrollTable } from '../lib/layout'
-import { DSButton } from '../lib/primitives'
+import { DSButton, DSChip } from '../lib/primitives'
 import { useViewport } from '../lib/viewport'
 import {
   browserTimeZone, cronOf, describeCron, formatIn, PRESET_LABEL, timeZones, WEEKDAYS, whenOf, DEFAULT_WHEN, SKIP_REASON,
   type Preset, type WhenForm,
 } from '../lib/schedule'
 import { stringifyYAML } from '../lib/yaml'
-import { Field, field } from './BuilderParts'
+import { ExportDialog, Field, field } from './BuilderParts'
 import { CopyButton } from './AgentTriggers'
 import { lastResultText, ScheduleStateChip } from './ScheduleParts'
 import {
@@ -47,6 +47,7 @@ export function SchedulesView() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [editing, setEditing] = useState<{ ns: string; name: string } | 'new' | null>(null)
+  const [exporting, setExporting] = useState<{ ns: string; name: string } | null>(null)
   const [deleting, setDeleting] = useState<ScheduleSummary | null>(null)
   const [open, setOpen] = useState('')
   const [routing, setRouting] = useState<ScheduleSummary | null>(null)
@@ -111,8 +112,28 @@ export function SchedulesView() {
                 <strong style={{ fontSize: 14, overflowWrap: 'anywhere' }}>{r.name}</strong>
                 <ScheduleStateChip state={r.state} />
                 {git && <span style={s.muted}>Managed in Git</span>}
+                {!git && r.ownership.handoff?.pending && <DSChip size="sm" variant="warning" dot>Being handed to Git</DSChip>}
                 <span style={s.muted}>{r.namespace}</span>
               </div>
+              {!git && r.ownership.handoff?.pending && (
+                <div role="status" style={s.gitBox}>
+                  <p style={s.lead}>
+                    Being handed over to Git. You can keep editing here until{' '}
+                    {r.ownership.handoff.expires ? new Date(r.ownership.handoff.expires).toLocaleString() : 'the handoff expires'}.
+                  </p>
+                  {builder && (
+                    <div style={s.row}>
+                      <DSButton
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => act(() => cancelHandoff(SCHEDULE_KIND, r.namespace, r.name), `Handoff to Git cancelled for ${r.name}.`)}
+                      >
+                        Cancel handoff
+                      </DSButton>
+                    </div>
+                  )}
+                </div>
+              )}
               <p style={s.lead}>
                 {describeCron(r.schedule)} ({r.timeZone}) runs {r.targetKind === 'agent' ? 'the agent' : 'the workflow template'} <strong>{r.target}</strong>
               </p>
@@ -140,6 +161,11 @@ export function SchedulesView() {
                 <DSButton size="sm" variant="ghost" onClick={() => setEditing({ ns: r.namespace, name: r.name })}>
                   {builder && !git ? 'Edit' : 'View'}
                 </DSButton>
+                {builder && !git && (
+                  <DSButton size="sm" variant="ghost" onClick={() => setExporting({ ns: r.namespace, name: r.name })}>
+                    Export to Git
+                  </DSButton>
+                )}
                 {builder && !git && <DSButton size="sm" variant="ghost" onClick={() => setDeleting(r)}>Delete</DSButton>}
               </div>
               {open === key && <History schedule={r} />}
@@ -161,6 +187,16 @@ export function SchedulesView() {
           summary={editing === 'new' ? undefined : rows.find((r) => r.namespace === editing.ns && r.name === editing.name)}
           onClose={() => setEditing(null)}
           onSaved={(msg) => { setEditing(null); setNotice(msg); load() }}
+        />
+      )}
+      {exporting && (
+        <ExportDialog
+          kind={SCHEDULE_KIND}
+          namespace={exporting.ns}
+          name={exporting.name}
+          kindLabel="schedule"
+          onClose={() => setExporting(null)}
+          onExported={() => { load() }}
         />
       )}
       {deleting && (
