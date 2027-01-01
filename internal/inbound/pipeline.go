@@ -171,9 +171,15 @@ type Pipeline struct {
 	// ReplyAttempts bounds delivery attempts of one answer (default 5).
 	ReplyAttempts int
 
-	mu    sync.Mutex
-	retry map[string]replyRetry
+	mu             sync.Mutex
+	retry          map[string]replyRetry
+	throttleNotice map[string]time.Time
 }
+
+const (
+	throttleReasonConnection = "connection_rate"
+	throttleReasonSender     = "sender_rate"
+)
 
 type replyRetry struct {
 	attempts int
@@ -275,18 +281,11 @@ func (p *Pipeline) Handle(ctx context.Context, c Connection, m Message, recvErr 
 	if why != "" {
 		return finish(OutcomeRejected, postgresql.InboundRejected, why, postgresql.InboundStatus{Rejected: 1})
 	}
-	if p.Limiter != nil {
-		if _, ok := p.Limiter.Allow("inbound:"+c.ID, settings.RatePerMin); !ok {
-			return finish(OutcomeThrottled, postgresql.InboundRejected, "connection_rate", postgresql.InboundStatus{Rejected: 1})
-		}
-	}
-	n, err := p.Store.CountInboundBySender(scope, c.ID, row.SenderHash, p.now().Add(-time.Hour))
-	if err != nil {
+	if throttleReason, err := p.checkRateLimits(ctx, scope, c, m, row.SenderHash, settings); err != nil {
 		// Not recorded as handled: the stale claim is retried later.
-		return OutcomeFailed, fmt.Errorf("counting the sender's messages: %w", err)
-	}
-	if n >= settings.SenderPerHour {
-		return finish(OutcomeThrottled, postgresql.InboundRejected, "sender_rate", postgresql.InboundStatus{Rejected: 1})
+		return OutcomeFailed, err
+	} else if throttleReason != "" {
+		return finish(OutcomeThrottled, postgresql.InboundRejected, throttleReason, postgresql.InboundStatus{Rejected: 1})
 	}
 
 	c, routing, why := p.pickRoute(ctx, c, m, toPick)
@@ -451,6 +450,79 @@ func (p *Pipeline) Resolve(ctx context.Context, sc postgresql.InboundConnection)
 		c.Secret = data
 	}
 	return c, nil
+}
+
+// checkRateLimits enforces per-connection and per-sender inbound rate limits.
+// When a limit is exceeded, it logs and sends at most one throttle notice per
+// sender per window, returning the throttle reason.
+func (p *Pipeline) checkRateLimits(ctx context.Context, scope context.Context, c Connection, m Message, senderHash string, settings Settings) (string, error) {
+	if p.Limiter != nil {
+		if retryAfter, ok := p.Limiter.Allow("inbound:"+c.ID, settings.RatePerMin); !ok {
+			window := retryAfter
+			if window <= 0 {
+				window = time.Minute
+			}
+			p.handleThrottled(ctx, c, m, senderHash, throttleReasonConnection, settings.RatePerMin, window)
+			return throttleReasonConnection, nil
+		}
+	}
+	n, err := p.Store.CountInboundBySender(scope, c.ID, senderHash, p.now().Add(-time.Hour))
+	if err != nil {
+		return "", fmt.Errorf("counting the sender's messages: %w", err)
+	}
+	if n >= settings.SenderPerHour {
+		p.handleThrottled(ctx, c, m, senderHash, throttleReasonSender, settings.SenderPerHour, time.Hour)
+		return throttleReasonSender, nil
+	}
+	return "", nil
+}
+
+// handleThrottled logs every rate-limit refusal (without message text or raw sender ID)
+// and sends at most one reply per sender per limit window so human senders learn their
+// message was not processed while bots and repeat bursts cannot trigger a reply loop.
+func (p *Pipeline) handleThrottled(ctx context.Context, c Connection, m Message, senderHash, reason string, limit int, window time.Duration) {
+	slog.Warn("inbound message rate limited",
+		"connection", c.ID,
+		"kind", c.Kind,
+		"reason", reason,
+		"limit", limit,
+		"outcome", string(OutcomeThrottled),
+	)
+	if m.FromBot {
+		return
+	}
+	noticeKey := c.ID + "|" + reason + "|" + senderHash
+	if !p.shouldSendThrottleNotice(noticeKey, window) {
+		return
+	}
+	retryAt := p.now().Add(window).UTC().Format("15:04 UTC")
+	unit := "hour"
+	if reason == throttleReasonConnection {
+		unit = "minute"
+	}
+	text := fmt.Sprintf("Rate limit reached (%d messages per %s). This message was not processed — please resend after %s.", limit, unit, retryAt)
+	p.notify(ctx, c, m, text)
+}
+
+func (p *Pipeline) shouldSendThrottleNotice(key string, window time.Duration) bool {
+	now := p.now()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.throttleNotice == nil {
+		p.throttleNotice = make(map[string]time.Time)
+	}
+	if exp, ok := p.throttleNotice[key]; ok && now.Before(exp) {
+		return false
+	}
+	if len(p.throttleNotice) >= 256 {
+		for k, exp := range p.throttleNotice {
+			if !now.Before(exp) {
+				delete(p.throttleNotice, k)
+			}
+		}
+	}
+	p.throttleNotice[key] = now.Add(window)
+	return true
 }
 
 // notify answers a message with a short notice the core wrote, at once and

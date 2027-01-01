@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -375,6 +376,96 @@ func TestRateLimitAndSenderCap(t *testing.T) {
 	// Another sender is unaffected.
 	if o := f.handle(msg("z", "bob@corp.example", "corp.example"), nil); o != OutcomeStarted {
 		t.Errorf("another sender = %v", o)
+	}
+}
+
+func TestRateLimitNotifiesOncePerWindowAndLogsSafely(t *testing.T) {
+	// Capture slog output to verify structured logging without message text or raw sender ID.
+	var logBuf strings.Builder
+	prevLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(prevLogger) })
+
+	// 1. sender_rate: first refused message gets one notice; further refusals in the
+	// same 1-hour window get none; once the window passes, the next refusal gets one again.
+	f := newFixture(t)
+	f.now = time.Date(2026, 12, 31, 14, 0, 0, 0, time.UTC)
+	f.c.Settings.SenderPerHour = 1
+	secretText := "super-secret-body-text"
+	aliceMsg := func(id string) Message {
+		m := msg(id, "alice@example.com", "example.com")
+		m.Text = secretText
+		return m
+	}
+
+	if o := f.handle(aliceMsg("s1"), nil); o != OutcomeStarted {
+		t.Fatalf("s1 = %v, want started", o)
+	}
+	if len(f.ad.replies) != 0 {
+		t.Fatalf("expected 0 notices before throttling, got %d", len(f.ad.replies))
+	}
+	if o := f.handle(aliceMsg("s2"), nil); o != OutcomeThrottled {
+		t.Fatalf("s2 = %v, want throttled", o)
+	}
+	if len(f.ad.replies) != 1 {
+		t.Fatalf("expected 1 notice on first sender_rate refusal, got %d", len(f.ad.replies))
+	}
+	if !f.ad.replies[0].Notice || !strings.Contains(f.ad.replies[0].Text, "1 messages per hour") || !strings.Contains(f.ad.replies[0].Text, "resend") {
+		t.Errorf("unexpected sender_rate notice: %+v", f.ad.replies[0])
+	}
+	// Second refusal in the same window must not send another notice.
+	if o := f.handle(aliceMsg("s3"), nil); o != OutcomeThrottled {
+		t.Fatalf("s3 = %v, want throttled", o)
+	}
+	if len(f.ad.replies) != 1 {
+		t.Fatalf("expected still 1 notice within same hour window, got %d", len(f.ad.replies))
+	}
+
+	// 2. connection_rate: first refusal notifies once, second in same window stays quiet,
+	// advancing clock past window allows one new notice.
+	f2 := newFixture(t)
+	f2.now = time.Date(2026, 12, 31, 14, 0, 0, 0, time.UTC)
+	f2.c.Settings.RatePerMin = 2
+	f2.p.Limiter = &limiter{n: 0}
+	if o := f2.handle(aliceMsg("c1"), nil); o != OutcomeThrottled {
+		t.Fatalf("c1 = %v, want throttled", o)
+	}
+	if len(f2.ad.replies) != 1 || !strings.Contains(f2.ad.replies[0].Text, "2 messages per minute") {
+		t.Fatalf("unexpected connection_rate notice: %+v", f2.ad.replies)
+	}
+	if o := f2.handle(aliceMsg("c2"), nil); o != OutcomeThrottled {
+		t.Fatalf("c2 = %v, want throttled", o)
+	}
+	if len(f2.ad.replies) != 1 {
+		t.Fatalf("expected suppression on second connection_rate refusal, got %d replies", len(f2.ad.replies))
+	}
+	// Another allowed sender gets their own notice.
+	if o := f2.handle(msg("c3", "bob@corp.example", "corp.example"), nil); o != OutcomeThrottled {
+		t.Fatalf("c3 = %v, want throttled", o)
+	}
+	if len(f2.ad.replies) != 2 {
+		t.Fatalf("expected distinct sender to receive notice, got %d replies", len(f2.ad.replies))
+	}
+	// After the 1-minute window passes, alice gets one notice again.
+	f2.now = f2.now.Add(2 * time.Minute)
+	if o := f2.handle(aliceMsg("c4"), nil); o != OutcomeThrottled {
+		t.Fatalf("c4 = %v, want throttled", o)
+	}
+	if len(f2.ad.replies) != 3 {
+		t.Fatalf("expected notice after window expired, got %d replies", len(f2.ad.replies))
+	}
+
+	// Verify log contains reason/limit/outcome/connection and NEVER leaks message text or raw sender ID.
+	logged := logBuf.String()
+	for _, want := range []string{"inbound message rate limited", "reason=sender_rate", "reason=connection_rate", "outcome=throttled", "limit=1", "limit=2"} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("expected log to contain %q; got:\n%s", want, logged)
+		}
+	}
+	for _, leak := range []string{secretText, "alice@example.com", "bob@corp.example"} {
+		if strings.Contains(logged, leak) {
+			t.Errorf("rate-limit log leaked sensitive field %q:\n%s", leak, logged)
+		}
 	}
 }
 
