@@ -152,6 +152,7 @@ describe('ChatApps', () => {
   it('says how many agents a disconnect would silence, and asks first', async () => {
     apps.listChatApps.mockResolvedValue([withSecond])
     render(<ChatApps />)
+    expect(await screen.findByText(/Rate limit: 10 runs per sender \/ hour \(default\)/)).toBeInTheDocument()
     await userEvent.click(await screen.findByRole('button', { name: 'Disconnect' }))
     expect(screen.getByText(/Every agent stops answering in it \(2 now\)/)).toBeInTheDocument()
   })

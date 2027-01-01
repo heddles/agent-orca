@@ -6,7 +6,7 @@ const mockGetMe = vi.fn()
 vi.mock('../api/fleet', () => ({ getMe: () => mockGetMe() }))
 
 import { AgentChannels } from './AgentChannels'
-import { parseList } from '../api/inbound'
+import { parseList, validateSenderPerHour } from '../api/inbound'
 
 const me = (roles: string[]) => ({ userId: 'u', groups: [], tenant: { id: 't', name: 'T' }, workspaces: [{ name: 'A', namespace: 'team-a', primary: true }], roles })
 const BUILDER = me(['viewer', 'runner', 'builder'])
@@ -178,9 +178,10 @@ describe('AgentChannels', () => {
   it('lets a viewer read but not change', async () => {
     mockGetMe.mockResolvedValue(VIEWER)
     setup()
-    await screen.findByRole('listitem', { name: 'Channel Support mailbox' })
+    const card = await screen.findByRole('listitem', { name: 'Channel Support mailbox' })
+    expect(within(card).getByText('Rate limit: 10 runs per sender / hour (default).')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Add a channel' })).not.toBeInTheDocument())
-    for (const b of ['Disable', 'Test connection', 'Delete']) expect(screen.queryByRole('button', { name: b })).not.toBeInTheDocument()
+    for (const b of ['Edit limit', 'Disable', 'Test connection', 'Delete']) expect(screen.queryByRole('button', { name: b })).not.toBeInTheDocument()
   })
 
   it('explains a missing PostgreSQL store', async () => {
@@ -387,5 +388,110 @@ describe('parseList', () => {
   it('splits on lines, spaces and commas', () => {
     expect(parseList('a@x.com, b@x.com\n c@x.com ,,')).toEqual(['a@x.com', 'b@x.com', 'c@x.com'])
     expect(parseList('  ')).toEqual([])
+  })
+})
+
+describe('validateSenderPerHour', () => {
+  it('accepts integers from 1 to 120 and optional blanks', () => {
+    expect(validateSenderPerHour('1')).toEqual({ value: 1 })
+    expect(validateSenderPerHour('10')).toEqual({ value: 10 })
+    expect(validateSenderPerHour('120')).toEqual({ value: 120 })
+    expect(validateSenderPerHour('', { allowBlank: true })).toEqual({})
+    expect(validateSenderPerHour('   ', { allowBlank: true })).toEqual({})
+  })
+
+  it('rejects out-of-range, decimal, empty, or non-numeric input', () => {
+    for (const bad of ['', '0', '-5', '121', '10.5', 'abc']) {
+      expect(validateSenderPerHour(bad).error).toMatch(/between 1 and 120/)
+    }
+    expect(validateSenderPerHour('121', { allowBlank: true }).error).toMatch(/between 1 and 120/)
+  })
+})
+
+describe('AgentChannels, senderPerHour rate limit (#304)', () => {
+  it('shows default and custom senderPerHour and edits it in place while preserving existing config', async () => {
+    const withExtras = {
+      ...CHATCONN,
+      config: { ...CHATCONN.config, ratePerMin: 45, senderPerHour: 20 },
+      refused: { sender_rate: 3 },
+    }
+    kinds = [SLACKISH]
+    current = [withExtras]
+    routes[`PATCH /api/inbound-connections/${CHAT_ID}`] = {
+      status: 200,
+      body: { ...withExtras, config: { ...withExtras.config, senderPerHour: 35 } },
+    }
+    const user = userEvent.setup()
+    setup()
+    const card = await screen.findByRole('listitem', { name: 'Channel Support chat' })
+    expect(within(card).getByText('Rate limit: 20 runs per sender / hour.')).toBeInTheDocument()
+    expect(within(card).getByText(/3: one sender reached the hourly limit/)).toBeInTheDocument()
+
+    await user.click(within(card).getByRole('button', { name: 'Edit limit' }))
+    const form = within(card).getByRole('form', { name: 'Rate limit for Support chat' })
+    const input = within(form).getByLabelText('Runs per sender per hour')
+    expect(input).toHaveValue(20)
+
+    // Out-of-range client validation blocks PATCH.
+    await user.clear(input)
+    await user.type(input, '121')
+    await user.click(within(form).getByRole('button', { name: 'Save limit' }))
+    expect(await within(form).findByRole('alert')).toHaveTextContent(/between 1 and 120/)
+    expect(calls.some((c) => c.method === 'PATCH')).toBe(false)
+
+    // Reset to default sets input to 10.
+    await user.click(within(form).getByRole('button', { name: 'Reset to default (10)' }))
+    expect(input).toHaveValue(10)
+
+    // Valid custom value PATCHes full config with senderPerHour updated.
+    await user.clear(input)
+    await user.type(input, '35')
+    current = [{ ...withExtras, config: { ...withExtras.config, senderPerHour: 35 } }]
+    await user.click(within(form).getByRole('button', { name: 'Save limit' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true))
+    expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({
+      config: { ...withExtras.config, senderPerHour: 35 },
+    })
+    expect(await within(card).findByRole('status')).toHaveTextContent('Saved rate limit: 35 runs per sender / hour.')
+    expect(await within(card).findByText('Rate limit: 35 runs per sender / hour.')).toBeInTheDocument()
+  })
+
+  it('shows API error when saving rate limit fails', async () => {
+    routes[`PATCH /api/inbound-connections/${ID}`] = { status: 403, body: { error: 'denied' } }
+    const user = userEvent.setup()
+    setup()
+    const card = await screen.findByRole('listitem', { name: 'Channel Support mailbox' })
+    await user.click(within(card).getByRole('button', { name: 'Edit limit' }))
+    const input = within(card).getByLabelText('Runs per sender per hour')
+    await user.clear(input)
+    await user.type(input, '25')
+    await user.click(within(card).getByRole('button', { name: 'Save limit' }))
+    expect(await within(card).findByRole('alert')).toHaveTextContent(/builder role/)
+  })
+
+  it('validates and submits optional senderPerHour when creating email and chat channels', async () => {
+    kinds = [SLACKISH]
+    routes['POST /api/inbound-connections'] = { status: 201, body: CHATCONN }
+    const user = userEvent.setup()
+    setup()
+    await screen.findByRole('listitem', { name: 'Channel Support mailbox' })
+    await user.click(screen.getByRole('button', { name: 'Add a channel' }))
+    await user.click(await screen.findByRole('button', { name: 'Chatty' }))
+    await user.type(screen.getByLabelText('Name'), 'Busy chat')
+    await user.type(screen.getByLabelText('Workspace id'), 'T1')
+    const limitInput = screen.getByLabelText('Runs per sender per hour (optional)')
+    await user.type(limitInput, '0')
+    await user.click(screen.getByRole('button', { name: 'Create channel' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/between 1 and 120/)
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+
+    await user.clear(limitInput)
+    await user.type(limitInput, '45')
+    await user.click(screen.getByRole('button', { name: 'Create channel' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
+    expect(calls.find((c) => c.method === 'POST')!.body).toMatchObject({
+      name: 'Busy chat',
+      config: { senderPerHour: 45 },
+    })
   })
 })
