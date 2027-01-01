@@ -187,27 +187,52 @@ type Tool struct {
 	SideEffect string
 }
 
+// Bounds per-attempt HTTP/SSE connect + tools/list timeout and retry count so
+// an unreachable server (e.g. packets dropped by a NetworkPolicy) does not
+// stall model-router startup for minutes waiting on OS TCP SYN timeouts.
+var (
+	connectAttemptTimeout = 5 * time.Second
+	connectRetryDelay     = 1 * time.Second
+	connectMaxRetries     = 3
+)
+
 // Client manages connections to one or more MCP servers and provides a unified
 // tool discovery and invocation interface.
 type Client struct {
 	mu      sync.RWMutex
 	servers []*serverConn
 	tools   []Tool
+	failed  map[string]error
 }
 
 // New creates an MCP client and connects to all configured servers.
-// Servers that fail to connect are skipped with a warning.
+// Servers that fail to connect are skipped with a warning and recorded for diagnostics.
 func New(ctx context.Context, configs []ServerConfig) *Client {
 	c := &Client{}
 	for _, cfg := range configs {
 		conn, tools, err := connectAndList(ctx, cfg, true)
 		if err != nil {
+			if c.failed == nil {
+				c.failed = map[string]error{}
+			}
+			c.failed[cfg.Name] = err
 			continue
 		}
 		c.servers = append(c.servers, conn)
 		c.tools = append(c.tools, tools...)
 	}
 	return c
+}
+
+// ServerError returns the most recent connection error recorded for server name,
+// or nil if the server connected or was not configured.
+func (c *Client) ServerError(name string) error {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.failed == nil {
+		return nil
+	}
+	return c.failed[name]
 }
 
 // AddServers connects to servers after the client was created and returns the
@@ -225,40 +250,88 @@ func (c *Client) AddServers(ctx context.Context, configs []ServerConfig) ([]Tool
 				failed = map[string]error{}
 			}
 			failed[cfg.Name] = err
+			c.mu.Lock()
+			if c.failed == nil {
+				c.failed = map[string]error{}
+			}
+			c.failed[cfg.Name] = err
+			c.mu.Unlock()
 			continue
 		}
 		c.mu.Lock()
 		c.servers = append(c.servers, conn)
 		c.tools = append(c.tools, tools...)
+		delete(c.failed, cfg.Name)
 		c.mu.Unlock()
 		added = append(added, tools...)
 	}
 	return added, failed
 }
 
+func isHTTPTransport(t Transport) bool {
+	return t == TransportHTTP || t == TransportSSE
+}
+
+func connectAttempt(ctx context.Context, cfg ServerConfig) (*serverConn, error) {
+	if !isHTTPTransport(cfg.Transport) {
+		return connect(ctx, cfg)
+	}
+	attemptCtx, cancel := context.WithTimeout(ctx, connectAttemptTimeout)
+	defer cancel()
+	return connect(attemptCtx, cfg)
+}
+
+func listToolsAttempt(ctx context.Context, conn *serverConn) ([]Tool, error) {
+	if !isHTTPTransport(conn.transport) {
+		return conn.listTools(ctx)
+	}
+	attemptCtx, cancel := context.WithTimeout(ctx, connectAttemptTimeout)
+	defer cancel()
+	return conn.listTools(attemptCtx)
+}
+
+func annotateConnectError(cfg ServerConfig, err error) error {
+	if err == nil {
+		return nil
+	}
+	if isHTTPTransport(cfg.Transport) && errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("MCP server %q timed out connecting to %s (%w); check server readiness and NetworkPolicy/tenant pod labels", cfg.Name, cfg.URL, err)
+	}
+	return err
+}
+
 // connectAndList connects to one server and lists its tools. With retry, HTTP/SSE
-// servers get a few more attempts at connect.
+// servers get bounded retries with per-attempt timeouts.
 func connectAndList(ctx context.Context, cfg ServerConfig, retry bool) (*serverConn, []Tool, error) {
-	conn, err := connect(ctx, cfg)
+	conn, err := connectAttempt(ctx, cfg)
 	// HTTP/SSE servers (incl. OAuth-managed ones) may not have their bearer token
 	// populated yet at this exact instant; the operator writes it shortly after pod
 	// start. Retry briefly so the initial tools/list succeeds once the token appears.
-	if err != nil && retry && (cfg.Transport == TransportHTTP || cfg.Transport == TransportSSE) {
-		for attempt := 0; attempt < 5 && err != nil; attempt++ {
-			slog.Warn("MCP server connect retry", "server", cfg.Name, "attempt", attempt+1, "err", err)
-			select {
-			case <-time.After(2 * time.Second):
-			case <-ctx.Done():
+	if err != nil && retry && isHTTPTransport(cfg.Transport) {
+		for attempt := 0; attempt < connectMaxRetries && err != nil; attempt++ {
+			if ctx.Err() != nil {
+				break
 			}
-			conn, err = connect(ctx, cfg)
+			slog.Warn("MCP server connect retry", "server", cfg.Name, "attempt", attempt+1, "err", err)
+			timer := time.NewTimer(connectRetryDelay)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				err = ctx.Err()
+				continue
+			}
+			conn, err = connectAttempt(ctx, cfg)
 		}
 	}
 	if err != nil {
+		err = annotateConnectError(cfg, err)
 		slog.Warn("MCP server connect failed", "server", cfg.Name, "err", err)
 		return nil, nil, err
 	}
-	tools, err := conn.listTools(ctx)
+	tools, err := listToolsAttempt(ctx, conn)
 	if err != nil {
+		err = annotateConnectError(cfg, err)
 		slog.Warn("MCP tools/list failed", "server", cfg.Name, "err", err)
 		_ = conn.close()
 		return nil, nil, err
@@ -343,9 +416,16 @@ func (c *Client) Call(ctx context.Context, toolName, arguments string) (string, 
 			break
 		}
 	}
+	var failErr error
+	if target == nil && serverName != "" && c.failed != nil {
+		failErr = c.failed[serverName]
+	}
 	c.mu.RUnlock()
 
 	if target == nil {
+		if failErr != nil {
+			return "", fmt.Errorf("MCP server %q is unreachable: %w", serverName, failErr)
+		}
 		return "", fmt.Errorf("tool %q not found in any MCP server", toolName)
 	}
 
