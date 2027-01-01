@@ -215,3 +215,82 @@ func TestRouterPodState(t *testing.T) {
 		t.Errorf("routerPodState(missing) = %v, %v, %v", got, exited, err)
 	}
 }
+
+func TestEnsureWorkflowAgentJob_WiresHarnessMCPForKnowledgeBase(t *testing.T) {
+	gw := newStubGateway()
+	jobs := newWorkflowJobs()
+	gw.execFn = jobs.exec
+	run, token, agent, wf := externalWorkflowAgentRun(t, gw, false)
+	agent.Spec.Runtime.Harness = openshell.HarnessClaudeCode
+	agent.Spec.Runtime.Command = []string{"claude"}
+	agent.Spec.Runtime.Args = []string{"-p", "implement"}
+	agent.Spec.KnowledgeBases = []string{"docs"}
+	r, _ := sandboxReconciler(t, gw, run, token, wf)
+
+	if _, err := r.ensureWorkflowAgentJob(context.Background(), run, agent, "tok", "http://router:8080"); err != nil {
+		t.Fatalf("ensureWorkflowAgentJob: %v", err)
+	}
+	script := jobs.script(run.Spec.WorkflowSandbox.Name, openshell.WorkflowJobName(run.Namespace, run.Name))
+	wantMCPURL := "AGENTORCA_MCP_URL='http://agentorca-router-run-1.default.svc.cluster.local:8080/mcp'"
+	for _, want := range []string{
+		wantMCPURL,
+		"AGENTORCA_ROUTER_TOKEN='run-token'",
+		"--mcp-config",
+		"mcp__agentorca__*",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("workflow job script lacks %q:\n%s", want, script)
+		}
+	}
+	if strings.Contains(script, openshell.EnvBoardURL) {
+		t.Errorf("non-board KB workflow job must not expose %s:\n%s", openshell.EnvBoardURL, script)
+	}
+
+	// Structured knowledgeBaseRefs must wire router MCP identically to knowledgeBases.
+	jobsRef := newWorkflowJobs()
+	gw.execFn = jobsRef.exec
+	agent.Spec.KnowledgeBases = nil
+	agent.Spec.KnowledgeBaseRefs = []agentorcav1alpha1.KnowledgeBaseRef{{Name: "docs"}}
+	if _, err := r.ensureWorkflowAgentJob(context.Background(), run, agent, "tok", "http://router:8080"); err != nil {
+		t.Fatalf("ensureWorkflowAgentJob (knowledgeBaseRefs): %v", err)
+	}
+	scriptRef := jobsRef.script(run.Spec.WorkflowSandbox.Name, openshell.WorkflowJobName(run.Namespace, run.Name))
+	if !strings.Contains(scriptRef, wantMCPURL) || !strings.Contains(scriptRef, "--mcp-config") {
+		t.Errorf("knowledgeBaseRefs workflow job was not wired for router MCP:\n%s", scriptRef)
+	}
+}
+
+func TestEnsureWorkflowAgentJob_WiresHarnessMCPForHindsightMemory(t *testing.T) {
+	gw := newStubGateway()
+	jobs := newWorkflowJobs()
+	gw.execFn = jobs.exec
+	run, token, agent, wf := externalWorkflowAgentRun(t, gw, false)
+	agent.Spec.Runtime.Harness = openshell.HarnessClaudeCode
+	agent.Spec.Runtime.Command = []string{"claude"}
+	agent.Spec.Runtime.Args = []string{"-p", "implement"}
+	agent.Spec.Memory = &agentorcav1alpha1.AgentMemoryConfig{
+		Hindsight: &agentorcav1alpha1.HindsightMemoryConfig{Enabled: true},
+	}
+	r, _ := sandboxReconciler(t, gw, run, token, wf)
+	r.HindsightURL = "http://hindsight.default.svc.cluster.local:8888"
+
+	if _, err := r.ensureWorkflowAgentJob(context.Background(), run, agent, "tok", "http://router:8080"); err != nil {
+		t.Fatalf("ensureWorkflowAgentJob: %v", err)
+	}
+	script := jobs.script(run.Spec.WorkflowSandbox.Name, openshell.WorkflowJobName(run.Namespace, run.Name))
+	if !strings.Contains(script, openshell.EnvMCPURL+"=") || !strings.Contains(script, "--mcp-config") {
+		t.Fatalf("hindsight-enabled workflow harness job was not wired for router MCP:\n%s", script)
+	}
+
+	// Skipping memory without KnowledgeBases or a board must leave the command unwrapped.
+	jobs2 := newWorkflowJobs()
+	gw.execFn = jobs2.exec
+	run.Annotations = map[string]string{AnnotationSkipMemory: annotationTrue}
+	if _, err := r.ensureWorkflowAgentJob(context.Background(), run, agent, "tok", "http://router:8080"); err != nil {
+		t.Fatalf("ensureWorkflowAgentJob (skip-memory): %v", err)
+	}
+	script2 := jobs2.script(run.Spec.WorkflowSandbox.Name, openshell.WorkflowJobName(run.Namespace, run.Name))
+	if strings.Contains(script2, openshell.EnvMCPURL) || strings.Contains(script2, "--mcp-config") {
+		t.Fatalf("skip-memory workflow job without KB/board must not wire MCP:\n%s", script2)
+	}
+}

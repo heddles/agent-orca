@@ -205,7 +205,7 @@ func agentUsesRouterMCP(agent *agentorcav1alpha1.Agent, run *agentorcav1alpha1.A
 	if agent == nil {
 		return false
 	}
-	if len(agent.Spec.KnowledgeBases) > 0 {
+	if len(agent.Spec.KnowledgeBases) > 0 || len(agent.Spec.KnowledgeBaseRefs) > 0 {
 		return true
 	}
 	if run != nil && run.Annotations[AnnotationSkipMemory] == annotationTrue {
