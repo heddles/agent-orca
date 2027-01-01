@@ -297,4 +297,39 @@ describe('ResourceOwnershipBar & ResourceEditDialog', () => {
     expect(body.metadata.resourceVersion).toBe('7')
     expect((body.spec as Record<string, unknown>).url).toBe('http://github-mcp:9090/mcp')
   })
+
+  it('handles 403 Forbidden and 428 Precondition Required coherently', async () => {
+    const user = userEvent.setup()
+    m.getResource
+      .mockResolvedValueOnce(modelProvider())
+      .mockResolvedValueOnce(modelProvider({ metadata: { name: 'glm-flash', namespace: 'default', resourceVersion: '44' } }))
+    m.updateResource
+      .mockRejectedValueOnce(new ApiError(403, 'this needs the admin role in your tenant'))
+      .mockRejectedValueOnce(new ApiError(428, 'metadata.resourceVersion is required on update'))
+
+    render(<ResourceOwnershipBar kind="modelproviders" namespace="default" name="glm-flash" />)
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+
+    await user.selectOptions(screen.getByLabelText('Latency profile'), 'medium')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText(/Permission denied \(HTTP 403\)/)).toBeInTheDocument()
+    expect(screen.getByText(/this needs the admin role in your tenant/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText(/Version check required before saving this model provider/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Reload latest' }))
+    expect(await screen.findByText(/Reloaded latest version \(v44\)/)).toBeInTheDocument()
+  })
+
+  it('shows unknown-owner read-only indicator with Copy YAML', async () => {
+    const unknownOwn: Ownership = { owner: 'unknown', editable: false, handoff: { pending: false } }
+    m.getResource.mockResolvedValue(modelProvider({}, unknownOwn))
+
+    render(<ResourceOwnershipBar kind="modelproviders" namespace="default" name="glm-flash" />)
+
+    expect(await screen.findByText('Read-only')).toBeInTheDocument()
+    expect(screen.getByText(/was not created in this UI and has no GitOps owner annotation/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Copy YAML' })).toBeInTheDocument()
+  })
 })

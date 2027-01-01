@@ -474,7 +474,7 @@ function ModelProviderForm({
       </Field>
 
       <div style={isPhone ? s.grid1 : s.grid2}>
-        <Field label="Wire model override (spec.model)" help="Optional provider-native model ID sent on the wire.">
+        <Field label="Wire model override (spec.model)" help="Optional model ID sent verbatim on the wire (overrides spec.litellmModel prefix handling).">
           {(p) => (
             <input
               {...p}
@@ -764,7 +764,8 @@ export function ResourceEditDialog({ kind, initialObject, onClose, onSaved }: Re
 
   const [yamlError, setYamlError] = useState('')
   const [saveErrors, setSaveErrors] = useState<string[]>([])
-  const [conflict, setConflict] = useState<{ message: string; currentVersion?: string } | null>(null)
+  const [conflict, setConflict] = useState<{ kind: 'conflict' | 'precondition'; message: string; currentVersion?: string } | null>(null)
+  const [forbiddenMsg, setForbiddenMsg] = useState('')
   const [dryStatus, setDryStatus] = useState<{ state: 'idle' | 'checking' | 'ok' | 'invalid'; errors: string[] }>({ state: 'idle', errors: [] })
   const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
@@ -772,10 +773,10 @@ export function ResourceEditDialog({ kind, initialObject, onClose, onSaved }: Re
   const feedbackRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (conflict || saveErrors.length > 0 || dryStatus.state === 'invalid' || dryStatus.state === 'ok') {
+    if (conflict || forbiddenMsg || saveErrors.length > 0 || dryStatus.state === 'invalid' || dryStatus.state === 'ok') {
       feedbackRef.current?.scrollIntoView?.({ block: 'start' })
     }
-  }, [conflict, saveErrors, dryStatus.state])
+  }, [conflict, forbiddenMsg, saveErrors, dryStatus.state])
 
   const buildCurrentObject = useCallback((): { obj?: KubeObject; errors: string[] } => {
     if (mode === 'form') {
@@ -838,6 +839,7 @@ export function ResourceEditDialog({ kind, initialObject, onClose, onSaved }: Re
   const runValidate = async () => {
     setSaveErrors([])
     setConflict(null)
+    setForbiddenMsg('')
     setNotice('')
     const built = buildCurrentObject()
     if (!built.obj) {
@@ -858,7 +860,13 @@ export function ResourceEditDialog({ kind, initialObject, onClose, onSaved }: Re
       }
     } catch (e: unknown) {
       if (e instanceof ApiError && e.status === 409) {
-        setConflict({ message: e.message, currentVersion: e.currentResourceVersion })
+        setConflict({ kind: 'conflict', message: e.message, currentVersion: e.currentResourceVersion })
+        setDryStatus({ state: 'idle', errors: [] })
+      } else if (e instanceof ApiError && e.status === 428) {
+        setConflict({ kind: 'precondition', message: e.message })
+        setDryStatus({ state: 'idle', errors: [] })
+      } else if (e instanceof ApiError && e.status === 403) {
+        setForbiddenMsg(e.message || `You do not have permission to edit this ${meta.lowerLabel}.`)
         setDryStatus({ state: 'idle', errors: [] })
       } else if (e instanceof ApiError && e.errors.length > 0) {
         setDryStatus({ state: 'invalid', errors: e.errors })
@@ -872,6 +880,7 @@ export function ResourceEditDialog({ kind, initialObject, onClose, onSaved }: Re
     e.preventDefault()
     setSaveErrors([])
     setConflict(null)
+    setForbiddenMsg('')
     setNotice('')
     setDryStatus({ state: 'idle', errors: [] })
 
@@ -894,9 +903,17 @@ export function ResourceEditDialog({ kind, initialObject, onClose, onSaved }: Re
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 409) {
         setConflict({
+          kind: 'conflict',
           message: err.message,
           currentVersion: err.currentResourceVersion,
         })
+      } else if (err instanceof ApiError && err.status === 428) {
+        setConflict({
+          kind: 'precondition',
+          message: err.message,
+        })
+      } else if (err instanceof ApiError && err.status === 403) {
+        setForbiddenMsg(err.message || `You do not have permission to edit this ${meta.lowerLabel}.`)
       } else if (err instanceof ApiError && err.errors.length > 0) {
         setSaveErrors(err.errors)
       } else {
@@ -910,6 +927,7 @@ export function ResourceEditDialog({ kind, initialObject, onClose, onSaved }: Re
   const handleReload = async () => {
     setReloading(true)
     setSaveErrors([])
+    setForbiddenMsg('')
     setDryStatus({ state: 'idle', errors: [] })
     try {
       const fresh = await getResource(kind, saved.metadata.namespace ?? '', saved.metadata.name ?? '')
@@ -967,17 +985,33 @@ export function ResourceEditDialog({ kind, initialObject, onClose, onSaved }: Re
       <div ref={feedbackRef} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {conflict && (
           <div role="alert" style={{ ...s.banner, borderColor: ds.error, background: 'rgba(239,68,68,.08)' }}>
-            <strong style={{ color: ds.error }}>This {meta.lowerLabel} changed since you opened it.</strong>
+            <strong style={{ color: ds.error }}>
+              {conflict.kind === 'precondition'
+                ? `Version check required before saving this ${meta.lowerLabel}.`
+                : `This ${meta.lowerLabel} changed since you opened it.`}
+            </strong>
             <p style={s.bannerText}>
-              {conflict.message || 'Someone else saved a newer version.'}
-              {conflict.currentVersion ? ` (Current version: ${conflict.currentVersion}.)` : ''}{' '}
-              Your edits are still here and have not been saved. Reload to fetch the latest version before applying your changes.
+              {conflict.kind === 'precondition'
+                ? `${conflict.message || 'The server requires a current metadata.resourceVersion (HTTP 428).'} Reload to fetch the current resource version before saving.`
+                : `${conflict.message || 'Someone else saved a newer version.'}${conflict.currentVersion ? ` (Current version: ${conflict.currentVersion}.)` : ''} Your edits are still here and have not been saved. Reload to fetch the latest version before applying your changes.`}
             </p>
             <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
               <DSButton type="button" size="sm" variant="secondary" disabled={reloading} onClick={handleReload}>
                 <Icon icon={ICON.retry} size={12} /> {reloading ? 'Reloading…' : 'Reload latest'}
               </DSButton>
             </div>
+          </div>
+        )}
+
+        {forbiddenMsg && (
+          <div role="alert" style={{ ...s.banner, borderColor: ds.error, background: 'rgba(239,68,68,.08)' }}>
+            <strong style={{ color: ds.error }}>Permission denied (HTTP 403).</strong>
+            <p style={s.bannerText}>
+              {forbiddenMsg.endsWith('.') ? forbiddenMsg : `${forbiddenMsg}.`} Your edits were not saved.{' '}
+              {meta.adminOnly
+                ? `Ask a tenant admin to apply changes to ${meta.pluralLower}.`
+                : `Check that you hold the required tenant role and that this ${meta.lowerLabel} is not platform-shared.`}
+            </p>
           </div>
         )}
 
